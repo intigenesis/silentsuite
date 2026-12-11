@@ -64,7 +64,7 @@ async function event(page, title) {
     await startDate.fill(day)
     await endDate.fill(day)
     await startTime.fill('12:00 PM')
-    if (!(title === 'Synthetic desktop event' && pass === 1)) await endTime.fill('1:00 PM')
+    await endTime.fill('1:00 PM')
     await titleField.fill(title)
     console.log(JSON.stringify({ probe: 'event-fill', title, pass, start: await startTime.inputValue(), end: await endTime.inputValue() }))
     return await startDate.inputValue() === day && await endDate.inputValue() === day &&
@@ -366,7 +366,7 @@ try {
     assert.deepEqual(second(opt, 'find', SYNC_A, FIXTURE_EMAIL, original).matches, [original])
     assert(second(opt, 'edit', SYNC_A, FIXTURE_EMAIL, original, edited).ok)
     await page.reload()
-    await page.getByRole('button', { name: edited }).filter({ visible: true }).waitFor()
+    await page.getByText(edited, { exact: true }).first().waitFor()
     await calendarSearch(page).fill(edited)
     await page.getByRole('button', { name: /Synthetic desktop event edited by second client.*Fixture calendar/ }).waitFor()
     assert.equal(billing().length, start)
