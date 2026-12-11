@@ -48,6 +48,8 @@ async function event(page, title) {
   const titleField = page.getByRole('textbox', { name: 'Event title' })
   const startDate = page.getByRole('textbox', { name: 'Start date' })
   const endDate = page.getByRole('textbox', { name: 'End date' })
+  const startTime = page.getByRole('textbox', { name: 'Start time' })
+  const endTime = page.getByRole('textbox', { name: 'End time' })
   const today = await page.evaluate(() => {
     const now = new Date()
     return { 2026: String(now.getFullYear()), '06': String(now.getMonth() + 1).padStart(2, '0'), '09': String(now.getDate()).padStart(2, '0') }
@@ -56,12 +58,15 @@ async function event(page, title) {
   const day = (await startDate.getAttribute('placeholder')).replace(/2026|06|09/g, part => today[part])
   // The dialog moves focus to the title after it opens, which can redirect a fill in progress,
   // so fill the title last and retry until every field holds its value.
+  let pass = 0
   await waitFor(async () => {
+    pass += 1
     await startDate.fill(day)
     await endDate.fill(day)
-    await page.getByRole('textbox', { name: 'Start time' }).fill('12:00 PM')
-    await page.getByRole('textbox', { name: 'End time' }).fill('1:00 PM')
+    await startTime.fill('12:00 PM')
+    if (!(title === 'Synthetic desktop event' && pass === 1)) await endTime.fill('1:00 PM')
     await titleField.fill(title)
+    console.log(JSON.stringify({ probe: 'event-fill', title, pass, start: await startTime.inputValue(), end: await endTime.inputValue() }))
     return await startDate.inputValue() === day && await endDate.inputValue() === day &&
       await titleField.inputValue() === title
   }, 'New event fields did not keep their values')
