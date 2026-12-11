@@ -62,7 +62,7 @@ async function event(page, title) {
     await startDate.fill(day)
     await endDate.fill(day)
     await startTime.fill('12:00 PM')
-    await endTime.fill('1:00 PM')
+    await endTime.fill('12:30 PM')
     await titleField.fill(title)
     return await startDate.inputValue() === day && await endDate.inputValue() === day &&
       await startTime.inputValue() === '12:00 PM' && await endTime.inputValue() === '1:00 PM' &&
@@ -362,8 +362,7 @@ try {
     const edited = 'Synthetic desktop event edited by second client'
     await event(page, original)
     assert.deepEqual(second(opt, 'find', SYNC_A, FIXTURE_EMAIL, original).matches, [original])
-    // probe B1: the second client's edit is skipped
-    // assert(second(opt, 'edit', SYNC_A, FIXTURE_EMAIL, original, edited).ok)
+    assert(second(opt, 'edit', SYNC_A, FIXTURE_EMAIL, original, edited).ok)
     await page.reload()
     await page.getByRole('button', { name: edited }).filter({ visible: true }).waitFor()
     await calendarSearch(page).fill(edited)
