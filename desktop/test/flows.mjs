@@ -57,7 +57,7 @@ async function event(page, title) {
   // The placeholder is 2026-06-09 in the user's date format; swap in today's parts in one pass.
   const day = (await startDate.getAttribute('placeholder')).replace(/2026|06|09/g, part => today[part])
   // The dialog moves focus to the title after it opens, which can redirect a fill in progress,
-  // so fill the title last and retry until every field holds its value.
+  // so fill the title last and retry until every field, times included, holds its value.
   let pass = 0
   await waitFor(async () => {
     pass += 1
@@ -68,6 +68,7 @@ async function event(page, title) {
     await titleField.fill(title)
     console.log(JSON.stringify({ probe: 'event-fill', title, pass, start: await startTime.inputValue(), end: await endTime.inputValue() }))
     return await startDate.inputValue() === day && await endDate.inputValue() === day &&
+      await startTime.inputValue() === '12:00 PM' && await endTime.inputValue() === '1:00 PM' &&
       await titleField.inputValue() === title
   }, 'New event fields did not keep their values')
   await page.getByRole('button', { name: 'Done', exact: true }).click()
@@ -366,7 +367,7 @@ try {
     assert.deepEqual(second(opt, 'find', SYNC_A, FIXTURE_EMAIL, original).matches, [original])
     assert(second(opt, 'edit', SYNC_A, FIXTURE_EMAIL, original, edited).ok)
     await page.reload()
-    await page.getByText(edited, { exact: true }).first().waitFor()
+    await page.getByRole('button', { name: edited }).filter({ visible: true }).waitFor()
     await calendarSearch(page).fill(edited)
     await page.getByRole('button', { name: /Synthetic desktop event edited by second client.*Fixture calendar/ }).waitFor()
     assert.equal(billing().length, start)
