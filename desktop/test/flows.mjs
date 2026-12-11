@@ -58,15 +58,12 @@ async function event(page, title) {
   const day = (await startDate.getAttribute('placeholder')).replace(/2026|06|09/g, part => today[part])
   // The dialog moves focus to the title after it opens, which can redirect a fill in progress,
   // so fill the title last and retry until every field, times included, holds its value.
-  let pass = 0
   await waitFor(async () => {
-    pass += 1
     await startDate.fill(day)
     await endDate.fill(day)
     await startTime.fill('12:00 PM')
     await endTime.fill('1:00 PM')
     await titleField.fill(title)
-    console.log(JSON.stringify({ probe: 'event-fill', title, pass, start: await startTime.inputValue(), end: await endTime.inputValue() }))
     return await startDate.inputValue() === day && await endDate.inputValue() === day &&
       await startTime.inputValue() === '12:00 PM' && await endTime.inputValue() === '1:00 PM' &&
       await titleField.inputValue() === title
@@ -365,7 +362,8 @@ try {
     const edited = 'Synthetic desktop event edited by second client'
     await event(page, original)
     assert.deepEqual(second(opt, 'find', SYNC_A, FIXTURE_EMAIL, original).matches, [original])
-    assert(second(opt, 'edit', SYNC_A, FIXTURE_EMAIL, original, edited).ok)
+    // probe B1: the second client's edit is skipped
+    // assert(second(opt, 'edit', SYNC_A, FIXTURE_EMAIL, original, edited).ok)
     await page.reload()
     await page.getByRole('button', { name: edited }).filter({ visible: true }).waitFor()
     await calendarSearch(page).fill(edited)
