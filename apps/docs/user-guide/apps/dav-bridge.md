@@ -303,9 +303,9 @@ Use **Log out** to remove local bridge credentials while keeping that account's 
 
 If you share collections with another app or an AI agent through [External sharing](../external-sharing.md), one of your own apps has to keep those shares up to date. The Bridge can do this, so no browser tab needs to stay open.
 
-On the dashboard, turn on **Keep my shares up to date from this computer** in the **External sharing** card. It is off by default. While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents into your encrypted collections. The card shows how many shares it publishes and when it last updated them.
+On the dashboard, turn on **Keep my shares up to date from this computer** under **External sharing** in the **Experimental** card. It is off by default. While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents into your encrypted collections. The card shows how many shares it publishes and when it last updated them.
 
-The setting only affects collections you've already shared in the web app; it doesn't create shares. It covers Full access and Read only shares. Scheduling shares keep working without any app open and are updated by the signed-in web app; see [Scheduling Shares](../external-sharing.md#scheduling-shares).
+The setting only affects shares you've created or confirmed in the web app; it doesn't create shares. It covers Full access and Read only shares. Scheduling shares keep working without any app open and are updated by the signed-in web app; see [Scheduling Shares](../external-sharing.md#scheduling-shares).
 
 ## Auto-Start
 

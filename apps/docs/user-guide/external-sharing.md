@@ -63,7 +63,7 @@ modified: 2026-12-11T09:30:00.000Z
 Agenda
 ```
 
-A note keeps its file name when you rename it. When an app writes a note, SilentSuite takes the title from `title` and saves everything after the closing `---` as the note text. `modified` and other single-line fields are ignored. Indented or multi-line fields aren't supported and can make the write fail. A new note without a `title` is named after its file name. File names for new notes may use letters, digits, `.`, `_`, `~` and `-`, must end in `.md`, and can be up to 128 characters long.
+A note keeps its file name when you rename it. When an app writes a note, SilentSuite takes the title from `title` and saves everything after the closing `---` as the note text. `modified` is ignored; the time of the save replaces it. The header may contain only `title` and `modified`, each at most once. Any other field, a comment or an indented line makes the write fail with `422 Unprocessable Entity`, and nothing is saved. A note that doesn't start with a `---` header is saved exactly as sent. A new note without a `title` is named after its file name. File names for new notes may use letters, digits, `.`, `_`, `~` and `-`, must end in `.md`, and can be up to 128 characters long.
 
 ## Scheduling Shares
 
@@ -172,6 +172,7 @@ Changing or deleting an existing item requires `If-Match`. If the item changed s
 - Up to 16 shares per account, and up to eight collections per share.
 - Item size: 128 KiB per event or task, 256 KiB per contact, 512 KiB per note.
 - Up to 2,000 items and 2 MiB in total per share.
+- A change from the recipient that would put an item or the whole share over a limit fails, and nothing is saved.
 - If an item or the whole share is over a limit, the share is not published, and the recipient gets `503` until the item is made smaller or the share is replaced by a smaller one.
 - Each share may make about 10 requests per second, with short bursts of up to 100. Beyond that, the server answers `429 Too Many Requests` with a `Retry-After` header.
 - `503 Service Unavailable` with `Retry-After` usually means no publisher is online or the copy is out of date; see [Keep Shares Up to Date](#keep-shares-up-to-date). It can also mean the server is busy, so retry after the given delay.
@@ -181,6 +182,6 @@ Changing or deleting an existing item requires `If-Match`. If the item changed s
 
 Your apps only publish collections you approved for a share. The approval is stored end-to-end encrypted, so the server can't add a collection to a share by itself.
 
-Shares created before approvals existed show **Needs your confirmation · Not published** and a **Confirm** button. Confirm lists the collections the share includes. Check them, then confirm, and the share is published again.
+Shares created before approvals existed show **Needs your confirmation** and a **Confirm** button. Until you confirm, your apps stop updating the share: it shows **Still shared, not updated** while the server still serves the last copy, then **Not published**. Confirm lists each collection the share includes with its kind, and for a Scheduling share the calendar that receives bookings. Check them, then confirm, and the share is published again. Confirming needs an account that can make changes.
 
 If a share shows **Not published: the shared collections changed.**, the collections on the server no longer match what you approved. Revoke the share and create it again.
