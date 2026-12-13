@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, type FocusEvent } from 'react'
 import Link from 'next/link'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { usePathname } from 'next/navigation'
@@ -27,6 +27,12 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { androidPageDomain, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { androidNavItems, browserDataNavItems, isAndroidNavItemActive } from './navigation-items'
 
+// Firefox can leave a keyboard-focused control with the top of its focus ring outside the scroll
+// area, whatever the scroll padding. A clicked button is not focus-visible, so it does not move.
+function keepFocusInView(event: FocusEvent<HTMLElement>) {
+  if (event.target.matches(':focus-visible')) event.target.scrollIntoView?.({ block: 'nearest' })
+}
+
 export function Sidebar() {
   const notesEnabled = useNotesEnabled()
   const t = useTranslations('Navigation')
@@ -52,7 +58,7 @@ export function Sidebar() {
       style={{ width: isExpanded ? 240 : 56 }}
     >
       {/* Logo */}
-      <div className="flex h-12 items-center gap-2 overflow-hidden px-3">
+      <div className={`flex h-12 items-center gap-2 overflow-hidden px-3${isExpanded ? ' shrink-0' : ''}`}>
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
           <span className="h-8 w-8 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
         </div>
@@ -63,52 +69,60 @@ export function Sidebar() {
         )}
       </div>
 
-      {/* Mini calendar (always visible) + context-aware list panel */}
-      {isExpanded && (
-        <div className="border-t border-b border-[rgb(var(--border))]">
-          {preferencesTerminal && presentation.calendar && <MiniCalendar />}
-          {presentation.calendar && pathname.startsWith('/calendar') && <CalendarListPanel />}
-          {presentation.tasks && pathname.startsWith('/tasks') && <TaskListPanel />}
-          {notesEnabled && pathname.startsWith('/notes') && <NotebookListPanel />}
-          {presentation.contacts && pathname.startsWith('/contacts') && <ContactListPanel />}
-        </div>
-      )}
+      {/* Middle: it scrolls when the window is short, so the logo and the bottom section stay
+          in view. Collapsed, it must not be a scroll area: that would clip the tooltips, and the
+          logo row gives way instead. overflow-x-hidden: no sideways bar while the width animates. */}
+      <div
+        className={`flex flex-1 flex-col${isExpanded ? ' min-h-0 overflow-x-hidden overflow-y-auto scroll-py-1' : ''}`}
+        onFocus={isExpanded ? keepFocusInView : undefined}
+      >
+        {/* Mini calendar (always visible) + context-aware list panel */}
+        {isExpanded && (
+          <div className="border-t border-b border-[rgb(var(--border))]">
+            {preferencesTerminal && presentation.calendar && <MiniCalendar />}
+            {presentation.calendar && pathname.startsWith('/calendar') && <CalendarListPanel />}
+            {presentation.tasks && pathname.startsWith('/tasks') && <TaskListPanel />}
+            {notesEnabled && pathname.startsWith('/notes') && <NotebookListPanel />}
+            {presentation.contacts && pathname.startsWith('/contacts') && <ContactListPanel />}
+          </div>
+        )}
 
-      {/* Nav items */}
-      <div className="mt-2 flex flex-1 flex-col gap-1 px-2">
-        {navItems.map(({ href, labelKey, icon: Icon }) => {
-          const isActive = isAndroidBundle ? isAndroidNavItemActive(pathname, href) : pathname.startsWith(href)
-          const label = t(labelKey)
-          return (
-            <Link
-              key={href}
-              href={href}
-              className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
-                isActive
-                  ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
-                  : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
-              }`}
-              aria-current={isActive ? 'page' : undefined}
-              aria-label={!isExpanded ? label : undefined}
-            >
-              <Icon className="h-5 w-5 shrink-0" />
-              {isExpanded ? (
-                <span className="truncate">{label}</span>
-              ) : (
-                <span className="pointer-events-none absolute left-full ml-2 z-[100] hidden whitespace-nowrap rounded-md bg-[rgb(var(--foreground))] px-2 py-1 text-xs text-[rgb(var(--background))] shadow-lg group-hover:block group-focus-within:block">
-                  {label}
-                </span>
-              )}
-            </Link>
-          )
-        })}
+        {/* Nav items. The bottom padding keeps the last item's focus ring inside the scroll area. */}
+        <div className="mt-2 flex flex-1 flex-col gap-1 px-2 pb-1">
+          {navItems.map(({ href, labelKey, icon: Icon }) => {
+            const isActive = isAndroidBundle ? isAndroidNavItemActive(pathname, href) : pathname.startsWith(href)
+            const label = t(labelKey)
+            return (
+              <Link
+                key={href}
+                href={href}
+                className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
+                  isActive
+                    ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
+                    : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
+                }`}
+                aria-current={isActive ? 'page' : undefined}
+                aria-label={!isExpanded ? label : undefined}
+              >
+                <Icon className="h-5 w-5 shrink-0" />
+                {isExpanded ? (
+                  <span className="truncate">{label}</span>
+                ) : (
+                  <span className="pointer-events-none absolute left-full ml-2 z-[100] hidden whitespace-nowrap rounded-md bg-[rgb(var(--foreground))] px-2 py-1 text-xs text-[rgb(var(--background))] shadow-lg group-hover:block group-focus-within:block">
+                    {label}
+                  </span>
+                )}
+              </Link>
+            )
+          })}
+        </div>
+
+        {/* Onboarding checklist */}
+        {isExpanded && !isAndroidBundle && <OnboardingChecklistAt width="md-up" />}
       </div>
 
-      {/* Onboarding checklist */}
-      {isExpanded && !isAndroidBundle && <OnboardingChecklistAt width="md-up" />}
-
       {/* Bottom section */}
-      <div className="flex flex-col gap-1 border-t border-[rgb(var(--border))] px-2 py-2">
+      <div className="flex shrink-0 flex-col gap-1 border-t border-[rgb(var(--border))] px-2 py-2">
         {isAdmin && !isAndroidBundle && (
           <DesktopBrowserLink
             href="/admin"

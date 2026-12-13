@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { NextIntlClientProvider } from 'next-intl'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { CollectionListItem } from '../CollectionListItem'
 
@@ -156,6 +156,17 @@ describe('CollectionListItem keyboard focus', () => {
 
     fireEvent.change(screen.getByLabelText('Change Personal color'), { target: { value: '#ff0000' } })
     expect(onColorChange).toHaveBeenCalledWith('#ff0000')
+  })
+
+  it('scrolls the whole menu into view when it opens, for lists that scroll', async () => {
+    const scrolled: Array<[Element, unknown]> = []
+    // jsdom has no scrollIntoView; define it for this test only.
+    Element.prototype.scrollIntoView = function (this: Element, options?: unknown) { scrolled.push([this, options]) }
+    onTestFinished(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView })
+    renderItem()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus())
+    expect(scrolled).toEqual([[screen.getByRole('menu'), { block: 'nearest' }]])
   })
 
   it('adds no extra classes to the rename field unless the caller passes some', () => {

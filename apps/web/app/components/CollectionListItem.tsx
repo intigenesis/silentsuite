@@ -101,6 +101,9 @@ export function CollectionListItem({
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
     const focusFirstItem = () => {
+      // The sidebar and the phone sheet scroll their lists, so a menu on a low row can open
+      // below the visible area. Focusing the first item alone would bring only that item in.
+      menuRef.current?.scrollIntoView?.({ block: 'nearest' })
       menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     }
     const frame = typeof requestAnimationFrame === 'function'
