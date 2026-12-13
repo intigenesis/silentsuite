@@ -63,7 +63,7 @@ Some things to know:
   - Once every tab signed in to that account has signed out (a closed tab the browser can restore has not), nothing left in the browser can decrypt them; someone who copied your account's key earlier still can.
   - The exception: when the sync server no longer accepted the session and the browser could not keep them all, you stay signed in, and the key stays with them, as while the session lasted.
   - If the browser could not read its saved session as the session ended, or could not delete it when only that tab signed out, it leaves that session in place, and with it the key to those changes, until a later session end or Log out in this browser deletes it.
-  - If it cannot delete that session while clearing the rest, it deletes this account's kept changes, and any the session could open, instead.
+  - If it cannot delete that session while clearing the rest, it deletes this account's kept changes, and any the session could open, instead, and the sign-in page says so.
 - On a shared or untrusted computer, leave "Keep me signed in" off and log out when you're done.
 
 ## The Etebase Protocol

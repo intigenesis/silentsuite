@@ -21,9 +21,10 @@ internal class SensitiveEditText @JvmOverloads constructor(
         val start = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
         val end = maxOf(selectionStart, selectionEnd).coerceAtLeast(0)
         if (start == end) return true
-        SensitiveClip.copy(context, context.getString(R.string.notes_held_clip_label), text.subSequence(start, end).toString())
-        // A cut is an edit like any other: the field's watcher records it, so it is saved and can be undone.
-        if (id == android.R.id.cut) text.delete(start, end)
+        val copied = SensitiveClip.copy(context, context.getString(R.string.notes_held_clip_label), text.subSequence(start, end).toString())
+        // A cut is an edit like any other: the field's watcher records it, so it is saved and can be undone. Text that
+        // was not copied is not removed.
+        if (id == android.R.id.cut && copied) text.delete(start, end)
         return true
     }
 }

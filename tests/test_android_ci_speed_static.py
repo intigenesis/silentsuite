@@ -640,6 +640,12 @@ def test_only_android_build_inputs_start_the_build_jobs(candidate):
     assert "-- android .github/workflows/build-android.yml" in detect
     # Both variants package the web bundle, so the web app and its install inputs build too.
     assert "apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc" in detect
+    # The unit tests read the Notes Markdown vectors in place, so a change to them alone builds and tests too
+    # (docs/contributing/notes-markdown.md, "Changing the profile"), from both triggers and the detector.
+    assert "LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown ||" in detect
+    for event in ("push", "pull_request"):
+        triggers = candidate.get("on", candidate.get(True))
+        assert triggers[event]["paths"].count("contracts/notes-markdown/**") == 1, event
     assert jobs[CHANGES_JOB]["outputs"] == {"android": "${{ steps.detect.outputs.android }}"}
     assert jobs[CHANGES_JOB]["permissions"] == {"contents": "read"}
 
@@ -659,6 +665,9 @@ def test_only_android_build_inputs_start_the_build_jobs(candidate):
         (".npmrc", "true"),
         ("LICENSE", "true"),
         ("scripts/verify-android-build-reproducibility.py", "true"),
+        ("contracts/notes-markdown/v1-vectors.json", "true"),
+        # Another contract, which Android does not read.
+        ("contracts/umbrel-images.schema.json", "false"),
         ("apps/docs/index.md", "false"),
         ("docs/android/notes.md", "false"),
         (".github/workflows/ci.yml", "false"),

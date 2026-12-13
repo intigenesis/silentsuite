@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { registerScopedStore, tabScopedStateStorage } from '@/app/lib/session-scope'
+import { compareNotebookNames } from '@/app/lib/notebook-order'
 
 export interface Notebook {
   id: string
@@ -57,7 +58,7 @@ export function newNoteNotebook(
   }
   return lists
     .filter((list) => list.visible && canWriteNotebook(list))
-    .sort((a, b) => a.name.localeCompare(b.name))[0]
+    .sort(compareNotebookNames)[0]
 }
 
 /**
@@ -107,7 +108,8 @@ export const useNotebookStore = create<NotebookState>()(
         }))
         set({
           lists: merged,
-          activeListId: current.activeListId === 'all' || remoteIds.has(current.activeListId) ? current.activeListId : lists[0]!.id,
+          // A default that is gone leaves none, never one the user did not choose.
+          activeListId: current.activeListId === 'all' || remoteIds.has(current.activeListId) ? current.activeListId : 'all',
         })
       },
 

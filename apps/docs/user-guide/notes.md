@@ -20,11 +20,12 @@ Turning Notes off hides it again. It does not delete notes or stop them from syn
 
 ## Notebooks
 
-Notes are grouped into notebooks. Each notebook is its own encrypted collection, and you can share one the same way you share a calendar or task list.
+Notes are grouped into notebooks. Each notebook is its own encrypted collection, and you can share one the same way you share a calendar or task list. The sidebar, the chips and the notebook pickers list the default notebook first, then the others by name, with numbers in number order (Test2 before Test10).
 
 - With more than one visible notebook, a row of notebook chips above the list narrows it. **All** shows every visible notebook, and each row then names its notebook.
-- The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's name or color square to show or hide it. Its actions menu has **Rename**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. A notebook you create becomes the default at once, so your next new note goes there, unless the list is narrowed to another notebook (see [Create a Note](#create-a-note)). Choose **Set as default** on another notebook to change it.
+- The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's name or color square to show or hide it. Its actions menu has **Rename**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
 - When the sidebar is collapsed, the folder button next to **New note** opens it. On a phone, that button opens the notebooks sheet.
+- Each notebook you can write to also has a **+** button on its row, which creates a note in that notebook (see [Create a Note](#create-a-note)). Read-only notebooks have none.
 - A notebook's name and color sync to your other devices. Which notebooks are hidden, and which one is the default, is kept in this browser only: until you log out if you chose "Keep me signed in on this device" or use a self-hosted server, and otherwise only in the current tab.
 - A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app or the Android app; see [Delete a Notebook](#delete-a-notebook).
 
@@ -37,6 +38,7 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 - The web app does not delete a notebook while a note in it has changes that are not on the server yet, such as a note marked **Not saved**. It also refuses while this browser cannot confirm that it shows everything in the notebook, for example after a change on another device or for a note just moved there. Nor does it delete a notebook that holds a note this browser cannot read, because a delete cannot be undone and the web app cannot show you that note. In each case a message says why, and nothing is deleted.
 - The Android app does not delete a notebook that holds a note it cannot show either; see [Notes on Android](./apps/android.md#notebooks).
 - Deleting a notebook needs a connection.
+- A default notebook that is deleted, or that you no longer have access to, leaves no default until you choose **Set as default** on another notebook.
 
 ## Create a Note
 
@@ -46,7 +48,13 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 
 The note saves automatically (see [Saving](#saving)). Creating a note needs a connection.
 
-New notes go to the notebook the list is narrowed to. With **All** selected, they go to the default notebook, or, if there is none, to the notebook of the note you are reading, or else to the first notebook by name. Hidden and read-only notebooks are skipped.
+New notes go to the notebook the list is narrowed to. With **All** selected, they go to the default notebook, or, if there is none, to the notebook of the note you are reading, or else to the first notebook by name, in the sidebar's order. Hidden and read-only notebooks are skipped.
+
+To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebooks sheet with the folder button first; it closes once the note is created, unless you are typing a notebook name or confirming a delete in it then.
+
+- A hidden notebook is shown again.
+- The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
+- The button is turned off while you are offline, without an active subscription on the hosted service, while notes are still loading and while another note is being created.
 
 The words under the **New note** button, for example "in Personal Notes", name the notebook the next note goes to. They change when you narrow the list or set another default, and, while there is no default that is shown and can be written to, when you open a note. A long name is cut short there; pointing at it shows the whole name, and a screen reader reads the whole name as the button's description. Nothing is shown there while the button is turned off for lack of a subscription, or when no notebook you can write to is shown. If that notebook is shared, other members can read the new note.
 
@@ -72,7 +80,7 @@ Text files dropped on their own go in where you drop them. When you paste an ima
 
 Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
 
-Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** is turned off, while your account has no active subscription.
+Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
 ## Move a Note
 
@@ -131,7 +139,7 @@ It encrypts them with your account's own encryption key, together with this brow
 The browser then deletes its copy of that key with the rest, so once every tab signed in to that account has signed out (a closed tab the browser can restore has not), nothing left in this browser can decrypt them until you sign in again as the same account. None of this is sent to the server.
 
 - The exception: if the browser could not read its saved session as the session ended, or could not delete it when only that tab signed out, it leaves that session in place, and with it the key to those changes, until a later session end or Log out in this browser deletes it.
-  - If it cannot delete that session while clearing the rest, it deletes this account's kept changes, and any the session could open, instead.
+  - If it cannot delete that session while clearing the rest, it deletes this account's kept changes, and any the session could open, instead, and the sign-in page says so.
 
 If the browser cannot keep them, for example because its storage is full or it does not support Web Locks (Safari before 15.4), those it could not keep are deleted with the rest, and the sign-in page says so. When the sync server no longer accepted the session, nothing is deleted (see the end of this section).
 
@@ -230,6 +238,21 @@ Some notes are shown as plain text, with a line saying so, instead of formatted:
 
 Open **Preview** again to try again. When a note is plain text only because formatting it took too long or would produce too many parts, or because web workers are not allowed, a **Format anyway** button under the line formats that note on the page; the browser tab may stop responding while it does. A note nested too deeply or with too many table cells stays plain text. If **Format anyway** cannot format a note, Preview remembers it (the last such note only) and shows it as plain text without trying again until the note is edited, the page is reloaded, or you sign out.
 
+In the [Android app](./apps/android.md#editing):
+
+- A note you can only read opens formatted. The editor has **Preview** in the top bar; tap **Edit** to go back to the text.
+- The link, image and HTML rules are the same as on the web, and so are tables, read-only task lists and strikethrough.
+- A link opens only after you tap it and then **Open** in a question that shows its full address. A link whose address is longer than 8,192 characters is shown as text.
+- A note nested very deeply is not shown as plain text. Past about 128 list levels or 256 quote levels, the deeper part shows as plain paragraphs.
+- A large table shows as text, one line per table row. That is a table with any of these:
+  - more than 400 cells
+  - more than 10,000 characters, link addresses included
+  - a cell of more than 4,000 characters
+  - a row with more than 32 links
+  - more than 1,000 styled or linked pieces of text in all
+- A note whose tables could make more than 100,000 cells shows as plain text, and so does a note that cannot be formatted.
+- A note too large to format on your device shows as plain text, with a line above it that says so.
+
 The [Notes Markdown profile](https://github.com/silentsuite-io/silentsuite/blob/main/docs/contributing/notes-markdown.md) gives the exact rules.
 
 ## Search
@@ -284,7 +307,7 @@ Edits made while offline to a note that is already open are encrypted locally an
 
 In Safari and other WebKit-based browsers, such as Chrome and Firefox on iPhone, the offline banner adds that the browser can delete edits kept on this device after seven days of browsing without using SilentSuite. See [Text That Was Not Saved](#text-that-was-not-saved).
 
-In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note** and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
+In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note**, the **+** on each notebook row and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
 
 Reloading the web app while offline opens the app ([Offline](./apps/web.md#offline) in the web app guide), but it cannot show your note list.
 
@@ -322,7 +345,7 @@ In the web app:
 
 ## Not Available Yet
 
-Attachments, importing notes, rich-text editing, and notes in the [SilentSuite Bridge](./apps/dav-bridge.md) are not available yet. In the Android app, notes are edited without a formatted view and are not part of the export.
+Attachments, importing notes, rich-text editing, and notes in the [SilentSuite Bridge](./apps/dav-bridge.md) are not available yet. In the Android app, notes are not part of the export.
 
 ## What the Server Can See
 

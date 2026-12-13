@@ -25,23 +25,8 @@ const mockEtebaseState = {
   updateCollectionMeta,
 }
 
-// Listeners of the real store's subscribe, so a default chosen while a create runs reaches them.
-const defaultListeners = vi.hoisted(() => new Set<(state: { activeListId: string }, previous: { activeListId: string }) => void>())
-
-/** The user stars another notebook: the state changes and every store subscriber hears it. */
-function chooseDefault(id: string) {
-  const previous = { activeListId: mockNotebookState.activeListId }
-  mockNotebookState.activeListId = id
-  for (const listener of [...defaultListeners]) listener({ activeListId: id }, previous)
-}
-
 vi.mock('@/app/stores/use-notebook-store', () => ({
-  useNotebookStore: Object.assign(() => mockNotebookState, {
-    subscribe: (listener: (state: { activeListId: string }, previous: { activeListId: string }) => void) => {
-      defaultListeners.add(listener)
-      return () => { defaultListeners.delete(listener) }
-    },
-  }),
+  useNotebookStore: () => mockNotebookState,
 }))
 
 vi.mock('@/app/stores/use-etebase-store', () => ({
@@ -62,6 +47,11 @@ vi.mock('@/app/stores/use-note-store', () => ({
 
 import { NotebookListPanel } from '../NotebookListPanel'
 
+// The notebook-store mock above stands in for the hook alone. The panel also asks which notebooks can be
+// written to, so the real function is added to the mocked module.
+const { canWriteNotebook } = await vi.importActual<typeof import('@/app/stores/use-notebook-store')>('@/app/stores/use-notebook-store')
+Object.assign(await import('@/app/stores/use-notebook-store'), { canWriteNotebook })
+
 describe('NotebookListPanel', () => {
   beforeEach(() => {
     updateCollectionMeta.mockClear()
@@ -69,8 +59,6 @@ describe('NotebookListPanel', () => {
     mockEtebaseState.deleteCollection.mockReset()
     mockNotebookState.toggleVisibility.mockClear()
     mockNotebookState.setActiveList.mockReset()
-    mockNotebookState.activeListId = 'notes-1'
-    defaultListeners.clear()
   })
 
   it('persists notebook color changes through collection metadata', () => {
@@ -244,8 +232,8 @@ describe('NotebookListPanel', () => {
     expect(classes).toEqual(expect.arrayContaining(['text-xs', 'max-md:text-base', '[@media(pointer:coarse)]:text-base']))
   })
 
-  it('makes the notebook it just created the default, which is where New note goes', async () => {
-    mockEtebaseState.createCollection.mockResolvedValue('notes-3')
+  it('leaves the default notebook unchanged when it creates one', async () => {
+    mockEtebaseState.createCollection.mockResolvedValue('notes-4')
     renderWithIntl(<NotebookListPanel />)
 
     fireEvent.click(screen.getByLabelText('Add notebook'))
@@ -253,16 +241,18 @@ describe('NotebookListPanel', () => {
     fireEvent.change(input, { target: { value: 'Recipes' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    await vi.waitFor(() => expect(mockNotebookState.setActiveList).toHaveBeenCalledWith('notes-3'))
-    expect(mockNotebookState.setActiveList).toHaveBeenCalledTimes(1)
+    // Its own precondition: the create went through and the field closed.
+    await vi.waitFor(() => expect(screen.queryByLabelText('Notebook name')).not.toBeInTheDocument())
+    expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(1)
+    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
   })
 
-  /** Starts a create that stays pending until finish() and checks, before anything else, that it does. */
+  /** Starts a create that stays pending until finishCreate() and checks, before anything else, that it does. */
   function startPendingCreate() {
     let returned = false
     let finish: (uid: string | null) => void = () => {}
     let fail: (error: Error) => void = () => {}
-    mockEtebaseState.createCollection.mockReturnValue(
+    mockEtebaseState.createCollection.mockReturnValueOnce(
       new Promise<string | null>((resolve, reject) => { finish = resolve; fail = reject })
         .then((uid) => { returned = true; return uid }, (error: Error) => { returned = true; throw error }),
     )
@@ -271,102 +261,15 @@ describe('NotebookListPanel', () => {
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: 'Recipes' } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    // Its own precondition: the create has started, has not returned, and the default is untouched.
+    // Its own precondition: the create has started and has not returned.
     expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(1)
     expect(returned).toBe(false)
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
     return {
       view,
       finishCreate: (uid: string | null) => act(async () => { finish(uid) }),
       failCreate: () => act(async () => { fail(new Error('create threw')) }),
       hasReturned: () => returned,
     }
-  }
-
-  it('leaves a default the user chose while the create was running', async () => {
-    const { finishCreate } = startPendingCreate()
-
-    chooseDefault('notes-3')
-    await finishCreate('notes-4')
-
-    await vi.waitFor(() => expect(screen.queryByLabelText('Notebook name')).not.toBeInTheDocument())
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
-  })
-
-  it('leaves a default chosen after the panel closed while the create was running', async () => {
-    const { view, finishCreate, hasReturned } = startPendingCreate()
-
-    // The mobile sheet closes and the panel unmounts; the create is still running.
-    view.unmount()
-    expect(screen.queryByLabelText('Notebook name')).not.toBeInTheDocument()
-    expect(hasReturned()).toBe(false)
-    chooseDefault('notes-3')
-    await finishCreate('notes-4')
-
-    expect(hasReturned()).toBe(true)
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
-    expect(defaultListeners.size).toBe(0)
-  })
-
-  it('leaves a default that was changed and then changed back while the create was running', async () => {
-    const { finishCreate, hasReturned } = startPendingCreate()
-
-    chooseDefault('notes-3')
-    chooseDefault('notes-1')
-    // Its own precondition: the default reads as it did when the create started.
-    expect(mockNotebookState.activeListId).toBe('notes-1')
-    expect(hasReturned()).toBe(false)
-    await finishCreate('notes-4')
-
-    expect(hasReturned()).toBe(true)
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
-    expect(defaultListeners.size).toBe(0)
-  })
-
-  it('stars nothing, stops watching and keeps the name when the create returns nothing', async () => {
-    const { finishCreate, hasReturned } = startPendingCreate()
-    // Its own precondition: the watcher is on while the create runs.
-    expect(defaultListeners.size).toBe(1)
-
-    await finishCreate(null)
-
-    expect(hasReturned()).toBe(true)
-    expect(defaultListeners.size).toBe(0)
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('Notebook name')).toHaveValue('Recipes')
-  })
-
-  it('stars nothing, stops watching and keeps the name when the create throws', async () => {
-    useToastStore.setState({ toasts: [] })
-    const { failCreate, hasReturned } = startPendingCreate()
-    expect(defaultListeners.size).toBe(1)
-    expect(useToastStore.getState().toasts).toEqual([])
-
-    await failCreate()
-    expect(useToastStore.getState().toasts).toEqual([expect.objectContaining({
-      variant: 'error',
-      message: 'Failed to create notebook. Please try again.',
-    })])
-
-    expect(hasReturned()).toBe(true)
-    expect(defaultListeners.size).toBe(0)
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('Notebook name')).toHaveValue('Recipes')
-
-    // The next create is not blocked by the one that failed.
-    mockEtebaseState.createCollection.mockResolvedValueOnce('notes-5')
-    fireEvent.keyDown(screen.getByLabelText('Notebook name'), { key: 'Enter' })
-    await vi.waitFor(() => expect(mockNotebookState.setActiveList).toHaveBeenCalledWith('notes-5'))
-  })
-
-  /** Queues one more pending create, so two can run at once; the helper above queues the first. */
-  function queuePendingCreate() {
-    let returned = false
-    let finish: (uid: string | null) => void = () => {}
-    mockEtebaseState.createCollection.mockReturnValueOnce(
-      new Promise<string | null>((resolve) => { finish = resolve }).then((uid) => { returned = true; return uid }),
-    )
-    return { finish: (uid: string | null) => act(async () => { finish(uid) }), hasReturned: () => returned }
   }
 
   /** Types a name into the add field of whatever panel is mounted and presses Enter. */
@@ -377,26 +280,42 @@ describe('NotebookListPanel', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
   }
 
-  /** The create "Recipes" is running in a panel that then closes; a reopened panel starts "Work". */
-  function overlapAcrossRemount() {
-    mockNotebookState.setActiveList.mockImplementation((id: string) => chooseDefault(id))
-    const first = startPendingCreate()
-    const second = queuePendingCreate()
-    first.view.unmount()
-    renderWithIntl(<NotebookListPanel />)
-    submitNotebook('Work')
-    // Its own precondition: both creates are running and none has returned or starred.
-    expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(2)
-    expect(first.hasReturned()).toBe(false)
-    expect(second.hasReturned()).toBe(false)
+  it('keeps the name and the default when the create returns nothing', async () => {
+    const { finishCreate, hasReturned } = startPendingCreate()
+
+    await finishCreate(null)
+
+    expect(hasReturned()).toBe(true)
+    expect(screen.getByLabelText('Notebook name')).toHaveValue('Recipes')
     expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
-    return { first: first.finishCreate, second: second.finish }
-  }
+  })
+
+  it('keeps the name and the default when the create throws, says so and lets the next one run', async () => {
+    useToastStore.setState({ toasts: [] })
+    const { failCreate, hasReturned } = startPendingCreate()
+    expect(useToastStore.getState().toasts).toEqual([])
+
+    await failCreate()
+
+    expect(hasReturned()).toBe(true)
+    expect(useToastStore.getState().toasts).toEqual([expect.objectContaining({
+      variant: 'error',
+      message: 'Failed to create notebook. Please try again.',
+    })])
+    expect(screen.getByLabelText('Notebook name')).toHaveValue('Recipes')
+
+    // The next create is not blocked by the one that failed.
+    mockEtebaseState.createCollection.mockResolvedValueOnce('notes-5')
+    fireEvent.keyDown(screen.getByLabelText('Notebook name'), { key: 'Enter' })
+    await vi.waitFor(() => expect(screen.queryByLabelText('Notebook name')).not.toBeInTheDocument())
+    expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(2)
+    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
+  })
 
   it('ignores a second Enter while the create in the same panel is running', async () => {
     const { finishCreate } = startPendingCreate()
 
-    // A new name typed while the first create runs, then Enter: main ignores it.
+    // A new name typed while the first create runs, then Enter: it is ignored.
     const input = screen.getByLabelText('Notebook name')
     fireEvent.change(input, { target: { value: 'Again' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -406,79 +325,19 @@ describe('NotebookListPanel', () => {
     expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(1)
   })
 
-  it('stars the create that started last when two overlap across a remount and the first returns first', async () => {
-    const { first, second } = overlapAcrossRemount()
-
-    await first('notes-4')
-    await second('notes-5')
-
-    expect(mockNotebookState.setActiveList.mock.calls).toEqual([['notes-4'], ['notes-5']])
-    expect(mockNotebookState.activeListId).toBe('notes-5')
-    expect(defaultListeners.size).toBe(0)
-  })
-
-  it('stars the create that started last when two overlap across a remount and the second returns first', async () => {
-    const { first, second } = overlapAcrossRemount()
-
-    await second('notes-5')
-    await first('notes-4')
-
-    expect(mockNotebookState.setActiveList.mock.calls).toEqual([['notes-5']])
-    expect(mockNotebookState.activeListId).toBe('notes-5')
-    expect(defaultListeners.size).toBe(0)
-  })
-
-  it('stars the earlier create when the one that started later fails first', async () => {
-    const { first, second } = overlapAcrossRemount()
-
-    await second(null)
-    // Its own precondition: the failed create starred nothing.
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
-    await first('notes-4')
-
-    expect(mockNotebookState.setActiveList.mock.calls).toEqual([['notes-4']])
-    expect(mockNotebookState.activeListId).toBe('notes-4')
-    expect(defaultListeners.size).toBe(0)
-  })
-
-  it('leaves a pick made between two overlapping creates', async () => {
-    const { first, second } = overlapAcrossRemount()
-
-    await first('notes-4')
-    chooseDefault('notes-3')
-    await second('notes-5')
-
-    expect(mockNotebookState.setActiveList.mock.calls).toEqual([['notes-4']])
-    expect(mockNotebookState.activeListId).toBe('notes-3')
-  })
-
   it('does not let a create that never returns block a later one after the panel was reopened', async () => {
-    mockNotebookState.setActiveList.mockImplementation((id: string) => chooseDefault(id))
     const first = startPendingCreate()
+    // The mobile sheet closes while the create runs and is opened again.
     first.view.unmount()
     renderWithIntl(<NotebookListPanel />)
-    // Its own precondition: the first create is still running and has not starred.
     expect(first.hasReturned()).toBe(false)
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
 
     mockEtebaseState.createCollection.mockResolvedValueOnce('notes-5')
     submitNotebook('Work')
 
-    await vi.waitFor(() => expect(mockNotebookState.setActiveList.mock.calls).toEqual([['notes-5']]))
+    await vi.waitFor(() => expect(screen.queryByLabelText('Notebook name')).not.toBeInTheDocument())
     expect(mockEtebaseState.createCollection).toHaveBeenCalledTimes(2)
     expect(first.hasReturned()).toBe(false)
-    // The stalled create returns much later and does not take the default back.
-    await first.finishCreate('notes-4')
-    expect(mockNotebookState.setActiveList.mock.calls).toEqual([['notes-5']])
-  })
-
-  it('stops watching the default once the create returns', async () => {
-    const { finishCreate } = startPendingCreate()
-    expect(defaultListeners.size).toBe(1)
-
-    await finishCreate('notes-4')
-
-    expect(defaultListeners.size).toBe(0)
   })
 
   it('returns focus to "+" after Enter adds a notebook', async () => {
@@ -522,8 +381,6 @@ describe('NotebookListPanel', () => {
 
     await vi.waitFor(() => expect(input).toHaveValue('Recipes'))
     expect(input).toHaveFocus()
-    // A notebook that was not made cannot become the default.
-    expect(mockNotebookState.setActiveList).not.toHaveBeenCalled()
   })
 
   it('draws a token-colored ring on the add field in place of no outline', () => {

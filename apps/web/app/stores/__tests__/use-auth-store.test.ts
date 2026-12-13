@@ -355,6 +355,84 @@ describe('useAuthStore', () => {
     })
   })
 
+  describe('Back at the 2FA code step', () => {
+    // etebaseLogIn as with 2FA on: the real code step (prompt store) opens before any session exists.
+    async function signInWithCodeStep() {
+      const { completeMfaLogin } = await import('@/app/lib/mfa')
+      await completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp'] })
+      return { authToken: 'never', savedSession: 'never' }
+    }
+    async function pressBack() {
+      const { useMfaPromptStore } = await import('@/app/lib/mfa')
+      await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+      useMfaPromptStore.getState().challenge!.answer(null)
+    }
+
+    it('ends unlock as cancelled: no error, no session, no completion', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)
+      useAuthStore.setState({
+        user: { id: 'user-1', email: 'test@example.com', planId: 'pro', isAdmin: false, onboardedAt: null },
+        isAuthenticated: true,
+      })
+      const unlock = useAuthStore.getState().unlockEtebaseSession('test@example.com', 'password123')
+      await pressBack()
+      await unlock
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isLoading: false })
+      expect(secureStore.etebase_session).toBeUndefined()
+    })
+
+    it('says 2FA is unavailable instead of a generic or wrong-password error', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('Second-factor authentication is temporarily unavailable on this server.'), { name: 'TemporaryServerError', status: 503, content: { code: 'mfa_unavailable' } }))
+      await useAuthStore.getState().login('test@example.com', 'password123')
+      expect(useAuthStore.getState().error).toBe("Two-factor sign-in isn't available right now. Try again later.")
+    })
+
+    it('says 2FA unavailable and lockout in the page language, with its duration format', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      const lang = document.documentElement.lang
+      document.documentElement.lang = 'de'
+      try {
+        vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('unavailable'), { name: 'TemporaryServerError', status: 503, content: { code: 'mfa_unavailable' } }))
+        await useAuthStore.getState().login('test@example.com', 'password123')
+        expect(useAuthStore.getState().error).toBe('Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.')
+        vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('locked'), { status: 429, retryAfter: '7200', content: { code: 'mfa_too_many_attempts' } }))
+        await useAuthStore.getState().login('test@example.com', 'password123')
+        expect(useAuthStore.getState().error).toBe('Zu viele Versuche. Versuch es in 2 Stunden erneut.')
+      } finally {
+        document.documentElement.lang = lang
+      }
+    })
+
+    it('ends the existing-account step of signup as cancelled: no provisioning error, the draft stays', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)
+      const serverUrl = 'https://sync.example.test'
+      useAuthStore.getState().prepareSignupDraft('existing@example.test', false)
+      useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, serverUrl, etebaseAccountReady: true } })
+      const draft = useAuthStore.getState().pendingSignup
+      const signup = useAuthStore.getState().createEtebaseAccount('existing@example.test', 'password123', serverUrl)
+      await pressBack()
+      await expect(signup).rejects.toMatchObject({ name: 'MfaLoginCancelled' })
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isLoading: false })
+      expect(useAuthStore.getState().pendingSignup).toBe(draft)
+      expect(secureStore.etebase_session).toBeUndefined()
+    })
+
+    it('ends login as cancelled, and the next attempt starts clean', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)
+      const login = useAuthStore.getState().login('test@example.com', 'password123')
+      await pressBack()
+      await login
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isAuthenticated: false })
+      vi.mocked(etebaseLogIn).mockRejectedValueOnce(new Error('unauthorized'))
+      await useAuthStore.getState().login('test@example.com', 'wrong')
+      expect(useAuthStore.getState()).toMatchObject({ signInCancelled: false, error: 'Invalid email or password. Please try again.' })
+    })
+  })
+
   it('unlockEtebaseSession restores only the local session for the signed-in account', async () => {
     useAuthStore.setState({
       user: { id: 'user-1', email: 'test@example.com', planId: 'pro', isAdmin: false, onboardedAt: null },
@@ -1749,7 +1827,7 @@ describe('useAuthStore', () => {
 
       await useAuthStore.getState().unlockEtebaseSession('new@example.com', 'password123')
 
-      expect(etebaseLogIn).toHaveBeenCalledWith('new@example.com', 'password123', undefined)
+      expect(etebaseLogIn).toHaveBeenCalledWith('new@example.com', 'password123', undefined, { epoch: expect.any(Number), generation: null })
       expect(principalCheck.verify).toHaveBeenCalledWith('mock-saved-session', '7')
       expect(secureStore.etebase_session).toBe('mock-saved-session')
       expect(vi.mocked(secureSet).mock.calls.at(-1)?.[2]).toMatchObject({ owner: 'user-1', identity })

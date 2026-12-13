@@ -188,3 +188,72 @@ describe('CollectionListItem keyboard focus', () => {
     expect(input.className).toContain('focus:ring-[rgb(var(--focus-ring))]')
   })
 })
+
+describe('CollectionListItem new item button', () => {
+  function renderWith(newItem?: { label: string; disabled: boolean; onClick: () => void } | null) {
+    return renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault={false}
+        canDelete
+        itemLabel="notebook"
+        defaultLabel="Default notebook"
+        deleteLabel="Delete notebook"
+        newItem={newItem}
+        onToggleVisibility={vi.fn()}
+        onRename={vi.fn()}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+  }
+  const actions = () => screen.getByRole('button', { name: 'Open Personal actions' })
+
+  // Calendar, Contacts and Tasks pass nothing: their rows must stay as they were.
+  it('leaves a row without it as it was', () => {
+    renderWith()
+    expect(screen.getAllByRole('button')).toHaveLength(3)
+    expect(actions().parentElement).toHaveClass('w-10')
+    expect(actions().parentElement).not.toHaveClass('w-14')
+    expect(actions().previousElementSibling).toBeNull()
+  })
+
+  it('keeps the room, and adds no button, on a row that cannot take a new item', () => {
+    renderWith(null)
+    expect(screen.getAllByRole('button')).toHaveLength(3)
+    expect(actions().parentElement).toHaveClass('w-14')
+  })
+
+  it('sits before the actions button with a 44px phone target and a token-colored focus ring', () => {
+    const onClick = vi.fn()
+    renderWith({ label: 'New note in Personal', disabled: false, onClick })
+    const add = screen.getByRole('button', { name: 'New note in Personal' })
+
+    expect(actions().previousElementSibling).toBe(add)
+    expectMobileSquare(add)
+    expect(add.className).toContain('focus:ring-[rgb(var(--focus-ring))]')
+    fireEvent.click(add)
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes an open actions menu', () => {
+    renderWith({ label: 'New note in Personal', disabled: false, onClick: vi.fn() })
+    fireEvent.click(actions())
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'New note in Personal' }))
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('does nothing while turned off', () => {
+    const onClick = vi.fn()
+    renderWith({ label: 'New note in Personal', disabled: true, onClick })
+    const add = screen.getByRole('button', { name: 'New note in Personal' })
+    expect(add).toBeDisabled()
+    fireEvent.click(add)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+})

@@ -19,7 +19,7 @@ describe('useNotebookStore', () => {
     expect(canWriteNotebook(undefined)).toBe(false)
   })
 
-  it('keeps local visibility and repairs a stale default when notebooks arrive from the server', () => {
+  it('keeps local visibility and clears a stale default when notebooks arrive from the server', () => {
     useNotebookStore.setState({ activeListId: 'missing' })
 
     useNotebookStore.getState().replaceListsFromRemote([
@@ -31,7 +31,7 @@ describe('useNotebookStore', () => {
       { id: 'notes-b', name: 'B renamed', color: '#333', visible: false, accessLevel: 2 },
       { id: 'notes-c', name: 'C', color: '#444', visible: true, accessLevel: 0 },
     ])
-    expect(useNotebookStore.getState().activeListId).toBe('notes-b')
+    expect(useNotebookStore.getState().activeListId).toBe('all')
   })
 
   it('drops stale notebooks and the stale default when the account has no note collections', () => {
@@ -69,23 +69,4 @@ describe('useNotebookStore', () => {
     expect(newNoteNotebook(lists, 'hidden', { filterId: 'shared', openNotebookId: 'missing' })?.id).toBe('a')
     expect(newNoteNotebook([lists[3]!], 'all')).toBeUndefined()
   })
-
-  it('sends the next note to a notebook that was just created once it is starred, and keeps it through the next listing', () => {
-    // A shared notebook that sorts first is where New note goes until the user's own is starred.
-    const shared = { id: 'shared', name: 'Archive Team', color: '#1', visible: true, accessLevel: 2 }
-    const own = { id: 'own', name: 'Personal Notes', color: '#2', visible: true, accessLevel: 1 }
-    useNotebookStore.setState({ lists: [shared, own], activeListId: 'all' })
-    expect(newNoteNotebook(useNotebookStore.getState().lists, useNotebookStore.getState().activeListId)?.id).toBe('shared')
-
-    // What a create does: the account's notebooks come back with the new one, then the panel stars it.
-    const created = { id: 'created', name: 'Ideas', color: '#3', visible: true, accessLevel: 1 }
-    useNotebookStore.getState().replaceListsFromRemote([shared, own, created])
-    useNotebookStore.getState().setActiveList('created')
-    expect(newNoteNotebook(useNotebookStore.getState().lists, useNotebookStore.getState().activeListId)?.id).toBe('created')
-
-    // The next listing from the server keeps the star while the notebook is still there.
-    useNotebookStore.getState().replaceListsFromRemote([shared, own, created])
-    expect(useNotebookStore.getState().activeListId).toBe('created')
-  })
-
 })

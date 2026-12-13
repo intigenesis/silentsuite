@@ -809,6 +809,30 @@
     <string name="notes_editor_body_hint">Note</string>
     <string name="notes_editor_undo">Undo</string>
     <string name="notes_editor_redo">Redo</string>
+    <!-- The editor's toolbar action that shows the formatted note, and, while it shows, goes back to the text. -->
+    <string name="notes_editor_preview">Preview</string>
+    <string name="notes_editor_edit">Edit</string>
+    <!-- The formatted note. Images in a note are never loaded; the placeholder names the image by its description, as the web does. -->
+    <string name="notes_image_not_shown">Image not shown</string>
+    <string name="notes_image_not_shown_alt">Image not shown: %1$s</string>
+    <string name="notes_task_checked">Checked</string>
+    <string name="notes_task_unchecked">Not checked</string>
+    <string name="notes_list_level">Level %1$d</string>
+    <string name="notes_role_quote">Quote</string>
+    <string name="notes_role_code">Code</string>
+    <string name="notes_table_cell">%1$s: %2$s</string>
+    <!-- A table link offered to a screen reader: where it goes (the site, or a mail address) first, then its text. -->
+    <string name="notes_table_link_action">Link to %2$s: %1$s</string>
+    <string name="notes_rendered_pane">Formatted note</string>
+    <string name="notes_fields_pane">Editable note</string>
+    <string name="notes_rendering">Formatting the note</string>
+    <string name="notes_too_large_to_format">Shown as plain text: this note is too large to format on this device.</string>
+    <!-- Asked before a link in a note opens, with the full address below the message. -->
+    <string name="notes_link_title">Open this link?</string>
+    <string name="notes_link_message">It opens in another app, with this address:</string>
+    <string name="notes_link_open">Open</string>
+    <string name="notes_link_host">Site: %1$s</string>
+    <string name="notes_link_no_app">No app on this device can open this link.</string>
     <string name="notes_editor_saved">Saved on this device</string>
     <string name="notes_editor_saved_details_kept">Saved on this device. This note\'s details can\'t be updated by this app.</string>
     <string name="notes_editor_synced">Synced</string>
@@ -858,6 +882,8 @@
     <string name="notes_held_copy">Copy</string>
     <string name="notes_held_try_again">Try again</string>
     <string name="notes_held_copied">Copied</string>
+    <string name="notes_copy_note">Copy note</string>
+    <string name="notes_copy_too_large">This text is too large to copy.</string>
     <string name="notes_held_clip_label">Note text</string>
     <string name="notes_held_notebook">In %1$s.</string>
     <string name="notes_held_reason_read_only">Its notebook is read-only for you.</string>

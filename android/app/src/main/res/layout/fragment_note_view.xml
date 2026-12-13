@@ -28,11 +28,17 @@
         android:text="@string/notes_editor_open_unsynced"
         android:visibility="gone" />
 
+    <!-- The editor's fields scroll here; the formatted note (the viewer, and the editor's Preview) is a list of rows
+         in note_rendered, which shows in their place (NoteViewFragment). -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
     <ScrollView
         android:id="@+id/note_scroll"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="match_parent"
         android:fillViewport="true">
 
         <LinearLayout
@@ -40,32 +46,6 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:padding="@dimen/spacing_16">
-
-            <TextView
-                android:id="@+id/note_title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
-                android:textColor="@color/semantic_on_surface"
-                android:textIsSelectable="true" />
-
-            <TextView
-                android:id="@+id/note_meta"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/spacing_8"
-                android:textAppearance="@style/TextAppearance.Material3.BodySmall"
-                android:textColor="@color/semantic_on_surface_variant" />
-
-            <TextView
-                android:id="@+id/note_body"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/spacing_16"
-                android:lineSpacingMultiplier="1.2"
-                android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
-                android:textColor="@color/semantic_on_surface"
-                android:textIsSelectable="true" />
 
             <!-- The editor's fields, whose own Cut and Copy mark the clip sensitive. saveEnabled is off: the text never goes into saved instance state, where a long
                  body would cross Binder. The keyboard is asked not to learn from it or suggest. No underline, as on a page: the body takes the room
@@ -109,6 +89,15 @@
                 android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/note_rendered"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:padding="@dimen/spacing_16"
+        android:visibility="gone" />
+    </FrameLayout>
 
     <!-- Saved on this device, then synced or why it waits; or why the text was not saved. Announced when it changes. -->
     <TextView

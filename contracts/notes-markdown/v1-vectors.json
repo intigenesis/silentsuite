@@ -634,6 +634,45 @@
       "note": "A valid CommonMark autolink by syntax; shown as its text, not live."
     },
     {
+      "id": "link-javascript-letters-after-scheme",
+      "since": "commonmark",
+      "markdown": "[a](javascript:/abcdefabcdefabcdefabcdefabcdefab/;alert(1))",
+      "expect": {
+        "blocks": ["paragraph"],
+        "links": [],
+        "images": [],
+        "text": ["a"],
+        "absent": ["javascript"]
+      },
+      "note": "Joplin GHSA-x9vj-jrqf-9wcm: an unanchored allowlist let javascript:/ plus 32 letters through. The scheme check is anchored at the start of the target."
+    },
+    {
+      "id": "link-javascript-authority-and-newline",
+      "since": "commonmark",
+      "markdown": "[a](javascript://example.com/%0Aalert(1))",
+      "expect": {
+        "blocks": ["paragraph"],
+        "links": [],
+        "images": [],
+        "text": ["a"],
+        "absent": ["javascript","example.com"]
+      },
+      "note": "Looks like an address with a host; the encoded newline ends the script comment. Not live."
+    },
+    {
+      "id": "link-javascript-web-address-in-comment",
+      "since": "commonmark",
+      "markdown": "[a](javascript:alert(1)//https://example.com/)",
+      "expect": {
+        "blocks": ["paragraph"],
+        "links": [],
+        "images": [],
+        "text": ["a"],
+        "absent": ["javascript","example.com"]
+      },
+      "note": "A web address after the script does not make the target a web address. Not live."
+    },
+    {
       "id": "link-data-scheme",
       "since": "commonmark",
       "markdown": "[a](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)",

@@ -83,7 +83,7 @@ export function Sidebar() {
             <Link
               key={href}
               href={href}
-              className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${
+              className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
                 isActive
                   ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
                   : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
@@ -112,7 +112,7 @@ export function Sidebar() {
         {isAdmin && !isAndroidBundle && (
           <DesktopBrowserLink
             href="/admin"
-            className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${
+            className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
               pathname.startsWith('/admin')
                 ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
                 : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
@@ -133,7 +133,7 @@ export function Sidebar() {
         {!isAndroidBundle && <TrialStatusLink expanded={isExpanded} />}
         {!isAndroidBundle && <Link
           href="/settings"
-          className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${
+          className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
             pathname.startsWith('/settings')
               ? 'bg-[rgb(var(--primary))]/10 text-[rgb(var(--primary-text))] font-medium'
               : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))]'
@@ -153,7 +153,7 @@ export function Sidebar() {
 
         <button
           onClick={toggle}
-          className="flex items-center gap-3 rounded-md px-2 py-2 text-sm text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+          className="flex items-center gap-3 rounded-md px-2 py-2 text-sm text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))]"
           aria-label={isExpanded ? t('collapseSidebar') : t('expandSidebar')}
         >
           {isExpanded ? (

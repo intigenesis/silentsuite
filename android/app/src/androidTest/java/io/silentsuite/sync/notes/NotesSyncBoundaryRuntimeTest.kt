@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.CalendarContract
+import android.text.Spanned
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -81,6 +82,7 @@ import io.silentsuite.sync.ui.notes.NoteContent
 import io.silentsuite.sync.ui.notes.NoteDeleteConfirmation
 import io.silentsuite.sync.ui.notes.NoteEditorCore
 import io.silentsuite.sync.ui.notes.NoteEditorViewModel
+import io.silentsuite.sync.ui.notes.NoteMarkdownRows
 import io.silentsuite.sync.ui.notes.NoteMoveConfirmation
 import io.silentsuite.sync.ui.notes.PendingUnavailable
 import io.silentsuite.sync.ui.notes.SaveResult
@@ -5111,6 +5113,7 @@ class NotesSyncBoundaryRuntimeTest {
         val probe = MainThreadStoreProbe().apply { install() }
         val arrived = CountDownLatch(1)
         val gate = CountDownLatch(1)
+        var viewer: NoteViewFragment? = null
         try {
             var closing = 0
             ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-lost")).use { scenario ->
@@ -5150,10 +5153,17 @@ class NotesSyncBoundaryRuntimeTest {
                     assertEquals(activity.getString(R.string.notes_read_only_banner), banner.text.toString())
                     val open = activity.findViewById<View>(R.id.note_open_unsynced)
                     assertEquals(View.VISIBLE, open.visibility)
+                    viewer = editorOf(activity)
+                    assertTrue("the viewer shows its reading view", viewer!!.holdsRenderedViews)
+                    assertNull("the viewer opens on the formatted note, so it is no pane announced on its own",
+                        androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_rendered)))
                     open.performClick()
                 }
                 waitUntil("Unsynced text to show the typed text") {
                     heldText(scenario)?.renderedRows?.singleOrNull()?.body == "Typed before access changed, and typed after"
+                }
+                scenario.onActivity { _ ->
+                    assertFalse("the screen under Unsynced text keeps no reading view or its rows", viewer!!.holdsRenderedViews)
                 }
                 val row = heldText(scenario)!!.renderedRows!!.single()
                 assertEquals(listOf(note.uid, now.version, HeldReason.READ_ONLY), listOf(row.noteUid, row.version, row.held))
@@ -5494,7 +5504,8 @@ class NotesSyncBoundaryRuntimeTest {
         val identity = ExactAccountIdentity(account.type, account.name, "gen-gate")
         val notebook = uploadNotebook("Work")
         val confirmed = uploadNote(notebook, "Plan", "Server plan", mtime = 1_000L)
-        val untouched = uploadNote(notebook, "List", "Server list", mtime = 1_500L)
+        val source = "Server list\n\n- **milk**\n- [eggs](https://example.com/eggs)"
+        val untouched = uploadNote(notebook, "List", source, mtime = 1_500L)
         syncNow(account, "gen-gate")
         editLocally(account, "gen-gate", notebook, confirmed.uid, "Plan", "Confirmed for the discard", mtime = 2_000L)
         val stopped = pending(account, "gen-gate")
@@ -5538,8 +5549,22 @@ class NotesSyncBoundaryRuntimeTest {
                         val banner = activity.findViewById<TextView>(R.id.note_banner)
                         assertEquals(View.VISIBLE, banner.visibility)
                         assertEquals(why, banner.text.toString())
-                        activity.onSupportNavigateUp()
                     }
+                    // The formatted text is selected one block at a time: Copy note takes the whole note's source.
+                    if (note == untouched) {
+                        waitUntil("Copy note to be offered") { menuItem(scenario, R.id.note_copy_all)?.first == true }
+                        val clips = CopyOnWriteArrayList<android.content.ClipData>()
+                        io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = { clips += it }
+                        try {
+                            scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_copy_all, 0)) }
+                        } finally {
+                            io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = null
+                        }
+                        val clip = clips.single()
+                        assertEquals("List\n\n$source", clip.getItemAt(0).text.toString())
+                        assertEquals(true, clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))
+                    }
+                    scenario.onActivity { activity -> activity.onSupportNavigateUp() }
                 }
             }
             assertSameFiles("the confirmed text stays held", heldFiles, filesOnDisk(store).filterKeys { it.endsWith(".note") })
@@ -5985,6 +6010,624 @@ class NotesSyncBoundaryRuntimeTest {
             probe.assertNoneOnMain()
         } finally {
             probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * The editor's Preview: the note's text formatted in place of the fields, by the Notes Markdown profile's rules on
+     * screen (a heading marked as one, task rows that say their state, one live link, the image a labeled placeholder
+     * and never a URL, raw HTML as its text), with Undo and Redo waiting and the status line as it was. Back to Edit,
+     * the fields hold the same text and Undo takes back the typing, which the next autosave writes. Previewing again,
+     * nothing of the earlier body shows while the new one is formatted.
+     */
+    @Test fun thePreviewShowsTheTextFormattedAndKeepsTheTextUndoAndStatusLine() {
+        val account = newAccount("gen-editor-preview")
+        val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-preview")
+        val store = pending(account, "gen-editor-preview")
+        val notebook = uploadNotebook("Work")
+        val body = "# Plan\n\nSome **bold** text, [docs](https://example.com/docs) and [bad](javascript:alert(1)).\n\n" +
+            "![pixel](https://tracker.example/p.png)\n\n<script>alert(1)</script>\n\n- [x] done\n- [ ] todo\n\n1. first\n\n" +
+            "- outer\n  - inner\n  - ```\n    nested code\n    ```\n  - | k |\n    |---|\n    | v |\n  - |   |\n    |---|\n    | w |\n\n> quoted\n\n```\ncode line\n```\n\n| Day | Distance | Notes |\n|---|---:|---|\n| Sat |  | long climb |\n|  |  |  |"
+        val note = uploadNote(notebook, "Plan", body, mtime = 1_000L)
+        syncNow(account, "gen-editor-preview")
+        // Off Wi-Fi, so the status line takes its waiting form; no run sends anything.
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs(real = false)
+        val probe = MainThreadStoreProbe().apply { install() }
+        try {
+            var closing = 0
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-preview")).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).append("\n\nTyped here.") }
+                val typed = awaitSave(scenario, "the typing to be saved")
+                assertTrue("saved on this device: $typed", typed is SaveResult.Saved)
+                val waiting = "${context.getString(R.string.notes_editor_saved)}. ${context.getString(R.string.notes_editor_waiting_wifi_sync_now)}"
+                waitUntil("the status line") { statusLine(scenario) == waiting }
+                waitUntil("Undo to be offered") { menuItem(scenario, R.id.note_undo) == (true to true) }
+
+                scenario.onActivity { activity ->
+                    assertNull("the fields are no pane before the first switch, so opening the editor says nothing more",
+                        androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_scroll)))
+                    assertEquals(context.getString(R.string.notes_editor_preview), actionBar(activity).menu.findItem(R.id.note_preview).title.toString())
+                    assertTrue("Preview ran", actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0))
+                    // The checks below read every row, more than a small screen shows: the list is made tall enough to
+                    // lay all of them out.
+                    activity.findViewById<View>(R.id.note_rendered).apply { layoutParams = layoutParams.apply { height = 12_000 } }
+                }
+                waitUntil("the formatted text") { onEditor(scenario) { it.previewing && it.renderedRows.isNotEmpty() } == true }
+                waitUntil("the formatted rows on screen") { renderedTexts(scenario).any { it.text.toString() == "todo" } }
+                scenario.onActivity { activity ->
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.note_scroll).visibility)
+                    assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.note_rendered).visibility)
+                    val menu = actionBar(activity).menu
+                    assertEquals(context.getString(R.string.notes_editor_edit), menu.findItem(R.id.note_preview).title.toString())
+                    assertFalse("the editor copies from its fields", menu.findItem(R.id.note_copy_all).isVisible)
+                    for (id in listOf(R.id.note_undo, R.id.note_redo)) {
+                        assertTrue("Undo and Redo stay in place", menu.findItem(id).isVisible)
+                        assertFalse("and wait while Preview shows", menu.findItem(id).isEnabled)
+                    }
+                }
+                val texts = renderedTexts(scenario)
+                val shown = texts.joinToString("\n") { it.text.toString() }
+                assertTrue(shown, shown.contains("Some bold text, docs and bad."))
+                assertTrue(shown, shown.contains(context.getString(R.string.notes_image_not_shown_alt, "pixel")))
+                assertTrue(shown, shown.contains("<script>alert(1)</script>"))
+                assertTrue(shown, shown.contains("Typed here."))
+                assertFalse("no image address anywhere", shown.contains("tracker.example"))
+                scenario.onActivity { _ ->
+                    val heading = texts.single { it.text.toString() == "Plan" && androidx.core.view.ViewCompat.isAccessibilityHeading(it) }
+                    assertTrue(heading.isShown)
+                    val states = texts.associate { it.text.toString() to androidx.core.view.ViewCompat.getStateDescription(it)?.toString() }
+                    assertEquals(context.getString(R.string.notes_task_checked), states["done"])
+                    assertEquals(context.getString(R.string.notes_task_unchecked), states["todo"])
+                    // The ordered item's text starts where the task items' text does: its number stands in the
+                    // place a checkbox or bullet takes.
+                    fun textX(view: TextView, offset: Int): Float {
+                        val location = IntArray(2).also { view.getLocationOnScreen(it) }
+                        return location[0] + view.totalPaddingLeft + view.layout.getPrimaryHorizontal(offset)
+                    }
+                    val todo = texts.single { it.text.toString() == "todo" }
+                    val first = texts.single { it.text.toString() == "1. first" }
+                    assertEquals("the ordered item's text lines up with the task text", textX(todo, 0), textX(first, "1. ".length), 2f)
+                    assertTrue("and its number stands before that", textX(first, 0) < textX(todo, 0) - 4)
+                    val spans = texts.flatMap { view -> (view.text as? Spanned)?.let { it.getSpans(0, it.length, Any::class.java).toList() }.orEmpty() }
+                    assertEquals("one live link, to its address", listOf("https://example.com/docs"),
+                        spans.filterIsInstance<io.silentsuite.sync.ui.notes.NoteLinkSpan>().map { it.href })
+                    assertEquals("a link is drawn in the text-on-light green, which reads at 4.5:1 and more",
+                        androidx.core.content.ContextCompat.getColor(context, R.color.semantic_action_text),
+                        texts.single { it.text.toString() == "Some bold text, docs and bad." }.linkTextColors.defaultColor)
+                    assertEquals("no other link or image span", emptyList<Any>(), spans.filter {
+                        it is android.text.style.URLSpan || it is android.text.style.ImageSpan ||
+                            (it is android.text.style.ClickableSpan && it !is io.silentsuite.sync.ui.notes.NoteLinkSpan)
+                    })
+                }
+                // For a screen reader: the formatted list is a pane, a nested item states its level, a quote and a code
+                // block say what they are, and a table row is one stop that reads every cell after its column's name.
+                scenario.onActivity { activity ->
+                    val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+                    assertEquals(context.getString(R.string.notes_rendered_pane), androidx.core.view.ViewCompat.getAccessibilityPaneTitle(list)?.toString())
+                    assertNull("the hidden fields are no pane", androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_scroll)))
+                    list.scrollToPosition(list.adapter!!.itemCount - 1)
+                }
+                waitUntil("the end of the note on screen") { renderedTexts(scenario).map { it.text.toString() }.containsAll(listOf("inner", "nested code", "quoted", "code line")) }
+                val end = renderedTexts(scenario)
+                scenario.onActivity { activity ->
+                    fun role(view: View) = androidx.core.view.accessibility.AccessibilityNodeInfoCompat.wrap(view.createAccessibilityNodeInfo()).roleDescription?.toString()
+                    val inner = end.single { it.text.toString() == "inner" }
+                    assertEquals(context.getString(R.string.notes_list_level, 2), androidx.core.view.ViewCompat.getStateDescription(inner)?.toString())
+                    assertNull("a top-level item states no level", androidx.core.view.ViewCompat.getStateDescription(end.single { it.text.toString() == "outer" }))
+                    assertEquals(context.getString(R.string.notes_role_quote), role(end.single { it.text.toString() == "quoted" }))
+                    assertEquals(context.getString(R.string.notes_role_code), role(end.single { it.text.toString() == "code line" }))
+                    assertNull("plain text has no role", role(end.single { it.text.toString() == "Typed here." }))
+                    val rows = ArrayList<android.widget.TableRow>()
+                    fun collect(view: View) {
+                        if (view is android.widget.TableRow) rows += view else if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i))
+                    }
+                    collect(activity.findViewById(R.id.note_rendered))
+                    assertEquals(listOf("k", "k: v", null, "w", "Day, Distance, Notes", "Day: Sat, Notes: long climb", null), rows.map { it.contentDescription?.toString() })
+                    assertTrue("a row is one stop", listOf(0, 1, 3, 4, 5).all { rows[it].createAccessibilityNodeInfo().isScreenReaderFocusable })
+                    for (silent in listOf(2, 6)) assertEquals("a row with nothing to say is no stop", View.IMPORTANT_FOR_ACCESSIBILITY_NO, rows[silent].importantForAccessibility)
+                    // A nested item that starts with a code block or a table states its level there: on the table's first
+                    // row that is a stop.
+                    val level = context.getString(R.string.notes_list_level, 2)
+                    assertEquals(level, androidx.core.view.ViewCompat.getStateDescription(end.single { it.text.toString() == "nested code" })?.toString())
+                    assertEquals(level, androidx.core.view.ViewCompat.getStateDescription(rows[0])?.toString())
+                    assertNull("a header that says nothing is no stop, so not where the level is", androidx.core.view.ViewCompat.getStateDescription(rows[2]))
+                    assertEquals(level, androidx.core.view.ViewCompat.getStateDescription(rows[3])?.toString())
+                    assertNull("a top-level table states no level", androidx.core.view.ViewCompat.getStateDescription(rows[4]))
+                    // A code block's or table's sideways scroller offers a screen reader no scroll, so TalkBack scrolls the
+                    // note past a wide block at the bottom edge instead of stopping there.
+                    val scrollers = ArrayList<android.widget.HorizontalScrollView>()
+                    fun scrollers(view: View) {
+                        if (view is android.widget.HorizontalScrollView) scrollers += view
+                        if (view is ViewGroup) for (i in 0 until view.childCount) scrollers(view.getChildAt(i))
+                    }
+                    scrollers(activity.findViewById(R.id.note_rendered))
+                    assertTrue("code and table scrollers on screen: ${scrollers.map { it.getChildAt(0).javaClass.simpleName }}",
+                        scrollers.any { it.getChildAt(0) is android.widget.TableLayout } && scrollers.any { it.getChildAt(0) is TextView })
+                    // A code block made wider than the screen, so the checks below are about a scroller that could scroll.
+                    val code = scrollers.first { it.getChildAt(0) is TextView }
+                    (code.getChildAt(0) as TextView).apply {
+                        text = "wide ".repeat(80)
+                        measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                        layout(0, 0, measuredWidth, height)
+                    }
+                    assertTrue("a scroller that can scroll sideways", code.canScrollHorizontally(1))
+                    val sideways = listOf(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD,
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD,
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT,
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT).map { it.id }
+                    try {
+                        // With touch exploration on, TalkBack's mode, no scroller offers a scroll.
+                        io.silentsuite.sync.ui.notes.NoteMarkdownAdapter.touchExplorationForTesting = true
+                        for (scroller in scrollers) {
+                            val info = scroller.createAccessibilityNodeInfo()
+                            assertFalse("a sideways scroller is not scrollable for TalkBack", info.isScrollable)
+                            assertEquals("and offers no scroll", emptyList<Int>(), info.actionList.map { it.id }.filter { it in sideways })
+                            assertFalse(scroller.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
+                        }
+                        // Without it (Switch Access, Voice Access), the wide one still scrolls, so its user can see the rest.
+                        io.silentsuite.sync.ui.notes.NoteMarkdownAdapter.touchExplorationForTesting = false
+                        val info = code.createAccessibilityNodeInfo()
+                        assertTrue("the wide scroller scrolls for other services", info.isScrollable &&
+                            info.actionList.any { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+                        assertTrue("and the scroll runs", code.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
+                    } finally {
+                        io.silentsuite.sync.ui.notes.NoteMarkdownAdapter.touchExplorationForTesting = null
+                    }
+                    assertTrue("cells are not stops of their own",
+                        rows.all { row -> (0 until row.childCount).all { row.getChildAt(it).importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO } })
+                }
+                assertEquals("the status line is as it was", waiting, statusLine(scenario))
+
+                scenario.onActivity { activity -> assertTrue("Edit ran", actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                waitUntil("the fields again") { onEditor(scenario) { !it.previewing } == true }
+                scenario.onActivity { activity ->
+                    assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.note_scroll).visibility)
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.note_rendered).visibility)
+                    assertEquals("$body\n\nTyped here.", activity.findViewById<EditText>(R.id.note_body_edit).text.toString())
+                    // Once switched, the fields are a pane too, so each switch changes the pane title TalkBack says.
+                    assertEquals(context.getString(R.string.notes_fields_pane),
+                        androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_scroll))?.toString())
+                    assertNull(androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_rendered)))
+                }
+                waitUntil("Undo to be offered again") { menuItem(scenario, R.id.note_undo) == (true to true) }
+                scenario.onActivity { activity ->
+                    assertTrue("Undo ran", actionBar(activity).menu.performIdentifierAction(R.id.note_undo, 0))
+                    assertEquals(body, activity.findViewById<EditText>(R.id.note_body_edit).text.toString())
+                }
+                val undone = awaitSave(scenario, "the undone text to be saved", above = typed.savedVersion)
+                assertTrue("saved on this device: $undone", undone is SaveResult.Saved)
+                assertEquals(body, decryptThroughStoredCopy(store, (store.read(note.uid) as PendingNotesStore.Read.Present).entry).contentString)
+
+                // Preview again, its formatting held: nothing of the earlier body, which had "Typed here.", shows meanwhile.
+                val held = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                NoteViewFragment.beforeRenderForTesting = {
+                    held.countDown()
+                    check(release.await(30, TimeUnit.SECONDS)) { "released" }
+                }
+                try {
+                    scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                    assertTrue("the formatting started", held.await(30, TimeUnit.SECONDS))
+                    waitUntil("the list laid out") {
+                        var settled = false
+                        scenario.onActivity { activity ->
+                            val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+                            settled = list.isShown && !list.isLayoutRequested && !list.hasPendingAdapterUpdates()
+                        }
+                        settled
+                    }
+                    assertEquals("no rows of the earlier body", emptyList<String>(),
+                        renderedTexts(scenario).map { it.text.toString() } + checkNotNull(onEditor(scenario) { it.renderedRows.map { row -> row.kind.name } }))
+                } finally {
+                    release.countDown()
+                    NoteViewFragment.beforeRenderForTesting = null
+                }
+                waitUntil("the new rows") { renderedTexts(scenario).any { it.text.toString() == "todo" } }
+                assertFalse("the text undone is gone", renderedTexts(scenario).any { it.text.toString().contains("Typed here.") })
+                closing = runs.size
+            }
+            awaitClosingRun(identity, runs, closing)
+            probe.assertNoneOnMain()
+        } finally {
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * A link in a note opens only through the question that shows its full address: a tap on the link asks, Cancel
+     * starts nothing, Open starts the browser or mail app with exactly that address, a link the profile does not allow
+     * is text that cannot be tapped, and Copy from the formatted text marks the clip sensitive. The starts are caught
+     * by blocking activity monitors, so no other app opens.
+     */
+    @Test fun aLinkOpensOnlyAfterTheQuestionShowsItsFullAddressAndCopyMarksTheClipSensitive() {
+        val account = newAccount("gen-editor-links")
+        val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-links")
+        pending(account, "gen-editor-links")
+        val notebook = uploadNotebook("Work")
+        val body = "[docs](https://example.com/docs?q=1) and [mail](mailto:a@example.com) and [scan](intent://scan/#Intent;end)\n\n" +
+            "[bank](https://b%D0%B0nk.example/)\n\n| Where | Also |\n|---|---|\n| [cell](https://example.com/cell) |  |\n" +
+            "| [Pay](https://bank.example/pay) | [Pay](https://attacker.example/pay) |\n| [ ](https://example.com/blank) |  |\n\nCopy this sentence."
+        val note = uploadNote(notebook, "Links", body, mtime = 1_000L)
+        syncNow(account, "gen-editor-links")
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs(real = false)
+        val probe = MainThreadStoreProbe().apply { install() }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val browser = Starts(android.content.Intent.ACTION_VIEW, "https").also { instrumentation.addMonitor(it) }
+        val mail = Starts(android.content.Intent.ACTION_SENDTO, "mailto").also { instrumentation.addMonitor(it) }
+        val clips = CopyOnWriteArrayList<android.content.ClipData>()
+        io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = { clips += it }
+        try {
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-links")).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                waitUntil("the formatted rows on screen") { renderedTexts(scenario).any { it.text.toString() == "Copy this sentence." } }
+                val links = renderedTexts(scenario).single { it.text.toString() == "docs and mail and scan" }
+                scenario.onActivity { _ ->
+                    val spans = (links.text as Spanned).let { it.getSpans(0, it.length, io.silentsuite.sync.ui.notes.NoteLinkSpan::class.java).toList() }
+                    assertEquals(listOf("https://example.com/docs?q=1", "mailto:a@example.com"), spans.map { it.href })
+                    assertEquals("the intent link is text", emptyList<Any>(),
+                        (links.text as Spanned).getSpans(links.text.indexOf("scan"), links.text.length, android.text.style.ClickableSpan::class.java).toList())
+                }
+                // After Cancel a screen reader's focus goes back to the link's row, not to the first item on screen. This
+                // run has no screen reader, so the call itself is what is seen.
+                // It waits for the screen's window to have focus again, as the question's window goes first.
+                val focusedBack = java.util.concurrent.CopyOnWriteArrayList<View>()
+                val focusedBeforeWindow = java.util.concurrent.CopyOnWriteArrayList<View>()
+                scenario.onActivity { activity ->
+                    editorOf(activity).returnAccessibilityFocus = {
+                        if (!it.hasWindowFocus()) focusedBeforeWindow += it
+                        focusedBack += it
+                    }
+                }
+                // A focus return waits for the window and then a moment; a check that none came waits longer.
+                fun settle() {
+                    SystemClock.sleep(1_000)
+                    instrumentation.waitForIdleSync()
+                }
+
+                // A tap on "docs" asks; Cancel starts nothing.
+                tapText(scenario, links, "docs")
+                waitUntil("the question") { linkQuestion(scenario) != null }
+                assertEquals("https://example.com/docs?q=1", linkQuestion(scenario))
+                // A view's text direction is resolved when it is first measured: read it once the address is laid out.
+                waitUntil("the address laid out") {
+                    onEditor(scenario) { it.linkDialog?.dialog?.findViewById<TextView>(R.id.note_link_address)?.layout != null } == true
+                }
+                scenario.onActivity { activity ->
+                    val dialog = checkNotNull(editorOf(activity).linkDialog?.dialog as? androidx.appcompat.app.AlertDialog)
+                    assertEquals(context.getString(R.string.notes_link_title), dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.text.toString())
+                    val address = dialog.findViewById<TextView>(R.id.note_link_address)!!
+                    // The app declares no RTL support, so the view resolves first-strong; the address is ASCII from a Latin scheme.
+                    assertEquals("laid out left to right", android.text.Layout.DIR_LEFT_TO_RIGHT, address.layout.getParagraphDirection(0))
+                    assertEquals("the site on its own line", context.getString(R.string.notes_link_host, "example.com"),
+                        dialog.findViewById<TextView>(R.id.note_link_host)!!.takeIf { it.isShown }?.text.toString())
+                    dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the question to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                instrumentation.waitForIdleSync()
+                assertEquals("Cancel started nothing", emptyList<Any>(), browser.intents + mail.intents)
+                waitUntil("focus back on the link's text") { focusedBack.toList() == listOf<View>(links) }
+
+                // Again, and Open: the browser gets exactly that address.
+                tapText(scenario, links, "docs")
+                waitUntil("the question again") { linkQuestion(scenario) != null }
+                scenario.onActivity { activity ->
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                }
+                waitUntil("the browser to be asked") { browser.intents.size == 1 }
+                browser.intents.single().let { started ->
+                    assertEquals("https://example.com/docs?q=1", started.dataString)
+                    assertTrue("only an app that opens web links may take it", started.hasCategory(android.content.Intent.CATEGORY_BROWSABLE))
+                }
+
+                // The mail link opens the mail app with its address.
+                tapText(scenario, links, "mail")
+                waitUntil("the mail question") { linkQuestion(scenario) == "mailto:a@example.com" }
+                scenario.onActivity { activity ->
+                    val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                    assertFalse("no site line for a mail address", dialog.findViewById<TextView>(R.id.note_link_host)!!.isShown)
+                }
+                scenario.onActivity { activity ->
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                }
+                waitUntil("the mail app to be asked") { mail.intents.size == 1 }
+                assertEquals("mailto:a@example.com", mail.intents.single().dataString)
+                assertEquals("the browser was asked once in all", 1, browser.intents.size)
+                settle()
+                assertEquals("Open gives no focus back", listOf<View>(links), focusedBack.toList())
+
+                // A tap on the intent link's text asks nothing.
+                tapText(scenario, links, "scan")
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(500)
+                assertNull("no question for text that is not a link", linkQuestion(scenario))
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+
+                // A host with a look-alike letter (Cyrillic a, written escaped): the site line shows it escaped, as the
+                // address does, not letters that pass for bank.example.
+                val bank = renderedTexts(scenario).single { it.text.toString() == "bank" }
+                tapText(scenario, bank, "bank")
+                waitUntil("the bank question") { linkQuestion(scenario) == "https://b%D0%B0nk.example/" }
+                scenario.onActivity { activity ->
+                    val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                    val site = dialog.findViewById<TextView>(R.id.note_link_host)!!.text.toString()
+                    assertEquals(context.getString(R.string.notes_link_host, "b%D0%B0nk.example"), site)
+                    assertTrue(site, site.all { it.code < 0x80 })
+                    dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the bank question to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                waitUntil("focus back on the bank link") { focusedBack.size == 2 && focusedBack.last() === bank }
+                // A row that shows other text by the time of Cancel, as after a reload rebound the list, gets no focus.
+                tapText(scenario, bank, "bank")
+                waitUntil("the bank question again") { linkQuestion(scenario) == "https://b%D0%B0nk.example/" }
+                scenario.onActivity { activity ->
+                    bank.text = "bank"
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the bank question to close again") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                settle()
+                assertEquals("no focus for a row that no longer shows the link", 2, focusedBack.size)
+
+                // Links in a table: each row, one stop for a screen reader, offers its links as actions that ask too. Two
+                // links with the same text stay two, each naming its site, and a link with blank text is reached by its
+                // address, its row a stop though it has no text.
+                val actions = HashMap<String, Pair<android.widget.TableRow, Int>>()
+                scenario.onActivity { activity ->
+                    val rows = ArrayList<android.widget.TableRow>()
+                    fun collect(view: View) {
+                        if (view is android.widget.TableRow) rows += view else if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i))
+                    }
+                    collect(activity.findViewById(R.id.note_rendered))
+                    val blank = context.getString(R.string.notes_table_link_action, "https://example.com/blank", "example.com")
+                    assertEquals(listOf("Where, Also", "Where: cell", "Where: Pay, Also: Pay", blank), rows.map { it.contentDescription?.toString() })
+                    assertTrue("the blank link's row is a stop", rows[3].createAccessibilityNodeInfo().isScreenReaderFocusable)
+                    for (row in rows) {
+                        val info = row.createAccessibilityNodeInfo()
+                        assertFalse("a row is not clickable", info.isClickable)
+                        assertTrue("and offers no click", info.actionList.none { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK })
+                    }
+                    for (row in rows) for (action in row.createAccessibilityNodeInfo().actionList) action.label?.toString()?.let { actions[it] = row to action.id }
+                }
+                // Where a link goes is said before its text, so text such as "Pay, bank.example" cannot come first.
+                val bankLabel = context.getString(R.string.notes_table_link_action, "Pay", "bank.example")
+                assertTrue("the site first: $bankLabel", bankLabel.indexOf("bank.example") in 0 until bankLabel.indexOf("Pay"))
+                for ((label, address) in listOf(
+                    context.getString(R.string.notes_table_link_action, "cell", "example.com") to "https://example.com/cell",
+                    context.getString(R.string.notes_table_link_action, "Pay", "bank.example") to "https://bank.example/pay",
+                    context.getString(R.string.notes_table_link_action, "Pay", "attacker.example") to "https://attacker.example/pay",
+                    context.getString(R.string.notes_table_link_action, "https://example.com/blank", "example.com") to "https://example.com/blank",
+                )) {
+                    val (row, id) = checkNotNull(actions[label]) { "no action $label in ${actions.keys}" }
+                    val before = focusedBack.size
+                    scenario.onActivity { _ -> assertTrue(row.performAccessibilityAction(id, null)) }
+                    waitUntil("the question for $label") { linkQuestion(scenario) == address }
+                    scenario.onActivity { activity ->
+                        val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                        // The last one is put away as Back or a tap outside does; it gives focus back too.
+                        if (address == "https://example.com/blank") dialog.cancel() else dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                    }
+                    waitUntil("the question for $label to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                    waitUntil("focus back on the row of $label") { focusedBack.size == before + 1 && focusedBack.last() === row }
+                }
+                // A tap on a link in a table cell: the cell is not a stop, so its row gets the focus back.
+                val payRow = checkNotNull(actions[bankLabel]).first
+                val payCell = (0 until payRow.childCount).map { payRow.getChildAt(it) as TextView }.first { cell ->
+                    (cell.text as Spanned).getSpans(0, cell.text.length, io.silentsuite.sync.ui.notes.NoteLinkSpan::class.java)
+                        .any { it.href == "https://bank.example/pay" }
+                }
+                val beforeCell = focusedBack.size
+                tapText(scenario, payCell, "Pay")
+                waitUntil("the question from the cell") { linkQuestion(scenario) == "https://bank.example/pay" }
+                scenario.onActivity { activity ->
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the question from the cell to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                waitUntil("focus back on the cell's row") { focusedBack.size == beforeCell + 1 && focusedBack.last() === payRow }
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+
+                // Copy from the formatted text: the clip carries the sensitive mark.
+                val sentence = renderedTexts(scenario).single { it.text.toString() == "Copy this sentence." }
+                scenario.onActivity { _ ->
+                    assertSame("no smart actions on note text", android.view.textclassifier.TextClassifier.NO_OP, sentence.textClassifier)
+                    android.text.Selection.setSelection(sentence.text as android.text.Spannable, 0, 4)
+                    assertTrue(sentence.onTextContextMenuItem(android.R.id.copy))
+                }
+                val clip = clips.single()
+                assertEquals("Copy", clip.getItemAt(0).text.toString())
+                assertTrue("marked sensitive", clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true)
+
+                // A copy the system cannot take crashes nothing: a clip crosses Binder, whose buffer is about 1 MB. The
+                // selection stays, and a Cut keeps its text.
+                scenario.onActivity { activity ->
+                    val clipboard = io.silentsuite.sync.ui.notes.SensitiveClip
+                    clipboard.clipboardOverride = { throw RuntimeException("refused") }
+                    android.text.Selection.setSelection(sentence.text as android.text.Spannable, 0, 4)
+                    sentence.onTextContextMenuItem(android.R.id.copy)
+                    assertEquals("the selection stays", 4, sentence.selectionEnd)
+                    val field = activity.findViewById<EditText>(R.id.note_body_edit)
+                    val typed = field.text.toString()
+                    field.setSelection(0, 4)
+                    field.onTextContextMenuItem(android.R.id.cut)
+                    assertEquals("a cut that copied nothing removes nothing", typed, field.text.toString())
+                    // The real clipboard: a text this large never reaches it, so the host's clipboard is left alone.
+                    clipboard.clipboardOverride = null
+                    assertFalse(clipboard.copy(activity, "Note text", "\u00e9".repeat(700_000)))
+                    clipboard.clipboardOverride = { clips += it }
+                    assertFalse("nor is a text over the cap tried", clipboard.copy(activity, "Note text", "a".repeat(clipboard.MAX_CHARS + 1)))
+                    assertEquals(1, clips.size)
+                }
+
+                // A question open when the text on screen changes closes with that text, and opens nothing.
+                tapText(scenario, links, "docs")
+                waitUntil("the question once more") { linkQuestion(scenario) != null }
+                val focusedBefore = focusedBack.toList()
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Links", "Other text, no link.") }
+                waitUntil("the question to close with the old text") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                instrumentation.waitForIdleSync()
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+                settle()
+                assertEquals("a question closed with its text gives no focus back", focusedBefore, focusedBack.toList())
+                assertEquals("focus is given back only once the screen's window has focus", emptyList<View>(), focusedBeforeWindow.toList())
+
+                // A tap that arrives after the text changed and before the new rows are laid out asks nothing: the view
+                // under the finger still shows the old text.
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Links", "[old](https://example.com/old)") }
+                waitUntil("the old link on screen") { renderedTexts(scenario).any { it.text.toString() == "old" } }
+                val stale = renderedTexts(scenario).single { it.text.toString() == "old" }
+                scenario.onActivity { activity ->
+                    editorOf(activity).showRenderedForTesting("Links", "No link here.")
+                    val text = stale.text as Spanned
+                    text.getSpans(0, text.length, io.silentsuite.sync.ui.notes.NoteLinkSpan::class.java).single().onClick(stale)
+                }
+                instrumentation.waitForIdleSync()
+                assertNull("asks nothing from text that is gone", onEditor(scenario) { it.linkDialog })
+
+                // A long address that starts like a known site scrolls inside the question; the site line comes before
+                // it and is on screen when the question opens.
+                val spoof = "https://accounts.bank.example.com;session=" + "s".repeat(3_000) + "@evil.example/"
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Links", "[long]($spoof)") }
+                waitUntil("the long link on screen") { renderedTexts(scenario).any { it.text.toString() == "long" } }
+                tapText(scenario, renderedTexts(scenario).single { it.text.toString() == "long" }, "long")
+                waitUntil("the long question") { linkQuestion(scenario) == spoof }
+                waitUntil("the long question laid out") {
+                    onEditor(scenario) { it.linkDialog?.dialog?.findViewById<TextView>(R.id.note_link_host)?.let { host -> host.isShown && host.height > 0 } } == true
+                }
+                scenario.onActivity { activity ->
+                    val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                    val host = dialog.findViewById<TextView>(R.id.note_link_host)!!
+                    assertEquals(context.getString(R.string.notes_link_host, "evil.example"), host.text.toString())
+                    val hostSeen = android.graphics.Rect()
+                    assertTrue("the site line is on screen", host.getGlobalVisibleRect(hostSeen) && hostSeen.height() == host.height)
+                    val address = dialog.findViewById<TextView>(R.id.note_link_address)!!
+                    val addressSeen = android.graphics.Rect()
+                    assertTrue(address.getGlobalVisibleRect(addressSeen))
+                    assertTrue("the address scrolls", addressSeen.height() < address.height)
+                    assertTrue("the site line comes before the address", hostSeen.bottom <= addressSeen.top)
+                }
+
+                // A rotation while the question is open, with other text shown by the screen made again (the note's own
+                // text, not the long link): it closes and opens nothing.
+                scenario.recreate()
+                waitUntil("the question to close after the rotation") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                instrumentation.waitForIdleSync()
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+
+                // A question asked before a rotation stays open when the screen made again shows the same text.
+                waitUntil("the note's rows after the rotation") { renderedTexts(scenario).any { it.text.toString() == "docs and mail and scan" } }
+                tapText(scenario, renderedTexts(scenario).single { it.text.toString() == "docs and mail and scan" }, "docs")
+                waitUntil("the question before the second rotation") { linkQuestion(scenario) == "https://example.com/docs?q=1" }
+                scenario.recreate()
+                waitUntil("the note's rows after the second rotation") { renderedTexts(scenario).any { it.text.toString() == "docs and mail and scan" } }
+                instrumentation.waitForIdleSync()
+                assertEquals("the same text keeps its question", "https://example.com/docs?q=1", linkQuestion(scenario))
+                assertTrue("the question is on screen", onEditor(scenario) { it.linkDialog?.dialog?.isShowing } == true)
+
+                // Edit shows the fields in place of the formatted note: the question closes with it and opens nothing.
+                scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                waitUntil("the question to close with the formatted note") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                assertFalse("the fields show", onEditor(scenario) { it.previewing } == true)
+                instrumentation.waitForIdleSync()
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+            }
+            awaitSettled(identity)
+            probe.assertNoneOnMain()
+        } finally {
+            io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = null
+            instrumentation.removeMonitor(browser)
+            instrumentation.removeMonitor(mail)
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * A 1 MB note is formatted off the main thread: while the formatting is held, the screen answers and shows a
+     * progress bar; once it runs, the rows show. The time it took is logged under [EDITOR_LOG] (no note text) for the
+     * pull request, and asserted only to be under a minute, so a slow emulator cannot fail the case.
+     */
+    @Test fun aOneMegabyteNoteIsFormattedOffTheMainThreadWhileTheScreenAnswers() {
+        val account = newAccount("gen-editor-large")
+        val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-large")
+        pending(account, "gen-editor-large")
+        val notebook = uploadNotebook("Work")
+        val body = StringBuilder()
+        var section = 0
+        while (body.length < 1_000_000) {
+            body.append("## Section ").append(section).append("\n\n")
+                .append("Some *emphasis*, **strong**, `code`, ~~gone~~ and a [link](https://example.com/").append(section).append(").\n\n")
+                .append("- item one\n- item two\n  - nested\n- [ ] task\n- [x] done\n\n")
+                .append("> a quote\n> on two lines\n\n")
+                .append("```\ncode line 1\ncode line 2\n```\n\n")
+                .append("| a | b |\n|---|---|\n| 1 | 2 |\n\n")
+                .append("![img](https://tracker.example/").append(section).append(".png) <b>raw</b>\n\n---\n\n")
+            section += 1
+        }
+        val note = uploadNote(notebook, "Large", body.toString(), mtime = 1_000L)
+        syncNow(account, "gen-editor-large")
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs(real = false)
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        NoteViewFragment.beforeRenderForTesting = {
+            held.countDown()
+            check(release.await(60, TimeUnit.SECONDS)) { "released" }
+        }
+        try {
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-large")).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                assertTrue("the formatting started", held.await(30, TimeUnit.SECONDS))
+                // Held on its thread: the main thread still answers, and the progress bar comes after its delay.
+                val answered = SystemClock.elapsedRealtime()
+                scenario.onActivity { activity -> assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.note_rendered).visibility) }
+                val answerMillis = SystemClock.elapsedRealtime() - answered
+                waitUntil("the progress bar") {
+                    var shown = false
+                    scenario.onActivity { activity ->
+                        val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+                        shown = (0 until list.childCount).any { list.getChildAt(it) is com.google.android.material.progressindicator.LinearProgressIndicator }
+                    }
+                    shown
+                }
+                val releasedAt = SystemClock.elapsedRealtime()
+                release.countDown()
+                waitUntil("the formatted rows", timeoutMillis = 60_000) { onEditor(scenario) { it.renderedRows.isNotEmpty() } == true }
+                waitUntil("the first rows on screen", timeoutMillis = 60_000) { renderedTexts(scenario).isNotEmpty() }
+                val shownMillis = SystemClock.elapsedRealtime() - releasedAt
+                val (formatMillis, thread) = checkNotNull(onEditor(scenario) { it.renderTiming })
+                assertTrue("formatted off the main thread", thread !== android.os.Looper.getMainLooper().thread)
+                val rows = checkNotNull(onEditor(scenario) { it.renderedRows.size })
+                Log.i(EDITOR_LOG, "1 MB note: ${body.length} chars, $rows rows, formatted in $formatMillis ms on ${thread.name}, " +
+                    "first rows on screen $shownMillis ms after release; main thread answered in $answerMillis ms while held")
+                assertTrue("formatted in under a minute: $formatMillis ms", formatMillis < 60_000)
+                // With the heap of the app's usual devices the note is formatted, not refused for its size.
+                if (Runtime.getRuntime().maxMemory() >= 192L shl 20) {
+                    assertEquals(NoteMarkdownRows.Kind.HEADING, onEditor(scenario) { it.renderedRows.first().kind })
+                }
+
+                // A body over the size check is not parsed: a line saying so shows above its plain text.
+                val tooLarge = "*".repeat((Runtime.getRuntime().maxMemory() / 512).toInt())
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Large", tooLarge) }
+                val notice = context.getString(R.string.notes_too_large_to_format)
+                var line: TextView? = null
+                waitUntil("the line saying so") {
+                    line = renderedTexts(scenario).firstOrNull()?.takeIf { it.text.toString() == notice }
+                    line != null
+                }
+                assertEquals(context.getColor(R.color.semantic_on_surface_variant), checkNotNull(line).currentTextColor)
+            }
+            awaitSettled(identity)
+        } finally {
+            release.countDown()
+            NoteViewFragment.beforeRenderForTesting = null
             runs.uninstall()
         }
     }
@@ -7041,6 +7684,61 @@ class NotesSyncBoundaryRuntimeTest {
             activity.findViewById<TextView?>(R.id.note_status)?.takeIf { it.visibility == View.VISIBLE }?.let { line = it.text.toString() }
         }
         return line
+    }
+
+    /** Whether the toolbar item [id] is visible, and enabled; null while it is not in the menu. */
+    private fun menuItem(scenario: ActivityScenario<NotesActivity>, id: Int): Pair<Boolean, Boolean>? {
+        var state: Pair<Boolean, Boolean>? = null
+        scenario.onActivity { activity -> actionBar(activity).menu.findItem(id)?.let { state = it.isVisible to it.isEnabled } }
+        return state
+    }
+
+    /** The formatted note's text views on screen, below its title and details line, in order. */
+    private fun renderedTexts(scenario: ActivityScenario<NotesActivity>): List<TextView> {
+        val found = ArrayList<TextView>()
+        scenario.onActivity { activity ->
+            val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+            fun visit(view: View) {
+                if (view is TextView && view.id != R.id.note_title && view.id != R.id.note_meta) found += view
+                if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
+            }
+            if (list.isShown) for (index in 0 until list.childCount) visit(list.getChildAt(index))
+        }
+        return found
+    }
+
+    /** A tap, by touch events, on the middle of [word] in [view], as a finger would make it. */
+    private fun tapText(scenario: ActivityScenario<NotesActivity>, view: TextView, word: String) {
+        scenario.onActivity { _ ->
+            val layout = checkNotNull(view.layout) { "laid out" }
+            val offset = view.text.indexOf(word) + word.length / 2
+            val line = layout.getLineForOffset(offset)
+            val x = layout.getPrimaryHorizontal(offset) + view.totalPaddingLeft - view.scrollX
+            val y = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f + view.totalPaddingTop - view.scrollY
+            val now = SystemClock.uptimeMillis()
+            val down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = android.view.MotionEvent.obtain(now, now + 50, android.view.MotionEvent.ACTION_UP, x, y, 0)
+            view.dispatchTouchEvent(down)
+            view.dispatchTouchEvent(up)
+            down.recycle()
+            up.recycle()
+        }
+    }
+
+    /** The address the open link question shows, or null while none shows. */
+    private fun linkQuestion(scenario: ActivityScenario<NotesActivity>): String? = onEditor(scenario) { screen ->
+        screen.linkDialog?.dialog?.takeIf { it.isShowing }?.findViewById<TextView>(R.id.note_link_address)?.text?.toString()
+    }
+
+    /** Catches every start of an activity for [action] on a [scheme] address, so no other app opens, and keeps the intents. */
+    private class Starts(private val action: String, private val scheme: String) : android.app.Instrumentation.ActivityMonitor() {
+        val intents = CopyOnWriteArrayList<android.content.Intent>()
+
+        override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? {
+            if (intent.action != action || intent.data?.scheme != scheme) return null
+            intents += android.content.Intent(intent)
+            return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+        }
     }
 
     /** The action bar's toolbar, which holds the editor's Undo and Redo. On the main thread. */

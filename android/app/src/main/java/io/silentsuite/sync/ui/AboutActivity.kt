@@ -179,6 +179,9 @@ class AboutActivity : BaseActivity() {
                 "Apache Commons", null, "http://commons.apache.org/",
                 "Apache Software Foundation", R.string.about_license_info_no_warranty, "apache2.html"
         ), ComponentInfo(
+                "commonmark-java", null, "https://github.com/commonmark/commonmark-java",
+                "Atlassian Pty Ltd, Robin Stocker", R.string.about_license_info_no_warranty, "bsd.html"
+        ), ComponentInfo(
                 "dnsjava", null, "http://dnsjava.org/",
                 "Brian Wellington", R.string.about_license_info_no_warranty, "bsd.html"
         ), ComponentInfo(

@@ -1,10 +1,17 @@
 package io.silentsuite.sync.ui.notes
 
 import android.accounts.Account
+import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.DialogInterface
+import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.Editable
+import android.text.Spanned
 import android.text.TextWatcher
 import android.text.format.DateUtils
 import android.view.KeyEvent
@@ -14,16 +21,25 @@ import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.VisibleForTesting
+import androidx.core.net.toUri
 import androidx.core.view.MenuProvider
+import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.commit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -31,18 +47,35 @@ import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.ProcessIncarnation
 import io.silentsuite.sync.ui.notes.NoteEditorCore.Field
 import io.silentsuite.sync.ui.notes.NoteEditorViewModel.Opened
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
+import java.util.Locale
 
 /**
- * One note: the viewer, shown as plain text, which becomes the editor where the note can be edited
- * ([NoteEditing.offersEditor]). Markdown rendering is a later change. The editor's text and its store calls are in
- * [NoteEditorViewModel]; the fields keep no text in saved instance state. A new note opens with no note uid. Back and Up
- * while the editor's text is not saved on this device save first, and ask before leaving without it ([guardLeave]).
+ * One note: the viewer, which shows the note formatted, becomes the editor where the note can be edited
+ * ([NoteEditing.offersEditor]); the editor's Preview shows its text formatted in place of the fields. The formatting is
+ * [NoteMarkdown] and [NoteMarkdownRows], built off the main thread and shown by [NoteMarkdownAdapter]; a link asks
+ * before it opens ([NoteLinkDialog]). The editor's text and its store calls are in [NoteEditorViewModel]; the fields
+ * keep no text in saved instance state. A new note opens with no note uid. Back and Up while the editor's text is not
+ * saved on this device save first, and ask before leaving without it ([guardLeave]).
  */
 class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
     private lateinit var account: Account
     private lateinit var creationId: String
     private lateinit var notebookUid: String
     private lateinit var model: NoteEditorViewModel
+    private lateinit var reading: NoteReadingState
+    private var rendered: NoteMarkdownAdapter? = null
+    /** The body the reading view shows or is building, so a render with the same text keeps the rows (and any selection). */
+    private var renderedBody: String? = null
+    private var renderJob: Job? = null
 
     /** The field the toolbar's Undo and Redo act on: the one that has, or last had, focus. */
     private var lastField = Field.BODY
@@ -77,6 +110,44 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
 
     internal val editorModel: NoteEditorViewModel get() = model
 
+    /** Whether the editor shows its Preview, for runtime tests. */
+    internal val previewing: Boolean get() = reading.previewing
+
+    /** The rows the reading view shows, for runtime tests. */
+    internal val renderedRows: List<NoteMarkdownRows.Row> get() = rendered?.rows.orEmpty()
+
+    /** Whether this screen still holds a reading view and its rows; for the runtime test of a screen on the back stack. */
+    internal val holdsRenderedViews: Boolean get() = rendered?.hasObservers() == true
+
+    /** How long the last body took to format off the main thread, and on which thread; for runtime tests. */
+    internal var renderTiming: Pair<Long, Thread>? = null
+        private set
+
+    /** The question before a link opens, an ended one included; observation point for runtime tests. */
+    internal val linkDialog: NoteLinkDialog?
+        get() = childFragmentManager.findFragmentByTag(NoteLinkDialog.TAG) as? NoteLinkDialog
+
+    /** The view whose link the open question is about, to give a screen reader's focus back to after Cancel. */
+    private var linkSource: WeakReference<View>? = null
+
+    /**
+     * A focus return waiting for the screen's window to have focus again: the step, the listener and the window's
+     * observer it is on, kept because the view is already detached, with another observer, by onDestroyView.
+     */
+    private var focusReturn: Runnable? = null
+    private var focusWatch: ViewTreeObserver.OnWindowFocusChangeListener? = null
+    private var focusObserver: ViewTreeObserver? = null
+    private val focusHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Puts a screen reader's focus on a view; runtime tests, which run without a screen reader, see the call here.
+     * Used only to give focus back to a link's row after its question closes ([linkQuestionAnswered]).
+     */
+    @SuppressLint("AccessibilityFocus")
+    @VisibleForTesting
+    internal var returnAccessibilityFocus: (View) -> Unit =
+        { it.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+
     /** The question before leaving the screen holds, an ended one included; observation point for runtime tests. */
     internal val leaveConfirmation: LeaveConfirmation?
         get() = childFragmentManager.findFragmentByTag(LEAVE_TAG) as? LeaveConfirmation
@@ -103,6 +174,7 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         notebookUid = requireNotNull(args.getString(ARG_NOTEBOOK_UID))
         model = ViewModelProvider(this, NoteEditorViewModel.Factory(requireActivity().application, account, creationId,
             notebookUid, args.getString(ARG_NOTE_UID)))[NoteEditorViewModel::class.java]
+        reading = ViewModelProvider(this)[NoteReadingState::class.java]
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
@@ -111,6 +183,13 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         menuState = null
+        renderedBody = null
+        rendered = NoteMarkdownAdapter(::askOpen).also { adapter ->
+            view.findViewById<RecyclerView>(R.id.note_rendered).apply {
+                layoutManager = LinearLayoutManager(context)
+                this.adapter = adapter
+            }
+        }
         // A long title wraps onto up to three lines instead of scrolling sideways; it stays one line of input, so
         // Enter still moves to the body.
         editText(view, Field.TITLE).apply {
@@ -128,6 +207,17 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         requireActivity().addMenuProvider(toolbar, viewLifecycleOwner, Lifecycle.State.RESUMED)
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
         model.updates.observe(viewLifecycleOwner) { render() }
+    }
+
+    override fun onDestroyView() {
+        // The screen stays on the back stack without its view (Unsynced text opens over it). The adapter would keep
+        // the old list registered, and with it every row and its note text, so both go with the view.
+        view?.findViewById<RecyclerView>(R.id.note_rendered)?.adapter = null
+        rendered = null
+        renderedBody = null
+        linkSource = null
+        stopFocusReturn()
+        super.onDestroyView()
     }
 
     override fun onStart() {
@@ -218,9 +308,8 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         val title = note.title.ifBlank { getString(R.string.notes_untitled) }
         host()?.title = title
         show(view, editor = false)
-        view.findViewById<TextView>(R.id.note_title).text = title
         val editedAt = note.editedAt
-        view.findViewById<TextView>(R.id.note_meta).text = listOfNotNull(
+        val meta = listOfNotNull(
             editedAt?.let {
                 getString(R.string.notes_edited, DateUtils.getRelativeTimeSpanString(
                     it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE))
@@ -228,7 +317,7 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
             NoteListFragment.syncLabel(requireContext(), note.sync),
             NoteListFragment.pendingNotice(requireContext(), note.pending)?.removeSuffix("."),
         ).joinToString(". ")
-        view.findViewById<TextView>(R.id.note_body).text = note.body
+        showRendered(title, meta, note.body)
         banner(view, NoteListFragment.noEditingText(requireContext(), NoteEditing.noEditing(note.writable, note.discardUnfinished)))
         view.findViewById<View>(R.id.note_open_unsynced).visibility = if (note.sync == NoteSync.HELD) View.VISIBLE else View.GONE
         view.findViewById<View>(R.id.note_status).visibility = View.GONE
@@ -248,6 +337,8 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
             // No typing while a confirmed delete or move runs: text typed then would not be covered by the confirmation.
             edit.isEnabled = core.mode == NoteEditorCore.Mode.EDITING && !model.deleting && !model.moving
         }
+        // Preview: the same text, formatted, in place of the fields, which keep their text, cursor and undo history.
+        if (reading.previewing) showRendered(core.title.ifBlank { getString(R.string.notes_untitled) }, null, core.body)
         val result = core.lastResult
         val status = statusText(result, model.syncLine, savedBefore = note?.sync == NoteSync.WAITING)
         view.findViewById<TextView>(R.id.note_status).apply {
@@ -291,10 +382,202 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         return if (reason == null) saved else "${saved.removeSuffix(".")}. $reason"
     }
 
+    /** The editor's fields, or the formatted note: the viewer, or the editor's Preview. */
     private fun show(view: View, editor: Boolean) {
-        val viewer = if (editor) View.GONE else View.VISIBLE
-        for (id in listOf(R.id.note_title, R.id.note_meta, R.id.note_body)) view.findViewById<View>(id).visibility = viewer
+        val formatted = !editor || reading.previewing
+        val rendered = view.findViewById<View>(R.id.note_rendered)
+        // In the editor the formatted note is a pane: TalkBack says its title when Preview shows it. The viewer opens
+        // on the formatted note, so there it is none and nothing extra is announced. Once the editor has switched, the
+        // fields are a pane too: TalkBack keeps the last pane's title and says a pane's title only when it differs, so
+        // with one pane only the first switch to Preview was said. Not before, so opening the editor says nothing more.
+        androidx.core.view.ViewCompat.setAccessibilityPaneTitle(rendered,
+            if (editor && reading.previewing) getString(R.string.notes_rendered_pane) else null)
+        val fields = view.findViewById<View>(R.id.note_scroll)
+        androidx.core.view.ViewCompat.setAccessibilityPaneTitle(fields,
+            if (editor && reading.switched && !reading.previewing) getString(R.string.notes_fields_pane) else null)
+        fields.visibility = if (formatted) View.GONE else View.VISIBLE
+        rendered.visibility = if (formatted) View.VISIBLE else View.GONE
+        // A link question belongs to the formatted note: when the fields show instead (Edit, or a reload that turns
+        // the viewer into the editor), it closes, so Open cannot start an address no longer on screen.
+        if (!formatted) closeLinkQuestion()
         for (field in Field.values()) editText(view, field).visibility = if (editor) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Shows [title], [meta] and [body] formatted. The body is parsed and laid out in rows on a background thread, one
+     * body at a time ([renderDispatcher]); the rows show when that is done, and a progress bar shows meanwhile only if
+     * it takes longer than [PROGRESS_DELAY_MILLIS]. The rows of an earlier body go at once, so nothing of text that has
+     * changed since, a link included, stays on screen. A render with the body already shown keeps its rows, so a
+     * status update does not end a selection.
+     */
+    private fun showRendered(title: String, meta: String?, body: String) {
+        val adapter = rendered ?: return
+        adapter.setHeader(title, meta)
+        if (body == renderedBody) return
+        renderedBody = body
+        // A link question asked from other text closes: what opens comes from the text on screen. That includes the
+        // first body a screen made again after a rotation shows, when the text changed meanwhile.
+        if (reading.pendingLink != null && reading.linkBody != body) closeLinkQuestion()
+        renderJob?.cancel()
+        adapter.setRows(emptyList())
+        val resources = resources
+        val label: (String) -> String = { alt ->
+            if (alt.isEmpty()) resources.getString(R.string.notes_image_not_shown) else resources.getString(R.string.notes_image_not_shown_alt, alt)
+        }
+        renderJob = viewLifecycleOwner.lifecycleScope.launch {
+            val slow = launch {
+                delay(PROGRESS_DELAY_MILLIS)
+                adapter.showProgress()
+            }
+            val (rows, timing) = withContext(renderDispatcher) {
+                beforeRenderForTesting?.invoke()
+                val started = SystemClock.elapsedRealtime()
+                val parsed = NoteMarkdown.parse(body, label)
+                // A body replaced meanwhile is not laid out: parsing cannot be stopped, but the rest can.
+                ensureActive()
+                val rows = NoteMarkdownRows.rowsOrPlain(parsed, body)
+                rows to (SystemClock.elapsedRealtime() - started to Thread.currentThread())
+            }
+            slow.cancel()
+            renderTiming = timing
+            adapter.setRows(rows)
+        }
+    }
+
+    /** Shows [body] in the reading view as a render would; for the runtime test of a question open when the text changes. */
+    @VisibleForTesting
+    internal fun showRenderedForTesting(title: String, body: String) = showRendered(title, null, body)
+
+    // ---- links ----
+
+    /** A tap on a live link: asks first, with the full address ([NoteLinkDialog]). A second tap while it asks does nothing. */
+    private fun askOpen(href: String, source: View) {
+        if (!isAdded || childFragmentManager.isStateSaved) return
+        if (linkDialog != null) return
+        // Rows of text that has since changed stay on screen until the next layout: a tap on one asks nothing.
+        if (view?.findViewById<RecyclerView>(R.id.note_rendered)?.hasPendingAdapterUpdates() == true) return
+        stopFocusReturn()
+        reading.pendingLink = href
+        reading.linkBody = renderedBody
+        linkSource = WeakReference(source)
+        NoteLinkDialog().show(childFragmentManager, NoteLinkDialog.TAG)
+    }
+
+    /**
+     * The link question was answered. Unless another app opened the link, a screen reader's focus goes back to the
+     * row the link is in: with TalkBack 16, the first question after a switch to Preview ended with focus on the first
+     * item on screen, its log showing its own restore failing. TalkBack's source keeps a window's last focus under the
+     * window's id, title and pane title, and Preview sets a pane title.
+     *
+     * Asked as the question's window went, the focus event was lost on the way to TalkBack in 4 of 10 closes: the call
+     * succeeded, TalkBack never saw it and put its focus on the first item instead (where it is dropped is not known).
+     * So it waits until the screen's window has focus again, then [FOCUS_RETURN_SETTLE_MILLIS] more; TalkBack's own
+     * choice came 270 ms or later after the window change in its logs. Asked once only: the app cannot tell whether
+     * TalkBack got it, and asking twice would read the row twice. Nothing happens if anything in this screen's window
+     * already has a screen reader's focus, so neither the user's choice nor TalkBack's own restore is overridden, or
+     * if the window has lost focus again. A table cell's row takes the focus, as the cell is not a stop; a row that is
+     * gone, or no longer shows that link after a reload rebound the list, gets nothing.
+     */
+    internal fun linkQuestionAnswered(opened: Boolean, href: String) {
+        val source = linkSource?.get()
+        linkSource = null
+        stopFocusReturn()
+        if (opened || source == null) return
+        val root = view ?: return
+        val give = Runnable {
+            focusReturn = null
+            val target = generateSequence(source) { it.parent as? View }.firstOrNull { it.isImportantForAccessibility }
+            if (target != null && target.isAttachedToWindow && target.isShown && root.hasWindowFocus() &&
+                source.offersLink(href) && !root.rootView.holdsAccessibilityFocus()) {
+                returnAccessibilityFocus(target)
+            }
+        }
+        focusReturn = give
+        if (root.hasWindowFocus()) {
+            focusHandler.postDelayed(give, FOCUS_RETURN_SETTLE_MILLIS)
+            return
+        }
+        val observer = root.viewTreeObserver
+        val watch = object : ViewTreeObserver.OnWindowFocusChangeListener {
+            override fun onWindowFocusChanged(hasFocus: Boolean) {
+                if (!hasFocus) return
+                if (observer.isAlive) observer.removeOnWindowFocusChangeListener(this)
+                focusWatch = null
+                focusObserver = null
+                focusHandler.postDelayed(give, FOCUS_RETURN_SETTLE_MILLIS)
+            }
+        }
+        focusWatch = watch
+        focusObserver = observer
+        observer.addOnWindowFocusChangeListener(watch)
+    }
+
+    /** Drops a focus return still waiting. */
+    private fun stopFocusReturn() {
+        focusWatch?.let { watch -> focusObserver?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(watch) }
+        focusWatch = null
+        focusObserver = null
+        focusReturn?.let { focusHandler.removeCallbacks(it) }
+        focusReturn = null
+    }
+
+    /** Whether this view, or a view in it, has a screen reader's focus; a hidden view cannot. */
+    private fun View.holdsAccessibilityFocus(): Boolean = isVisible &&
+        (createAccessibilityNodeInfo()?.isAccessibilityFocused == true ||
+            (this is ViewGroup && (0 until childCount).any { getChildAt(it).holdsAccessibilityFocus() }))
+
+    /** Whether this view, or a view in it, shows a link to [href]. */
+    private fun View.offersLink(href: String): Boolean = when (this) {
+        is TextView -> (text as? Spanned)?.let { text ->
+            text.getSpans(0, text.length, NoteLinkSpan::class.java).any { it.href == href }
+        } == true
+        is ViewGroup -> (0 until childCount).any { getChildAt(it).offersLink(href) }
+        else -> false
+    }
+
+    /** Ends an open link question without opening anything. */
+    private fun closeLinkQuestion() {
+        reading.pendingLink = null
+        reading.linkBody = null
+        linkSource = null
+        linkDialog?.dismissAllowingStateLoss()
+    }
+
+    /**
+     * Opens [href] in another app, once the user said Open: a web address in the app Android picks for it with
+     * CATEGORY_BROWSABLE (a browser, or an app that has claimed that site's links), a mail address in a mail app.
+     * Only an address [NoteLinks.target] made live comes here; anything else opens nothing. True if an app took it.
+     */
+    internal fun openLink(href: String): Boolean {
+        val context = context ?: return false
+        val uri = href.toUri()
+        val intent = when (uri.scheme?.lowercase(Locale.ROOT)) {
+            // Intent filters match schemes case-sensitively: HTTPS://x opens as https://x, as a browser would.
+            "http", "https" -> Intent(Intent.ACTION_VIEW, uri.normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)
+            "mailto" -> Intent(Intent.ACTION_SENDTO, uri.normalizeScheme())
+            else -> return false
+        }
+        return try {
+            startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.notes_link_no_app, Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    // ---- preview ----
+
+    private fun togglePreview() {
+        val view = view ?: return
+        if (model.opened !is Opened.Editor) return
+        reading.previewing = !reading.previewing
+        reading.switched = true
+        if (reading.previewing) {
+            context?.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(view.windowToken, 0)
+        }
+        render()
+        refreshMenu()
     }
 
     private fun banner(view: View, text: String?) {
@@ -345,7 +628,7 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
     /** Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y on a hardware keyboard, in place of the field's own undo. */
     private fun shortcut(field: Field, keyCode: Int, event: KeyEvent): Boolean {
         if (!event.isCtrlPressed || (keyCode != KeyEvent.KEYCODE_Z && keyCode != KeyEvent.KEYCODE_Y)) return false
-        if (event.action == KeyEvent.ACTION_DOWN && editingNow()) {
+        if (event.action == KeyEvent.ACTION_DOWN && editingNow() && !reading.previewing) {
             if (keyCode == KeyEvent.KEYCODE_Y || event.isShiftPressed) redo(field) else undo(field)
         }
         return true
@@ -353,11 +636,13 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
 
     private fun editingNow() = model.opened is Opened.Editor && model.core.mode == NoteEditorCore.Mode.EDITING
 
-    /** The toolbar is prepared again when Undo, Redo, Delete or Move changes: a new note gets both once its first save made it. */
+    /** The toolbar is prepared again when Undo, Redo, Delete, Move or Preview changes: a new note gets Delete and Move once its first save made it. */
     private fun refreshMenu() {
         val history = model.core.history(lastField)
-        val state = listOf(editingNow() && history.canUndo, editingNow() && history.canRedo,
-            model.noteUid != null && editingNow() && !model.deleting && !model.moving)
+        val fields = editingNow() && !reading.previewing
+        val state = listOf(fields && history.canUndo, fields && history.canRedo,
+            model.noteUid != null && editingNow() && !model.deleting && !model.moving, reading.previewing,
+            model.opened is Opened.Viewer)
         if (state == menuState) return
         menuState = state
         activity?.invalidateOptionsMenu()
@@ -371,14 +656,22 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         override fun onPrepareMenu(menu: Menu) {
             val editor = model.opened is Opened.Editor
             val history = model.core.history(lastField)
+            // While Preview shows, Undo and Redo stay in place but wait: the history is kept for the fields.
+            val fields = editingNow() && !reading.previewing
+            menu.findItem(R.id.note_preview)?.apply {
+                isVisible = editor
+                setTitle(if (reading.previewing) R.string.notes_editor_edit else R.string.notes_editor_preview)
+                setIcon(if (reading.previewing) R.drawable.ic_note_edit else R.drawable.ic_note_preview)
+            }
             menu.findItem(R.id.note_undo)?.apply {
                 isVisible = editor
-                isEnabled = editingNow() && history.canUndo
+                isEnabled = fields && history.canUndo
             }
             menu.findItem(R.id.note_redo)?.apply {
                 isVisible = editor
-                isEnabled = editingNow() && history.canRedo
+                isEnabled = fields && history.canRedo
             }
+            menu.findItem(R.id.note_copy_all)?.isVisible = model.opened is Opened.Viewer
             // Only where the note can be edited, and once it exists: a new note's first save makes it.
             menu.findItem(R.id.note_delete)?.apply {
                 isVisible = editor && model.noteUid != null
@@ -391,8 +684,10 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         }
 
         override fun onMenuItemSelected(menuItem: MenuItem): Boolean = when (menuItem.itemId) {
+            R.id.note_preview -> { togglePreview(); true }
             R.id.note_undo -> { undo(lastField); true }
             R.id.note_redo -> { redo(lastField); true }
+            R.id.note_copy_all -> { copyNote(); true }
             R.id.note_delete -> { askDelete(); true }
             R.id.note_move -> { askMove(); true }
             else -> false
@@ -548,11 +843,22 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         }
     }
 
-    private fun copy() {
+    private fun copy() = copyText(model.core.title, model.core.body)
+
+    /** The read-only viewer's Copy note: the title and the whole Markdown source, as the editor's Copy takes them. */
+    private fun copyNote() {
+        val host = host() ?: return
+        val note = (model.opened as? Opened.Viewer)?.note ?: return
+        if (!host.exactAccountStillCurrent()) { host.finish(); return }
+        copyText(note.title, note.body)
+    }
+
+    private fun copyText(title: String, body: String) {
         val context = context ?: return
-        val core = model.core
-        val text = listOf(core.title, core.body).filter { it.isNotEmpty() }.joinToString("\n\n")
-        SensitiveClip.copy(context, getString(R.string.notes_held_clip_label), text)
+        // Joining a very long text to its title could run out of memory, and it could not be copied anyway.
+        if (title.length.toLong() + body.length > SensitiveClip.MAX_CHARS) { SensitiveClip.tooLarge(context); return }
+        val text = listOf(title, body).filter { it.isNotEmpty() }.joinToString("\n\n")
+        if (!SensitiveClip.copy(context, getString(R.string.notes_held_clip_label), text)) return
         Toast.makeText(context, R.string.notes_held_copied, Toast.LENGTH_SHORT).show()
     }
 
@@ -747,6 +1053,20 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
         private const val ARG_LEAVE_TRY_AGAIN = "notes.leave.tryAgain"
         private const val ARG_LEAVE_MESSAGE = "notes.leave.message"
         private const val LEAVE_TAG = "notes.leave"
+        /** How long after the screen's window has focus again a link's row gets a screen reader's focus back. */
+        private const val FOCUS_RETURN_SETTLE_MILLIS = 150L
+        /** How long formatting may take before a progress bar shows. */
+        private const val PROGRESS_DELAY_MILLIS = 300L
+
+        /**
+         * Where bodies are formatted: one at a time, so a note's earlier bodies, whose parsing cannot be stopped once
+         * it began, never run side by side with the current one.
+         */
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val renderDispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1)
+
+        /** Runtime-test seam: runs on the formatting thread before a body is parsed. Production leaves this null. */
+        @Volatile internal var beforeRenderForTesting: (() -> Unit)? = null
 
         /** The note [noteUid], or a new note in [notebookUid] when it is null. */
         fun newInstance(account: Account, creationId: String, notebookUid: String, noteUid: String?) = NoteViewFragment().apply {

@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => {
   )
   const core = {
     logIn: vi.fn(),
+    isMfaRequiredError: vi.fn(() => false),
     logout: vi.fn(),
     changePassword: vi.fn(),
     saveSession: vi.fn(),
@@ -460,7 +461,7 @@ describe('Security page password change billing boundary', () => {
 
     expect(await screen.findByText(SUCCESS_TEXT)).toBeInTheDocument()
     expect(mocks.core.logIn).toHaveBeenCalledWith('https://server.silentsuite.io', 'login@example.test', 'OldPassw0rd')
-    expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd')
+    expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd', undefined)
     // Hosted user without "Keep me signed in": the new session stays in the tab.
     expect(mocks.secureStorage.secureSet).toHaveBeenCalledWith('etebase_session', 'saved-session', { persist: false, owner: 'hosted-user-1' })
     expect(passwordPatchCalls()).toEqual([[PASSWORD_PATCH_URL, {
@@ -480,7 +481,7 @@ describe('Security page password change billing boundary', () => {
 
     expect(await screen.findByText(BILLING_WARNING)).toBeInTheDocument()
     expect(mocks.core.logIn).toHaveBeenCalledWith(CUSTOM_SERVER_URL, 'login@example.test', 'OldPassw0rd')
-    expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd')
+    expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd', undefined)
     // A custom server always keeps the session on the device.
     expect(mocks.secureStorage.secureSet).toHaveBeenCalledWith('etebase_session', 'saved-session', { persist: true, owner: null })
     expect(passwordPatchCalls()).toEqual([])
@@ -497,7 +498,7 @@ describe('Security page password change billing boundary', () => {
 
     expect(await screen.findByText(SUCCESS_TEXT)).toBeInTheDocument()
     expect(mocks.core.logIn).toHaveBeenCalledWith('https://server.silentsuite.io', 'login@example.test', 'OldPassw0rd')
-    expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd')
+    expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd', undefined)
     expect(passwordPatchCalls()).toEqual([])
   })
 

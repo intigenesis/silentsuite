@@ -45,6 +45,7 @@ import io.silentsuite.sync.ui.notes.HeldTextFragment
 import io.silentsuite.sync.ui.notes.NoteContent
 import io.silentsuite.sync.ui.notes.NoteListFragment
 import io.silentsuite.sync.ui.notes.NoteSync
+import io.silentsuite.sync.ui.notes.NoteMarkdownRows
 import io.silentsuite.sync.ui.notes.NoteViewFragment
 import io.silentsuite.sync.ui.notes.NotebookListFragment
 import io.silentsuite.sync.ui.notes.NotebookRow
@@ -642,17 +643,20 @@ class NotesRuntimeTest {
                     assertEquals(View.GONE, list.adapter.getView(0, null, list).findViewById<View>(R.id.note_sync).visibility)
                     list.performItemClick(list.adapter.getView(0, null, list), 0, 0)
                 }
-                waitUntil("note rendered") { noteViewFragment(scenario)?.renderedNote != null }
+                // The viewer shows the body formatted: two bullet rows.
+                waitUntil("note rendered") { formatted(scenario) != null }
                 scenario.onActivity { activity ->
-                    assertEquals("- item one\n- item two", activity.findViewById<TextView>(R.id.note_body).text.toString())
+                    assertEquals("item one\nitem two", formatted(scenario))
+                    assertEquals(listOf(listOf(NoteMarkdownRows.Slot.BULLET), listOf(NoteMarkdownRows.Slot.BULLET)),
+                        noteViewFragment(scenario)!!.renderedRows.map { it.slots })
                     assertEquals("Newer note", activity.title.toString())
                 }
                 scenario.recreate()
-                waitUntil("note rendered after recreation") { noteViewFragment(scenario)?.renderedNote?.uid == "note-new" }
-                scenario.onActivity { activity ->
-                    assertEquals("Newer note", activity.findViewById<TextView>(R.id.note_title).text.toString())
-                    assertFalse(activity.findViewById<TextView>(R.id.note_meta).text.toString().contains("Not synced yet"))
+                waitUntil("note rendered after recreation") {
+                    noteViewFragment(scenario)?.renderedNote?.uid == "note-new" && formatted(scenario) != null && header(scenario, R.id.note_meta) != null
                 }
+                assertEquals("Newer note", header(scenario, R.id.note_title))
+                assertFalse(header(scenario, R.id.note_meta)!!.contains("Not synced yet"))
 
                 // Back to the notebooks, through a recreation while they were on the back stack: the
                 // list comes back where the user left it.
@@ -679,12 +683,12 @@ class NotesRuntimeTest {
                     assertEquals(View.GONE, activity.findViewById<View>(R.id.notes_unreadable).visibility)
                     list.performItemClick(list.adapter.getView(0, null, list), 0, 0)
                 }
-                waitUntil("pending note rendered") { noteViewFragment(scenario)?.renderedNote?.uid == "note-local" }
-                scenario.onActivity { activity ->
-                    assertTrue(activity.findViewById<TextView>(R.id.note_meta).text.toString().contains("Not synced yet"))
-                    assertEquals("Changed on this device", activity.findViewById<TextView>(R.id.note_body).text.toString())
-                    assertEquals(4L, noteViewFragment(scenario)!!.renderedNote!!.pendingVersion)
+                waitUntil("pending note rendered") {
+                    noteViewFragment(scenario)?.renderedNote?.uid == "note-local" && formatted(scenario) == "Changed on this device" &&
+                        header(scenario, R.id.note_meta) != null
                 }
+                assertTrue(header(scenario, R.id.note_meta)!!.contains("Not synced yet"))
+                assertEquals(4L, noteViewFragment(scenario)!!.renderedNote!!.pendingVersion)
             }
 
             // With no notebook left, local text still has its way in next to the empty state.
@@ -1020,6 +1024,20 @@ class NotesRuntimeTest {
         var fragment: NoteListFragment? = null
         scenario.onActivity { fragment = it.supportFragmentManager.findFragmentById(R.id.fragment_container) as? NoteListFragment }
         return fragment
+    }
+
+    /** The text the viewer's formatted body shows, once its rows are built. */
+    private fun formatted(scenario: ActivityScenario<NotesActivity>): String? {
+        var text: String? = null
+        scenario.onActivity { _ -> noteViewFragment(scenario)?.renderedRows?.takeIf { it.isNotEmpty() }?.let { text = NoteMarkdownRows.visibleText(it) } }
+        return text
+    }
+
+    /** The text of the viewer's title or details line, once the formatted view laid it out. */
+    private fun header(scenario: ActivityScenario<NotesActivity>, id: Int): String? {
+        var text: String? = null
+        scenario.onActivity { activity -> text = activity.findViewById<TextView?>(id)?.takeIf { it.isShown }?.text?.toString() }
+        return text
     }
 
     private fun noteViewFragment(scenario: ActivityScenario<NotesActivity>): NoteViewFragment? {

@@ -105,6 +105,25 @@ describe('completed historical redirect session recovery', () => {
     expect(vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/auth/token-exchange', '/auth/session'])
     expect(sessionStorage.getItem(key)).toBeNull()
   })
+  it('Back in the 2FA code step keeps the retry form without an error, and the checkpoint', async () => {
+    saveReceipt()
+    mocks.session = null
+    const { completeMfaLogin, useMfaPromptStore } = await import('@/app/lib/mfa')
+    mocks.login.mockImplementationOnce(async () => {
+      await completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp'] })
+      return { savedSession: 'never', authToken: 'never' }
+    })
+    render(<SignupSuccessPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter your existing account password')
+    fireEvent.change(screen.getByLabelText('Existing account password'), { target: { value: 'correct-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Retry sign in' }))
+    await waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    useMfaPromptStore.getState().challenge!.answer(null)
+    expect(await screen.findByRole('button', { name: 'Retry sign in' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(sessionStorage.getItem(key)).not.toBeNull()
+    expect(useAuthStore.getState().pendingSignup?.provisionedUser?.id).toBe(id)
+  })
   it('keeps uncompleted 3DS on account creation without session replay', async () => {
     saveReceipt(false)
     render(<SignupSuccessPage />)

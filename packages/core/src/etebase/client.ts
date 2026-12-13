@@ -1,4 +1,5 @@
 import * as Etebase from 'etebase';
+import { decode as msgpackDecode, encode as msgpackEncode } from '@msgpack/msgpack';
 
 export interface SignUpOptions {
   /**
@@ -35,6 +36,18 @@ export async function signUp(
   return account;
 }
 
+/** A second factor for a signed request or a sign-in. */
+export type MfaFactor = Etebase.MfaFactor;
+
+export interface LogInOptions {
+  /**
+   * Called when the server answers the login with `mfa_required`. It completes
+   * the second factor (POST /mfa/verify/) and returns that login response, or
+   * throws to cancel. Without it the `mfa_required` 401 is thrown as is.
+   */
+  onMfaRequired?: Etebase.LoginOptions['onMfaRequired'];
+}
+
 /**
  * Log in to an existing Etebase account.
  */
@@ -42,9 +55,15 @@ export async function logIn(
   serverUrl: string,
   email: string,
   password: string,
+  options?: LogInOptions,
 ): Promise<Etebase.Account> {
-  const account = await Etebase.Account.login(email, password, serverUrl);
+  const account = await Etebase.Account.login(email, password, serverUrl, options);
   return account;
+}
+
+/** True for the server's 401 answer that a second factor is needed. */
+export function isMfaRequiredError(err: unknown): boolean {
+  return err instanceof Etebase.UnauthorizedError && err.content?.code === 'mfa_required';
 }
 
 /**
@@ -82,8 +101,9 @@ export function getAccountFingerprint(account: Etebase.Account): string {
 export async function changePassword(
   account: Etebase.Account,
   newPassword: string,
+  mfa?: MfaFactor,
 ): Promise<void> {
-  await account.changePassword(newPassword);
+  await account.changePassword(newPassword, mfa);
 }
 
 /** The signed request the server's login email change route expects. */
@@ -99,8 +119,22 @@ export interface LoginEmailChangeSignature {
 export async function signLoginEmailChange(
   account: Etebase.Account,
   newUsername: string,
+  mfa?: MfaFactor,
 ): Promise<LoginEmailChangeSignature> {
-  return await account.signLoginEmailChange(newUsername);
+  return await account.signLoginEmailChange(newUsername, mfa);
+}
+
+/**
+ * Sign a 2FA settings request (enrol, turn off, new recovery codes) with the
+ * current login key. Only fetches a login challenge; the caller posts the result
+ * with encodeLoginEmailChangeRequest, which has the same `{response, signature}` shape.
+ */
+export async function signMfaAction(
+  account: Etebase.Account,
+  action: 'mfaEnroll' | 'mfaDisable' | 'mfaRegenerate',
+  mfa?: MfaFactor,
+): Promise<LoginEmailChangeSignature> {
+  return await account.signMfaAction(action, mfa);
 }
 
 function msgpackBin(bytes: Uint8Array): number[] {
@@ -124,6 +158,20 @@ export function encodeLoginEmailChangeRequest(signed: LoginEmailChangeSignature)
     ...msgpackFixstr('response'), ...msgpackBin(signed.response), ...signed.response,
     ...msgpackFixstr('signature'), ...msgpackBin(signed.signature), ...signed.signature,
   ]);
+}
+
+/** Msgpack body of a 2FA request that is not signed (verify, confirm). */
+export function encodeMfaRequest(body: Record<string, string>): Uint8Array {
+  return msgpackEncode(body);
+}
+
+/** Decode a msgpack answer from the server's 2FA routes; null when it is not msgpack. */
+export function decodeMfaResponse(bytes: Uint8Array): unknown {
+  try {
+    return msgpackDecode(bytes);
+  } catch {
+    return null;
+  }
 }
 
 /**

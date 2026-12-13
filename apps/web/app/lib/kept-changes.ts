@@ -245,9 +245,11 @@ async function deleteOwnCopies(ids: readonly string[]): Promise<void> {
 }
 
 /** Deletes the kept changes `which` selects, in one transaction. */
-async function deleteWhere(which: (change: { id: string; accountFingerprint: string; keptAt: number } | null) => boolean, current?: () => boolean): Promise<void> {
+/** Resolves how many kept changes it deleted, records that are not one left out. */
+async function deleteWhere(which: (change: { id: string; accountFingerprint: string; keptAt: number } | null) => boolean, current?: () => boolean): Promise<number> {
   const db = await openDB()
   if (current && !current()) throw new AccountBoundaryChangedError()
+  let deleted = 0
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
@@ -260,12 +262,17 @@ async function deleteWhere(which: (change: { id: string; accountFingerprint: str
         const cursor = request.result
         if (!cursor) return
         const value = cursor.value as unknown
-        if (which(isStoredKeptChange(value) ? value : null)) cursor.delete()
+        const change = isStoredKeptChange(value) ? value : null
+        if (which(change)) {
+          cursor.delete()
+          if (change) deleted += 1
+        }
         cursor.continue()
       }
     })
   })
   void refreshKeptChanges()
+  return deleted
 }
 
 function randomId(): string {
@@ -941,9 +948,9 @@ export async function dropReturnedKeptChange(keptId: string): Promise<void> {
   await deleteWhere((change) => change?.id === keptId)
 }
 
-/** Deletes every kept change (Log out, Delete now), or only one account's. */
-export async function deleteKeptChanges(current?: () => boolean, accountFingerprint?: string): Promise<void> {
-  await deleteWhere((change) => accountFingerprint === undefined || !change || change.accountFingerprint === accountFingerprint, current)
+/** Deletes every kept change (Log out, Delete now), or only one account's. Resolves how many it deleted. */
+export async function deleteKeptChanges(current?: () => boolean, accountFingerprint?: string): Promise<number> {
+  return deleteWhere((change) => accountFingerprint === undefined || !change || change.accountFingerprint === accountFingerprint, current)
 }
 
 /**

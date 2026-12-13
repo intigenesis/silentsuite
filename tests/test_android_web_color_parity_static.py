@@ -164,9 +164,12 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 215, f"expected 215 Android resource XML files, found {len(files)}"
+    assert len(files) == 219, f"expected 219 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
+        # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
+        "drawable/ic_note_edit.xml", "drawable/ic_note_preview.xml", "layout/dialog_note_link.xml",
+        "values/note_reading_ids.xml",
         # AppTheme's text colour state lists (disabled rows at 38%).
         "color/theme_text_primary.xml", "color/theme_text_secondary.xml",
         # The month widget adds 19 XML files; all remain subject to the color rules below.

@@ -700,24 +700,32 @@ def _handle_account_mutation(environ, action):
     return _account_mutation_response(action, result)
 
 
-def _handle_account_login(environ):
+def _handle_account_login(environ, mfa_step=False):
     data, error_response = _read_json_body(environ)
     if error_response:
         return error_response
     if not isinstance(data, dict):
         return _json_response(400, {"error": "JSON object is required"})
 
+    from .. import auth_browser
+
+    if mfa_step and data.get("cancel"):
+        auth_browser.cancel_sign_in(data.get("attempt"))
+        return _json_response(200, {"ok": True, "cancelled": True})
     email = (data.get("email") or "").strip()
     password = data.get("password") or ""
     server_url = (data.get("serverUrl") or "").strip()
-    if not email or not password:
+    if not mfa_step and (not email or not password):
         return _json_response(400, {"error": "Email and password are required"})
 
     try:
-        from ..auth_browser import AuthenticationError, authenticate_and_store_account
+        from ..auth_browser import AuthenticationError
         from ..radicale.storage import refresh_sync_thread
 
-        result = authenticate_and_store_account(email, password, server_url)
+        if mfa_step:
+            result = auth_browser.continue_sign_in(data.get("attempt"), data.get("method"), data.get("code"))
+        else:
+            result = auth_browser.sign_in(email, password, server_url)
     except AuthenticationError as exc:
         logger.warning(
             "Dashboard account sign-in failed (%s)",
@@ -731,6 +739,8 @@ def _handle_account_login(environ):
     except Exception:
         logger.warning("Dashboard account sign-in failed")
         return _json_response(500, {"error": "Account sign-in failed"})
+    if isinstance(result, auth_browser.PendingMfa):
+        return _json_response(200, {"mfaRequired": True, "attempt": result.attempt, "error": result.error})
 
     sync_started = True
     message = "Account added or re-authenticated. The bridge will start syncing it now."
@@ -1222,6 +1232,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             {{LOGIN_CANCEL}}
                         </div>
                     </form>
+                    <form id="dashboardMfaForm" onsubmit="submitDashboardMfa(event)" hidden>
+                        <h4>Two-factor authentication</h4>
+                        <p id="dashboardMfaHint">Enter the 6-digit code from your authenticator app.</p>
+                        <label for="dashboardMfaCode">2FA code</label>
+                        <input type="text" id="dashboardMfaCode" name="code" required autocomplete="one-time-code" inputmode="numeric" maxlength="64">
+                        <div class="login-actions">
+                            <button id="dashboardMfaSubmit" class="account-action-btn primary" type="submit">Verify</button>
+                            <button id="dashboardMfaSwitch" class="account-action-btn" type="button" onclick="switchDashboardMfa()">Use a recovery code</button>
+                            <button id="dashboardMfaBack" class="account-action-btn" type="button" onclick="cancelDashboardMfa()">Back</button>
+                        </div>
+                    </form>
                 </div>
                 {{ACCOUNT_LIST}}
             </div>
@@ -1311,26 +1332,87 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 document.getElementById('davPassword').textContent = '';
                 window.location.replace('/');
             }
-            function submitDashboardLogin(event) {
-                event.preventDefault();
-                var form = document.getElementById('dashboardLoginForm');
-                var btn = document.getElementById('dashboardLoginSubmit');
-                var formData = new FormData(form);
+            var dashboardMfaAttempt = '';
+            var dashboardMfaMethod = 'totp';
+            function setDashboardMfaMethod(method) {
+                var recovery = method === 'recovery';
+                var code = document.getElementById('dashboardMfaCode');
+                dashboardMfaMethod = method;
+                document.getElementById('dashboardMfaHint').textContent = recovery
+                    ? 'Enter one of your recovery codes.'
+                    : 'Enter the 6-digit code from your authenticator app.';
+                document.getElementById('dashboardMfaSwitch').textContent = recovery
+                    ? 'Use a code from your app instead'
+                    : 'Use a recovery code';
+                code.inputMode = recovery ? 'text' : 'numeric';
+                code.autocomplete = recovery ? 'off' : 'one-time-code';
+                code.placeholder = recovery ? 'XXXX-XXXX-XXXX-XXXX' : '';
+                code.value = '';
+                if (!document.getElementById('dashboardMfaForm').hidden) code.focus();
+            }
+            function switchDashboardMfa() {
+                setAccountStatus('', false);
+                setDashboardMfaMethod(dashboardMfaMethod === 'totp' ? 'recovery' : 'totp');
+            }
+            function showDashboardSignIn() {
+                dashboardMfaAttempt = '';
+                document.getElementById('dashboardMfaForm').hidden = true;
+                // Forget the entered code and start the next code step from the app code.
+                setDashboardMfaMethod('totp');
+                document.getElementById('dashboardLoginForm').hidden = false;
+                document.getElementById('dashboardLoginSubmit').disabled = false;
+                document.getElementById('dashboardMfaSubmit').disabled = false;
+            }
+            function sendDashboardMfaCancel() {
+                if (!dashboardMfaAttempt) return;
+                fetch('/.web/api/accounts/login/mfa', {
+                    method:'POST',
+                    keepalive: true,
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({attempt: dashboardMfaAttempt, cancel: true})
+                }).catch(function() {});
+            }
+            // Leaving the page at the code step forgets the pending sign-in
+            // at once; its timer is the fallback if this request is lost.
+            window.addEventListener('pagehide', sendDashboardMfaCancel);
+            function cancelDashboardMfa() {
+                sendDashboardMfaCancel();
+                setAccountStatus('', false);
+                showDashboardSignIn();
+            }
+            function setDashboardMfaBusy(busy) {
+                document.getElementById('dashboardMfaSwitch').disabled = busy;
+                document.getElementById('dashboardMfaBack').disabled = busy;
+            }
+            function sendDashboardLogin(path, body, btn) {
                 btn.disabled = true;
+                setDashboardMfaBusy(true);
                 setAccountStatus('Signing in...', false);
-                fetch('/.web/api/accounts/login', {
+                fetch(path, {
                     method:'POST',
                     headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
-                    body: JSON.stringify({
-                        email: formData.get('email'),
-                        password: formData.get('password'),
-                        serverUrl: formData.get('serverUrl')
-                    })
+                    body: JSON.stringify(body)
                 })
                     .then(handleJsonResponse)
                     .then(function(data) {
-                        setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         var password = document.getElementById('dashboardPassword');
+                        setDashboardMfaBusy(false);
+                        if (data.mfaRequired) {
+                            if (password) password.value = '';
+                            document.getElementById('dashboardLoginForm').hidden = true;
+                            document.getElementById('dashboardMfaForm').hidden = false;
+                            if (!dashboardMfaAttempt) setDashboardMfaMethod('totp');
+                            dashboardMfaAttempt = data.attempt;
+                            btn.disabled = false;
+                            setAccountStatus(data.error || '', Boolean(data.error));
+                            if (data.error) setDashboardMfaMethod(dashboardMfaMethod);
+                            return;
+                        }
+                        // Reset to the password step, so Add / Re-authenticate Account
+                        // opens a fresh form; sign-in stays off until the page reloads.
+                        showDashboardSignIn();
+                        document.getElementById('dashboardLoginSubmit').disabled = true;
+                        setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         if (password) password.value = '';
                         if (data.davPassword) {
                             showDavPassword(data.davPassword);
@@ -1340,8 +1422,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .catch(function(error) {
                         setAccountStatus(error.message || 'Account sign-in failed.', true);
-                        btn.disabled = false;
+                        setDashboardMfaBusy(false);
+                        showDashboardSignIn();
                     });
+            }
+            function submitDashboardLogin(event) {
+                event.preventDefault();
+                var formData = new FormData(document.getElementById('dashboardLoginForm'));
+                sendDashboardLogin('/.web/api/accounts/login', {
+                    email: formData.get('email'),
+                    password: formData.get('password'),
+                    serverUrl: formData.get('serverUrl')
+                }, document.getElementById('dashboardLoginSubmit'));
+            }
+            function submitDashboardMfa(event) {
+                event.preventDefault();
+                sendDashboardLogin('/.web/api/accounts/login/mfa', {
+                    attempt: dashboardMfaAttempt,
+                    method: dashboardMfaMethod,
+                    code: document.getElementById('dashboardMfaCode').value
+                }, document.getElementById('dashboardMfaSubmit'));
             }
             function accountAction(path, button, confirmMessage) {
                 var account = button.getAttribute('data-account');
@@ -3170,6 +3270,11 @@ class Web(BaseWeb):
             if not _has_valid_csrf(environ):
                 return _csrf_error()
             return _handle_account_login(environ)
+
+        if path == "/.web/api/accounts/login/mfa":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            return _handle_account_login(environ, mfa_step=True)
 
         # Local account actions
         if path == "/.web/api/accounts/logout":

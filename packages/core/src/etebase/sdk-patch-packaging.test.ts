@@ -42,6 +42,24 @@ describe('etebase SDK patch packaging contract', () => {
     }
   });
 
+  // Two-factor sign-in and step-up: every build hands a mfa_required login to the caller's
+  // callback, signs the factor into changePassword/signLoginEmailChange/signMfaAction, and
+  // keeps Retry-After on HTTP errors.
+  it('patches every shipped SDK build with the 2FA additions', () => {
+    const sdkRoot = resolve(dirname(createRequire(import.meta.url).resolve('etebase')), '../..');
+    for (const build of ['dist/lib/Etebase.js', 'dist/lib-cjs/Etebase.js', 'dist/umd/Etebase.js']) {
+      const source = readFileSync(resolve(sdkRoot, build), 'utf8');
+      expect(source.match(/"mfa_required"/g)?.length, build).toBe(1);
+      expect(source.match(/\.onMfaRequired\(/g)?.length, build).toBe(1);
+      expect(source.match(/signMfaAction\(/g)?.length, build).toBe(1);
+      expect(source.match(/mfaCode: ?\$?m(fa)?\.code/g)?.length, build).toBe(3);
+    }
+    for (const build of ['dist/lib/OnlineManagers.js', 'dist/lib-cjs/OnlineManagers.js', 'dist/umd/Etebase.js']) {
+      const source = readFileSync(resolve(sdkRoot, build), 'utf8');
+      expect(source, build).toMatch(/retryAfter: ?\w+\.retryAfter/);
+    }
+  });
+
   // etebase-js #51: the stock setContent wrote a wrong chunk-index header for content with
   // repeated chunks, and every later read of that revision failed or returned wrong text.
   it('patches every shipped SDK build with the chunk-index remap and its read check', () => {

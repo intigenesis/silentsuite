@@ -183,7 +183,7 @@ The app can show and edit your encrypted [notes](../notes.md). Notes is off by d
 
 Turning Notes off hides it again and removes it from the sync overview. Nothing is deleted, including text that has not synced yet.
 
-Not in this version: a formatted view of a note, and notebooks in the import and export options.
+Not in this version: notebooks in the import and export options.
 
 ### Notebooks
 
@@ -200,7 +200,18 @@ Not in this version: a formatted view of a note, and notebooks in the import and
 
 ### Editing
 
-- Notes are edited as plain Markdown text.
+- Notes are written in Markdown. A note you can only read opens formatted: headings, lists, task lists (the checkboxes cannot be tapped yet), quotes, code, tables and links.
+- In the editor, tap **Preview** in the top bar to see the note formatted, and **Edit** to go back to the text. Your text, **Undo** and the line below the text stay as they were.
+- A link in a note opens only after you tap it. The app shows the full address and, for a web address, the site it goes to, and asks **Open this link?**, with **Open** and **Cancel**.
+  - A site name with letters other than a to z shows those letters as `%` codes, as the address does, so a look-alike name cannot pass for the real one.
+  - A very long site name shows its end, the part that names who owns it.
+  - Only web addresses (`http://`, `https://`) and email addresses (`mailto:`) can open, up to 8,192 characters long. Any other link is shown as text.
+  - A web address opens in your browser, or in an app that handles that site's links. An email address opens in your mail app.
+- Images in a note are never loaded, so opening a note does not tell the servers they come from. A placeholder shows the image's description instead.
+- HTML in a note is shown as text.
+- In a formatted note you can select text one block at a time. For a note you can only read, **Copy note** in the top bar's menu copies its title and whole Markdown text.
+  - Android cannot put a very large text (some hundreds of thousands of characters) on the clipboard at once. The app then says so.
+- Text you copy from a formatted note is marked as sensitive, so Android 13 and later do not show it in the copy notice.
 - Each edit is saved on this device about a second and a half after you stop typing, and when you leave the note. Below the text, the editor says "Saved on this device", then "Synced" or why the note is waiting to sync.
 - **Undo** and **Redo** are in the toolbar. On a hardware keyboard, Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes.
 - The note fields ask the keyboard not to learn from what you type and not to suggest words. A keyboard can ignore that request.

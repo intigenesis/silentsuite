@@ -1,13 +1,16 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { isHostedAccount, requestLoginEmailChange, type LoginEmailRequestResult } from '@/app/lib/login-email-change'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { MfaCodeField, mfaFactor, useMfaErrorText } from '@/app/components/mfa-code-field'
+import { fetchMfaStatus, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 const DEVICE_NOTE = 'Phones and the desktop Bridge that are signed in keep syncing. They keep showing your old email. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account.'
 const RECEIPT_NOTE = 'Card receipts from the payment provider may still go to your old address.'
 
-const MESSAGES: Record<LoginEmailRequestResult, string> = {
+const MESSAGES: Record<Extract<LoginEmailRequestResult, string>, string> = {
   sent: 'Check your new inbox and open the link there to finish the change.',
   unknown: 'If that address can receive email, a confirmation link is on its way. Open it to finish the change.',
   rejected: 'We could not deliver email to that address. Check it and try again.',
@@ -28,20 +31,52 @@ export function ChangeLoginEmail() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<LoginEmailRequestResult | null>(null)
+  const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null)
+  const [mfaMethod, setMfaMethod] = useState<MfaMethod>('totp')
+  const [mfaCode, setMfaCode] = useState('')
+  // The factors the server listed with mfa_required; kept across retries, whose errors list none.
+  const [listedMethods, setListedMethods] = useState<MfaMethod[] | undefined>(undefined)
+  const [statusRead, setStatusRead] = useState(0)
+  // Shown when 2FA is on, or once the server asked for a code (status unknown).
+  const mfaResult = typeof result === 'object' && result ? result.mfa : null
+  const mfaShown = mfaStatus?.enabled === true || mfaResult !== null || listedMethods !== undefined
+  const recoveryOffered = mfaStatus ? mfaStatus.recoveryCodesRemaining > 0 : listedMethods?.includes('recovery') ?? true
+
+  useEffect(() => {
+    const account = useEtebaseStore.getState().account as { serverUrl: string; authToken: string | null } | null
+    if (!open || !account?.authToken) return
+    let cancelled = false
+    void fetchMfaStatus(account).then((status) => { if (!cancelled) setMfaStatus(status) })
+    return () => { cancelled = true }
+  }, [open, statusRead])
+
+  useEffect(() => {
+    // No recovery codes left (one was just used up): back to the app code.
+    if (!recoveryOffered && mfaMethod === 'recovery') { setMfaMethod('totp'); setMfaCode('') }
+  }, [recoveryOffered, mfaMethod])
 
   if (!isHostedAccount(user)) return null
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (busy) return
+    const factor = mfaShown ? mfaFactor(mfaMethod, mfaCode) : undefined
+    if (factor === null) {
+      setResult({ mfa: { kind: 'required' } })
+      return
+    }
     setBusy(true)
     setResult(null)
     try {
-      const outcome = await requestLoginEmailChange(email, password)
+      const outcome = await requestLoginEmailChange(email, password, factor)
       setResult(outcome)
+      if (typeof outcome === 'object' && outcome.mfa.methods) setListedMethods(outcome.mfa.methods)
       if (outcome === 'sent' || outcome === 'unknown') {
         setPassword('')
       }
+      if (factor) setMfaCode('')
+      // A recovery code may now be used up: read the count again.
+      if (factor?.method === 'recovery') setStatusRead((n) => n + 1)
     } finally {
       setBusy(false)
     }
@@ -96,9 +131,20 @@ export function ChangeLoginEmail() {
           className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))]"
         />
       </div>
+      {mfaShown && (
+        <MfaCodeField
+          id="login-email-mfa-code"
+          compact
+          method={mfaMethod}
+          value={mfaCode}
+          onChange={setMfaCode}
+          onMethodChange={setMfaMethod}
+          recoveryAvailable={recoveryOffered}
+        />
+      )}
       {result && (
         <p role={pending ? 'status' : 'alert'} className={`text-xs ${pending ? 'text-[rgb(var(--primary-text))]' : 'text-red-400'}`}>
-          {MESSAGES[result]}
+          {typeof result === 'object' ? <MfaResultText error={result.mfa} /> : MESSAGES[result]}
         </p>
       )}
       <p className="text-xs text-[rgb(var(--muted))]">{DEVICE_NOTE} {RECEIPT_NOTE}</p>
@@ -112,7 +158,7 @@ export function ChangeLoginEmail() {
         </button>
         <button
           type="button"
-          onClick={() => { setOpen(false); setResult(null); setPassword('') }}
+          onClick={() => { setOpen(false); setResult(null); setPassword(''); setMfaCode(''); setMfaMethod('totp'); setListedMethods(undefined) }}
           className="rounded-md border border-[rgb(var(--border))] px-3 py-1.5 text-sm text-[rgb(var(--foreground))] max-md:min-h-[44px]"
         >
           Close
@@ -120,4 +166,8 @@ export function ChangeLoginEmail() {
       </div>
     </form>
   )
+}
+
+function MfaResultText({ error }: { error: MfaError }) {
+  return <>{useMfaErrorText()(error)}</>
 }

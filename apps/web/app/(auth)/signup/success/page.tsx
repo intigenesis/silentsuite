@@ -57,7 +57,10 @@ function SignupSuccessInner() {
       setPassword('')
       setState('vault')
     } catch (error) {
-      setSessionError(error instanceof Error ? error.message : 'Could not finish signing in. Please retry.')
+      // Back in the 2FA code step is a choice, not an error: keep the retry screen without an alert.
+      if (!(error instanceof Error && error.name === 'MfaLoginCancelled')) {
+        setSessionError(error instanceof Error ? error.message : 'Could not finish signing in. Please retry.')
+      }
       setState('session')
     } finally {
       recoveryInFlight.current = false

@@ -9,10 +9,14 @@ export {
   getAccountFingerprint,
   changePassword,
   signLoginEmailChange,
+  signMfaAction,
+  isMfaRequiredError,
+  encodeMfaRequest,
+  decodeMfaResponse,
   encodeLoginEmailChangeRequest,
   logout,
 } from './etebase/client.js';
-export type { LoginEmailChangeSignature } from './etebase/client.js';
+export type { LoginEmailChangeSignature, MfaFactor, LogInOptions } from './etebase/client.js';
 
 // Etebase constants
 export {

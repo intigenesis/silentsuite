@@ -194,7 +194,7 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
     private fun copy(row: HeldTextRow) {
         val context = context ?: return
         val body = row.body ?: return
-        SensitiveClip.copy(context, getString(R.string.notes_held_clip_label), body)
+        if (!SensitiveClip.copy(context, getString(R.string.notes_held_clip_label), body)) return
         // Android 13 and later confirm a copy themselves.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.notes_held_copied, Toast.LENGTH_SHORT).show()
     }

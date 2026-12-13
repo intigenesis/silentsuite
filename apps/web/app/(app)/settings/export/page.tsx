@@ -12,6 +12,7 @@ import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
+import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { isSnapshotApplied, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
@@ -257,15 +258,17 @@ export default function ExportPage() {
   const itemTypeMap = useEtebaseStore((s) => s.itemTypeMap)
   const itemCollectionMap = useEtebaseStore((s) => s.itemCollectionMap)
   const notebookLists = useNotebookStore((s) => s.lists)
+  const defaultNotebookId = useNotebookStore((s) => s.activeListId)
   const queuedChanges = useSyncStore((s) => s.pendingQueueCount + s.failedQueueCount + s.heldQueueCount)
 
   const notebooks = useMemo(() => {
     const names = new Map(notebookLists.map((list) => [list.id, list.name]))
-    return (noteCollections as { uid: string }[]).map((collection) => ({
+    const listed = (noteCollections as { uid: string }[]).map((collection) => ({
       id: collection.uid,
       name: names.get(collection.uid) ?? '',
     }))
-  }, [noteCollections, notebookLists])
+    return sortNotebooksForDisplay(listed, defaultNotebookId)
+  }, [noteCollections, notebookLists, defaultNotebookId])
   const hasNotebooks = notebooks.length > 0
 
   // The counts shown come from the items this device listed. The export lists

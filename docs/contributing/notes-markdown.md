@@ -1,6 +1,6 @@
 # Notes Markdown Profile
 
-What a note body may contain and how every SilentSuite client shows it. The web preview follows this profile. It uses `remark-gfm` with its literal autolinks and footnotes turned off, and shows task list checkboxes read-only. The Android reading view, which has no Markdown rendering yet, will follow it in its own change and run the same test vectors. This is version 1.
+What a note body may contain and how every SilentSuite client shows it. The web preview follows this profile. It uses `remark-gfm` with its literal autolinks and footnotes turned off, and shows task list checkboxes read-only. The Android reading view follows it with commonmark-java and its table, task list and strikethrough extensions, and runs the same test vectors. This is version 1.
 
 A note body is untrusted input. It can come from another member of a shared notebook or from another app. The profile therefore decides what is shown, and everything it does not list is shown as plain text or not at all.
 
@@ -26,7 +26,7 @@ A link is live only when its target starts with `http://`, `https://` or `mailto
 
 Everything else is shown as the link text, with no link: other schemes (`javascript:`, `data:`, `vbscript:`, `file:`, `intent:`, `content:`, `irc:`, `xmpp:` and the rest), `https:` with no `//`, relative paths, `//host/path`, `#fragments`, and empty or missing targets. This holds for inline links, reference links and `<...>` autolinks alike. A live link opens in a new tab or the system handler, never inside the app.
 
-The profile does not rewrite a target: `HTTPS://Example.com/Path` keeps its case. A client may still percent-encode characters that cannot appear in a URL (the web does: a space becomes `%20` and a non-ASCII letter becomes `%XX` escapes), so the vectors use only targets that need no encoding.
+The profile does not rewrite a target: `HTTPS://Example.com/Path` keeps its case. A client may still percent-encode characters that cannot appear in a URL (the web does: a space becomes `%20` and a non-ASCII letter becomes `%XX` escapes), so the vectors use only targets that need no encoding. Android also shows a link as its text when its address, after that encoding, is longer than 8,192 characters: the link question lays out the whole address, and opening it hands the address to another app in a single call.
 
 Links between notes come after 1.0 and will need their own rule.
 
@@ -48,7 +48,7 @@ Not interpreted in 1.0. A leading `---` block is ordinary Markdown: a thematic b
 
 ## Limits
 
-- **Size:** the profile sets no limit. Each client should keep a 1 MB body from blocking input, and its pull request records the time it takes. The web's bound is described in [How the web client keeps to these limits](#how-the-web-client-keeps-to-these-limits).
+- **Size:** the profile sets no limit. Each client should keep a 1 MB body from blocking input, and its pull request records the time it takes. The web's bound is described in [How the web client keeps to these limits](#how-the-web-client-keeps-to-these-limits), and Android's in [How the Android client keeps to these limits](#how-the-android-client-keeps-to-these-limits).
 - **Nesting:** up to 100 levels must render as Markdown. Past 100 on any line, a client may show the body as plain text, or degrade in another way, but it must not crash and the text must stay visible.
   - A line's level is its container markers (`>`, or a bullet or number followed by a space or tab) plus half the whitespace on the line that is not a marker's single separator, with a tab counted as four columns and a leading U+FEFF skipped.
   - So `- - - ...`, a list indented deeper on every line, and whitespace after a `>` all count.
@@ -114,6 +114,28 @@ The parser's time grows faster than linearly with the number of list items and w
 
 The parser overflows its stack at a few thousand levels of nesting. With `remark-gfm` on, mixed notes parse about 10 to 20 percent slower in Node, and runs of `~` cost about what runs of `*` already did.
 
+### How the Android client keeps to these limits
+
+Android parses with commonmark-java. It has no worker and no time budget. Each behavior below is separate.
+
+- **Off the main thread.** Android parses one body at a time, off the main thread, so the screen keeps answering.
+- **What it measured.** On the JVM, each input in the table above took under half a second. A 1 MB mixed body took 1.4 to 3.4 seconds on API 36 emulators while the main thread kept answering.
+- **Nesting.** Android has no nesting measure. Its parser renders lists 128 levels deep and quotes 256, and shows deeper text as paragraphs. It shows plain text when parsing fails.
+- **Memory.** Android does not format a body that is large for the app's memory. It shows it as plain text, with a line saying so.
+  - The check runs before parsing: more characters than 1/32 of the memory the app may use, or more than 1/512 of it in work units (2 for each line with text, 1 for each blank line and for each character that can start an element).
+  - With a 192 MB heap that allows about 1.2 MB of ordinary mixed Markdown, and about 0.4 MB of one-letter paragraphs.
+  - A body that passes the check and still runs out of memory is shown the same way.
+- **Table cells.** Android counts columns times lines in every table before parsing, with padding and whatever the line ends. It shows the body as plain text over 100,000 cells.
+- **Grid or text.** A table is laid out as a grid only up to the limits below, since a grid builds every cell's view at once. A larger table shows as text, one line per table row, with its inline formatting and live links.
+  - 400 cells
+  - 10,000 characters, link addresses included
+  - 4,000 characters in a cell
+  - 32 links in a row
+  - 1,000 styles and links in the whole table
+- **Tables of 401 to 10,000 cells** still render as Markdown under the profile. Android shows them in the text layout, not as a grid.
+- **Styles and links in a row of text.** A row keeps its first 1,000 and shows the rest of that row plain.
+- **Why that cap.** Android applies a row's styles and links to a view on the main thread, at a cost that grows with the square of their number. 50,000 in one row held the main thread for about a second on an API 36 emulator.
+
 ## Decisions made for 1.0
 
 Each can be reopened with the maintainer.
@@ -130,7 +152,7 @@ Each can be reopened with the maintainer.
 
 ## Shared test vectors
 
-[`contracts/notes-markdown/v1-vectors.json`](https://github.com/silentsuite-io/silentsuite/blob/main/contracts/notes-markdown/v1-vectors.json) holds the cases. A client's tests read the file in place, as Android's Birthdays test does with `contracts/birthday-calendar/v1-vectors.json`. The file has `"contract": "silentsuite.notes.markdown"` and `"version": 1`; each reader checks both. The web test exists now; Android's comes with its reading view.
+[`contracts/notes-markdown/v1-vectors.json`](https://github.com/silentsuite-io/silentsuite/blob/main/contracts/notes-markdown/v1-vectors.json) holds the cases. A client's tests read the file in place, as Android's Birthdays test does with `contracts/birthday-calendar/v1-vectors.json`. The file has `"contract": "silentsuite.notes.markdown"` and `"version": 1`; each reader checks both. The web test and Android's (`NoteMarkdownVectorsTest`) both read it.
 
 Each case has:
 
@@ -162,7 +184,7 @@ A client also holds every case to these rules without listing them: no element t
 
 A change to what is shown is a change to this page and to the vectors in the same pull request, and bumps `version` only when an existing case changes meaning. Adding a case does not.
 
-The Android workflow runs on `android/**`, not on `contracts/**`. No Android test reads these vectors yet, so a change to them alone misses nothing today. The Android reading-view change adds that reader, and adds `contracts/notes-markdown/**` to the workflow's path filters in the same pull request.
+The Android workflow runs on `contracts/notes-markdown/**` as well as `android/**`, so a change to the vectors alone runs the Android unit tests that read them.
 
 ## Format changes
 

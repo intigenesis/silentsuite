@@ -63,6 +63,10 @@ const hooks = vi.hoisted(() => ({
   failSecureClear: false,
   failSecureRead: false,
   failKeptDelete: false,
+  // While set, runs once after a read of the stored session.
+  afterStoredRead: null as null | (() => Promise<void>),
+  // While set, runs once after kept changes are deleted.
+  afterKeptDelete: null as null | (() => Promise<void>),
   failKeep: false,
   // While set, the local data cache's owner cannot be read.
   failMetaRead: false,
@@ -80,6 +84,14 @@ const hooks = vi.hoisted(() => ({
   storageStepMs: null as number | null,
   // While set, runs as a keep ends, before the session end goes on.
   afterKeep: null as null | (() => void),
+  // While set, how long a session end waits for closing note saves before it holds what it read.
+  holdWaitMs: null as number | null,
+  // While set, the next read of the local data cache's owner fails.
+  failNextMetaRead: false,
+  // While set, runs once as the local data cache is cleared, before the clear.
+  beforeCacheClear: null as null | (() => Promise<void>),
+  // While set, runs once after the local data cache is cleared.
+  afterCacheClear: null as null | (() => Promise<void>),
 }))
 
 vi.mock('@/app/lib/self-hosted', async importOriginal => {
@@ -99,13 +111,24 @@ vi.mock('@/app/lib/secure-storage', async (importOriginal) => {
       if (hooks.failSecureClear) throw new Error('synthetic storage failure')
       return real.secureClear(...args)
     },
+    secureClearIfSession: async (...args: Parameters<typeof real.secureClearIfSession>) => {
+      // Fails where storage would, after this tab's own copy and scope are gone.
+      if (hooks.failSecureClear) return real.secureClearIfSession(async () => { throw new Error('synthetic storage failure') }, args[1])
+      return real.secureClearIfSession(...args)
+    },
     // A read that fails comes back empty, as secure storage reports one.
     secureGet: async (...args: Parameters<typeof real.secureGet>) => {
       if (hooks.failNextStoredSessionRead && args[1]?.storedOnly) {
         hooks.failNextStoredSessionRead = false
         return null
       }
-      return hooks.failSecureRead || (hooks.failStoredSessionRead && args[1]?.storedOnly) ? null : real.secureGet(...args)
+      const value = hooks.failSecureRead || (hooks.failStoredSessionRead && args[1]?.storedOnly) ? null : await real.secureGet(...args)
+      const after = args[1]?.storedOnly ? hooks.afterStoredRead : null
+      if (after) {
+        hooks.afterStoredRead = null
+        await after()
+      }
+      return value
     },
     isStoredSessionRemoved: async (...args: Parameters<typeof real.isStoredSessionRemoved>) => {
       if (hooks.failStoredSessionRead) throw new Error('synthetic storage failure')
@@ -130,8 +153,25 @@ vi.mock('@/app/lib/data-cache', async (importOriginal) => {
   return {
     ...real,
     readMeta: async () => {
+      if (hooks.failNextMetaRead) {
+        hooks.failNextMetaRead = false
+        throw new Error('synthetic storage failure')
+      }
       if (hooks.failMetaRead) throw new Error('synthetic storage failure')
       return real.readMeta()
+    },
+    clearAll: async (...args: Parameters<typeof real.clearAll>) => {
+      const before = hooks.beforeCacheClear
+      hooks.beforeCacheClear = null
+      await before?.()
+      try {
+        return await real.clearAll(...args)
+      } finally {
+        // Also after a clear that stopped (it throws once its account boundary changed).
+        const after = hooks.afterCacheClear
+        hooks.afterCacheClear = null
+        await after?.()
+      }
     },
   }
 })
@@ -140,13 +180,15 @@ vi.mock('@/app/stores/use-note-store', async (importOriginal) => {
   return {
     ...real,
     holdNoteTextOnlyInPage: async (...args: Parameters<typeof real.holdNoteTextOnlyInPage>) => {
+      const [read, timeoutMs] = args
+      const wait = hooks.holdWaitMs ?? timeoutMs
       const gate = hooks.holdGate
-      if (!gate) return real.holdNoteTextOnlyInPage(...args)
+      if (!gate) return real.holdNoteTextOnlyInPage(read, wait)
       hooks.holdGate = null
       hooks.holdWaiting = true
       await gate
       try {
-        return await real.holdNoteTextOnlyInPage(...args)
+        return await real.holdNoteTextOnlyInPage(read, wait)
       } finally {
         hooks.holdReturned = true
       }
@@ -159,7 +201,11 @@ vi.mock('@/app/lib/kept-changes', async (importOriginal) => {
     ...real,
     deleteKeptChanges: async (...args: Parameters<typeof real.deleteKeptChanges>) => {
       if (hooks.failKeptDelete) throw new Error('synthetic storage failure')
-      return real.deleteKeptChanges(...args)
+      const deleted = await real.deleteKeptChanges(...args)
+      const after = hooks.afterKeptDelete
+      hooks.afterKeptDelete = null
+      await after?.()
+      return deleted
     },
     keepChanges: async (...args: Parameters<typeof real.keepChanges>) => {
       await hooks.keepGate
@@ -208,24 +254,29 @@ import { endSessionOnSyncRefusal } from '@/app/lib/sync-session-refusal'
 import { CHANGES_NOT_KEPT_MESSAGE, endSessionAfterSyncRefusal, NOTE_TEXT_NOT_STORED_MESSAGE, refusedSessionWasReplaced, SERVER_SESSION_DELETE_WAIT_MS, useAuthStore } from '../use-auth-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
-import { beginClosingNoteSave, endClosingNoteSave, getHeldNoteDraft, holdNoteDraft, holdNoteTextOnlyInPage, isNoteSaveClosing, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
-import { bumpAccountEpoch, getAccountEpoch, isCurrentAccountEpoch, releaseLogoutGeneration } from '@/app/lib/account-epoch'
+import { beginClosingNoteSave, countNoteTextOnlyInPage, endClosingNoteSave, getHeldNoteDraft, holdNoteDraft, holdNoteTextOnlyInPage, isNoteSaveClosing, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
+import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { clearAll as clearQueue, enqueue, getAll, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
 import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload } from '@/app/lib/data-cache'
 import { deleteKeptChanges, keepChanges, readKeptChangesSummary, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
+import { getSessionScope, setSessionScope } from '@/app/lib/session-scope'
 
 const fixture = JSON.parse(readFileSync(resolve(__dirname, '../../../../../packages/core/fixtures/note-contact-link-root-v1.json'), 'utf8'))
 const userA = { id: 'synthetic-user-A', email: 'a@synthetic.invalid', planId: 'pro', isAdmin: false, onboardedAt: null }
 
 let account: KeepingAccount
 let fingerprint: string
-const saved: string = fixture.savedSyntheticAccount
+let saved: string
 
 beforeAll(async () => {
   const core = await import('@silentsuite/core')
+  // The fixture's session has no token; a signed-in tab's has one, which proves a stored session is its own.
+  const signedIn = await core.restoreSession('', fixture.savedSyntheticAccount)
+  signedIn.authToken = 'synthetic-session-token'
+  saved = await signedIn.save()
   account = await core.restoreSession('', saved) as unknown as KeepingAccount
   fingerprint = core.getAccountFingerprint(account as never)
 })
@@ -245,8 +296,12 @@ afterEach(async () => {
   expect(lock).not.toBeNull()
 })
 
+/** Editors an earlier test left open, closed at its sign-out: a new page has none. */
+const editorsClosedAtSignOut: (() => void)[] = []
+
 beforeEach(async () => {
   uninstallLocks = installLocks()
+  for (const forget of editorsClosedAtSignOut.splice(0)) forget()
   // Each test is a new page: refusals marked for an earlier account boundary do not carry over.
   bumpAccountEpoch()
   buildMode.selfHosted = false
@@ -254,6 +309,8 @@ beforeEach(async () => {
   hooks.failSecureClear = false
   hooks.failSecureRead = false
   hooks.failKeptDelete = false
+  hooks.afterKeptDelete = null
+  hooks.afterStoredRead = null
   hooks.failKeep = false
   hooks.failMetaRead = false
   hooks.failStoredSessionRead = false
@@ -263,6 +320,10 @@ beforeEach(async () => {
   hooks.holdReturned = false
   hooks.keepGate = null
   hooks.afterKeep = null
+  hooks.holdWaitMs = null
+  hooks.failNextMetaRead = false
+  hooks.beforeCacheClear = null
+  hooks.afterCacheClear = null
   queueWaits.length = 0
   hooks.storageStepMs = null
   idbFaults.failHeldNotePuts = false
@@ -278,6 +339,7 @@ beforeEach(async () => {
   resetNoteLifecycle()
   localStorage.clear()
   sessionStorage.clear()
+  setSessionScope(null)
   await resetQueue()
   await clearQueue()
   await clearCache()
@@ -333,6 +395,71 @@ async function openEditorWithPageOnlyText() {
     draft: () => ({ title: 'Synthetic', content: TYPED }),
   })
   expect((await getAll()).filter(record => record.collectionType === 'notes')).toEqual([])
+}
+
+/**
+ * An open editor whose typing is in no record yet, closed when this page signs out, as
+ * `ProtectedRoute` closes it. Its close does what the real editor's does (notes/page.tsx): its last
+ * save starts and its registration goes; a microtask later that save is a closing save; when it ends
+ * not accepted (offline, or the session refused), the text it carried is held in the page. That save
+ * ends when `lastSave` resolves: by default on a timer turn, as a request does.
+ */
+function openEditorClosedAtSignOut(lastSave: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 20))) {
+  useNoteStore.setState({ notes: [{ id: 'note-1', notebookId: 'notebook-1', title: 'Synthetic', content: 'saved text', created_at: new Date(0), updated_at: new Date(0), revision: 'rev-1' } as never] })
+  const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+  const draft = { title: 'Synthetic', content: TYPED }
+  const unregister = registerNoteEditor('note-1', {
+    periodGen: () => 0,
+    isClean: () => false,
+    chainIdle: () => true,
+    base: () => base,
+    flushAndWait: async () => {},
+    draft: () => draft,
+  })
+  let closed = false
+  const forget = useAuthStore.subscribe((state) => {
+    if (state.user !== null || closed) return
+    closed = true
+    forget()
+    const accountEpoch = getAccountEpoch()
+    const saving = lastSave()
+    unregister()
+    let closing = false
+    queueMicrotask(() => {
+      if (!isCurrentAccountEpoch(accountEpoch)) return
+      closing = true
+      beginClosingNoteSave('note-1')
+    })
+    void saving.then(() => {
+      if (isCurrentAccountEpoch(accountEpoch)) holdNoteDraft('note-1', { draft, base, failed: 'error' })
+      if (closing) endClosingNoteSave('note-1')
+    })
+  })
+  editorsClosedAtSignOut.push(forget)
+  expect(countNoteTextOnlyInPage()).toBe(1)
+  return { closed: () => closed }
+}
+
+/** Another tab's queued change, put straight into the queue store. */
+function queueInAnotherTab(entry: Record<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('silentsuite-offline-queue')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('mutations', 'readwrite')
+      tx.objectStore('mutations').put(entry)
+      tx.oncomplete = () => { open.result.close(); resolve() }
+      tx.onerror = () => reject(tx.error)
+    }
+  })
+}
+
+/**
+ * The end of this account's session in another tab recorded in this browser that the hosted
+ * session ended, as that end's clear writes it (clearPersistedAccountState in use-auth-store.ts).
+ */
+function recordHostedSessionEnded() {
+  localStorage.setItem('silentsuite-hosted-auth-invalidated', String(Date.now()))
 }
 
 /** The same account signs in again: the note texts its kept changes give back. */
@@ -533,11 +660,26 @@ describe('session end without Log out (#1267)', () => {
 
     expect(await useAuthStore.getState().refreshSession()).toBe(false)
 
-    // The session that stayed would open them.
+    // The session that stayed would open them, and the sign-in page says they were deleted.
     expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
     expect(await readKeptChangesSummary(fingerprint)).toBeNull()
     expect((await readKeptChangesSummary(other))?.count).toBe(1)
+    expect(useKeptChangesStore.getState().notKept).toBe('changes')
     expect(requests).toEqual([])
+  })
+
+  it('names nothing deleted when its stored session cannot be deleted and no change was kept', async () => {
+    await secureSet('etebase_session', saved, { persist: true, owner: userA.id })
+    useAuthStore.setState({ user: userA, isAuthenticated: true })
+    useEtebaseStore.setState({ account: account as never, accountFingerprint: fingerprint })
+    await ensureFingerprint(fingerprint, getAccountEpoch())
+    hooks.failSecureClear = true
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
   })
 
   it('still deletes them when the stored session can be neither deleted nor read', async () => {
@@ -551,6 +693,7 @@ describe('session end without Log out (#1267)', () => {
 
     expect(await readKeptChangesSummary(fingerprint)).toBeNull()
     expect((await readKeptChangesSummary(other))?.count).toBe(1)
+    expect(useKeptChangesStore.getState().notKept).toBe('changes')
   })
 
   it('a refusal that gives way to a newer sign-in is tried again at the next refusal', async () => {
@@ -919,6 +1062,653 @@ describe('session end without Log out (#1267)', () => {
     expect(useKeptChangesStore.getState().notKept).toBe('note-text')
     expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
     expect(await signInAgainAndReopenNoteText()).toEqual([])
+  })
+
+  it('a refresh in a second tab that finds the session ended in another tab signs out, says the note text only in its page was not kept, and asks nothing of Billing', async () => {
+    await signInWithPendingChange()
+    const stop = vi.fn()
+    useEtebaseStore.setState({ syncEngine: { stop } as never })
+    const editor = openEditorClosedAtSignOut()
+    await anotherTabEndedTheSession()
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // The editor closed as the page signed out, and its last save was not accepted.
+    expect(editor.closed()).toBe(true)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    // That end cleared the stored envelope key, so this tab cannot store its text: the sign-in page says so.
+    expect(useKeptChangesStore.getState().notKept).toBe('note-text')
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    // No Billing request: the shared cookie may already be a newer sign-in's.
+    expect(billingCalls()).toEqual([])
+    // This tab's account and sync end with the session, as at every other end.
+    expect(stop).toHaveBeenCalled()
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect(requests).toEqual([])
+    expect(await signInAgainAndReopenNoteText()).toEqual([])
+  })
+
+  it('a refresh that finds the session ended keeps the note text only in its page when storage takes it, and gives it back at the next sign-in', async () => {
+    await signInWithPendingChange()
+    const editor = openEditorClosedAtSignOut()
+    // The marker alone: this tab can still store its text (the end that wrote it left the stored envelope key).
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(editor.closed()).toBe(true)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
+    // The queued change and the note text, sealed with the account's key.
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(2)
+    expect(await getAll()).toEqual([])
+    expect(billingCalls()).toEqual([])
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect(requests).toEqual([])
+    expect(await signInAgainAndReopenNoteText()).toEqual([TYPED])
+  })
+
+  it('a refresh that finds the session ended with no note text in the page keeps the queued change and names nothing', async () => {
+    await signInWithPendingChange()
+    expect(countNoteTextOnlyInPage()).toBe(0)
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(await getAll()).toEqual([])
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended after a sync-server 401 kept the tab signed in keeps it signed in, with the text in its editor', async () => {
+    await signInWithPendingChange()
+    const editor = openEditorClosedAtSignOut()
+    await anotherTabEndedTheSession()
+    recordHostedSessionEnded()
+    const marker = localStorage.getItem('silentsuite-hosted-auth-invalidated')
+    // This tab's own save met the refused session first: it could not store its text, so it stayed.
+    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(true)
+    await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(NOTE_TEXT_NOT_STORED_MESSAGE))
+    expect(useAuthStore.getState().user).toEqual(userA)
+    expect(editor.closed()).toBe(false)
+
+    // Then the refresh finds the session ended: the tab stays signed in until Log out, as that 401's message says.
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(editor.closed()).toBe(false)
+    expect(useAuthStore.getState()).toMatchObject({ user: userA, isAuthenticated: true })
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBe(marker)
+    expect(billingCalls()).toEqual([])
+    expect(useEtebaseStore.getState().account).not.toBeNull()
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended ends a tab whose refused session stayed only for a later sign-in of the account, once that sign-in ended too', async () => {
+    await signInWithPendingChange()
+    const editor = openEditorClosedAtSignOut()
+    // Another tab signed in again as this account and stored its session: this tab's refused session stays, with no message.
+    useEtebaseStore.setState({ account: await sessionWithToken('synthetic-refused-token') as never })
+    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(false)
+    expect(showErrorToast).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().user).toEqual(userA)
+    // That sign-in's session ends later without Log out: its end clears the stored session and records it.
+    await secureClear()
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(editor.closed()).toBe(true)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended after a sync-server 401 kept the tab signed in signs it out once a Log out in another tab ended it', async () => {
+    await signInWithPendingChange()
+    openEditorClosedAtSignOut()
+    await anotherTabEndedTheSession()
+    recordHostedSessionEnded()
+    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(true)
+    await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(NOTE_TEXT_NOT_STORED_MESSAGE))
+    establishLogoutGeneration(localStorage.getItem(LOGOUT_GENERATION_KEY))
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'synthetic-logout-in-another-tab')
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // The stay lasts until Log out, and that Log out ends this tab.
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended keeps the note text it read before signing out when the closed editor\'s last save outlasts the wait', async () => {
+    await signInWithPendingChange()
+    let endSave!: () => void
+    const saveRuns = new Promise<void>((resolve) => { endSave = resolve })
+    const editor = openEditorClosedAtSignOut(() => saveRuns)
+    recordHostedSessionEnded()
+    hooks.holdWaitMs = 200
+    let closingAtKeep: boolean | null = null
+    hooks.afterKeep = () => { closingAtKeep = isNoteSaveClosing('note-1') }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // The closed editor's save still runs and holds nothing yet: only the text read before the
+    // page signed out can be kept.
+    expect(editor.closed()).toBe(true)
+    expect(closingAtKeep).toBe(true)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(2)
+    // The hold cannot tell what that save will leave, so the sign-in page still names the note text,
+    // as at every end that meets a save still running.
+    expect(useKeptChangesStore.getState().notKept).toBe('note-text')
+    expect(billingCalls()).toEqual([])
+    endSave()
+    expect(await signInAgainAndReopenNoteText()).toEqual([TYPED])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended ends in this tab only when a sign-in of the account in another tab removes the marker while it keeps its changes, and leaves that sign-in its queue', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    let openGate!: () => void
+    hooks.keepGate = new Promise<void>((resolve) => { openGate = resolve })
+
+    const ending = useAuthStore.getState().refreshSession()
+    await vi.waitFor(() => expect(queueWaits).toHaveLength(1))
+    // The same account signs in again in another tab, for that tab only: the marker goes, and nothing
+    // stored on the device changes.
+    localStorage.removeItem('silentsuite-hosted-auth-invalidated')
+    openGate()
+
+    expect(await ending).toBe(false)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    // Signed out in this tab only: the marker stays removed and the cache stays. The stored session is
+    // still this tab's ended one, by its token, so it goes.
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBeNull()
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    // That sign-in's page may have opened the queue before this end held it: the record this end
+    // wrote that the session ended is gone again, so that page can still queue its changes.
+    await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    expect((await getAll()).map(record => record.itemUid)).toEqual(['task-2'])
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended ends in this tab only when another account signs in in another tab while it keeps its changes, and leaves this account\'s queue closed', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    let openGate!: () => void
+    hooks.keepGate = new Promise<void>((resolve) => { openGate = resolve })
+
+    const ending = useAuthStore.getState().refreshSession()
+    await vi.waitFor(() => expect(queueWaits).toHaveLength(1))
+    // Another account signs in in another tab, for that tab only: the marker goes and its page binds the cache.
+    localStorage.removeItem('silentsuite-hosted-auth-invalidated')
+    const other = 'another synthetic account'
+    await ensureFingerprint(other, getAccountEpoch())
+    openGate()
+
+    expect(await ending).toBe(false)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect((await getMeta())?.accountFingerprint).toBe(other)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    // This end leaves the record that this account's session ended as it was: the queue stays closed.
+    await expect(enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }))
+      .rejects.toThrow('The session of this account ended on this device')
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended stops clearing the device when a sign-in in another tab stores its session and removes the marker during the clear', async () => {
+    await signInWithPendingChange()
+    // A remembered sign-in: this tab reads and writes its session on the device.
+    setSessionScope('device', userA.id)
+    recordHostedSessionEnded()
+    const laterSaved = await (await sessionWithToken('synthetic-later-token')).save()
+    hooks.beforeCacheClear = async () => {
+      // A sign-in with "Keep me signed in" stores its session, then removes the marker, after this end's check.
+      await secureSet('etebase_session', laterSaved, { persist: true, owner: userA.id })
+      localStorage.removeItem('silentsuite-hosted-auth-invalidated')
+    }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // The clear had begun.
+    expect(hooks.beforeCacheClear).toBeNull()
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    // That sign-in's session, the cache it binds next and the marker's removal stay.
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBeNull()
+    // Signed out in this tab only, as after a Log out in another tab: it no longer reads that session.
+    expect(getSessionScope()).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended leaves a session a sign-up in another tab stores during the clear, before it removes the marker', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    const marker = localStorage.getItem('silentsuite-hosted-auth-invalidated')
+    const laterSaved = await (await sessionWithToken('synthetic-later-token')).save()
+    hooks.beforeCacheClear = async () => {
+      // A sign-up stores its session at its Billing step and removes the marker only when it finishes.
+      await secureSet('etebase_session', laterSaved, { persist: true, owner: 'synthetic-new-user' })
+    }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // The clear had begun.
+    expect(hooks.beforeCacheClear).toBeNull()
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    // That sign-up's session stays, and so does the marker it removes when it finishes.
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBe(marker)
+    // Signed out in this tab only: it no longer reads that session.
+    expect(getSessionScope()).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended does not clear the device again after it stopped, when another end writes the marker later', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    const laterSaved = await (await sessionWithToken('synthetic-later-token')).save()
+    hooks.beforeCacheClear = async () => {
+      // A sign-in in another tab stores its session and removes the marker during the clear.
+      await secureSet('etebase_session', laterSaved, { persist: true, owner: userA.id })
+      localStorage.removeItem('silentsuite-hosted-auth-invalidated')
+    }
+    hooks.afterCacheClear = async () => {
+      // That sign-in queues a change, then a third tab's end writes the marker again before this clear's next step.
+      await queueInAnotherTab({ id: 'synthetic-later-write', type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-later', createdAt: Date.now(), retryCount: 0, status: 'pending', accountFingerprint: fingerprint })
+      localStorage.setItem('silentsuite-hosted-auth-invalidated', 'synthetic later end')
+    }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(hooks.afterCacheClear).toBeNull()
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    // This end does not go on: that sign-in's queued change and session stay, and the later end's marker is as it wrote it.
+    expect((await getAll()).map((entry) => entry.itemUid)).toContain('task-later')
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBe('synthetic later end')
+    expect(getSessionScope()).toBeNull()
+  })
+
+  it('a refresh that finds the session ended deletes the kept changes its own stored session would open when that session cannot be deleted', async () => {
+    const other = await keepAnotherAccountsChange()
+    await signInWithPendingChange()
+    const own = await sessionWithToken('synthetic-own-token')
+    await secureSet('etebase_session', await own.save(), { persist: true, owner: userA.id })
+    useEtebaseStore.setState({ account: own as never, accountFingerprint: fingerprint })
+    recordHostedSessionEnded()
+    hooks.failSecureClear = true
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // As at the Billing answer's end: the session that stayed would open them, and the sign-in page says so.
+    expect(await secureGet('etebase_session', { storedOnly: true })).not.toBeNull()
+    expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+    expect((await readKeptChangesSummary(other))?.count).toBe(1)
+    expect(useKeptChangesStore.getState().notKept).toBe('changes')
+    expect(billingCalls()).toEqual([])
+  })
+
+  it('a refresh that finds the session ended says it deleted the kept changes its stored session would open, even when a sign-in in another tab removes the marker right after', async () => {
+    await signInWithPendingChange()
+    const own = await sessionWithToken('synthetic-own-token')
+    await secureSet('etebase_session', await own.save(), { persist: true, owner: userA.id })
+    useEtebaseStore.setState({ account: own as never, accountFingerprint: fingerprint })
+    recordHostedSessionEnded()
+    hooks.failSecureClear = true
+    hooks.afterKeptDelete = async () => { localStorage.removeItem('silentsuite-hosted-auth-invalidated') }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(hooks.afterKeptDelete).toBeNull()
+    expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+    expect(useKeptChangesStore.getState().notKept).toBe('changes')
+  })
+
+  it('a refresh that finds the session ended deletes only its own account\'s kept changes when its clear fails, though a sign-in in another tab stores its session meanwhile', async () => {
+    // Kept earlier for the account a remembered sign-in in another tab stores its session for during this end.
+    await putKeptEntries([{ id: 'other-1', type: 'delete', collectionType: 'tasks', itemUid: 'x', createdAt: 1, retryCount: 0, status: 'pending', accountFingerprint: fingerprint }],
+      { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })
+    // This tab's account is another one.
+    const mine = 'synthetic tab account'
+    const own = await sessionWithToken('synthetic-own-token')
+    await secureSet('etebase_session', await own.save(), { persist: true, owner: userA.id })
+    useAuthStore.setState({ user: userA, isAuthenticated: true })
+    useEtebaseStore.setState({ account: own as never, accountFingerprint: mine })
+    await ensureFingerprint(mine, getAccountEpoch())
+    recordHostedSessionEnded()
+    hooks.failSecureClear = true
+    const laterSaved = await (await sessionWithToken('synthetic-later-token')).save()
+    // The sign-in stores its session right after the failed clear found this tab's own stored.
+    hooks.beforeCacheClear = async () => {
+      hooks.afterStoredRead = async () => { await secureSet('etebase_session', laterSaved, { persist: true, owner: userA.id }) }
+    }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(hooks.afterStoredRead).toBeNull()
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(billingCalls()).toEqual([])
+  })
+
+  it('a refresh that finds the session ended deletes the kept changes a stored session could open when its clear fails and it cannot read that session', async () => {
+    const other = await keepAnotherAccountsChange()
+    await signInWithPendingChange()
+    const own = await sessionWithToken('synthetic-own-token')
+    await secureSet('etebase_session', await own.save(), { persist: true, owner: userA.id })
+    useEtebaseStore.setState({ account: own as never, accountFingerprint: fingerprint })
+    recordHostedSessionEnded()
+    hooks.beforeCacheClear = async () => { hooks.failNextStoredSessionRead = true }
+    hooks.failSecureClear = true
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // Whose session stayed is not known, so the changes it may open go, as at the Billing answer's end.
+    expect(hooks.failNextStoredSessionRead).toBe(false)
+    expect(await secureGet('etebase_session', { storedOnly: true })).not.toBeNull()
+    expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+    expect((await readKeptChangesSummary(other))?.count).toBe(1)
+    expect(useKeptChangesStore.getState().notKept).toBe('changes')
+    expect(billingCalls()).toEqual([])
+  })
+
+  it('a refresh that finds the session ended keeps its changes and stops when its clear fails while a sign-in in another tab has stored its session', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    const marker = localStorage.getItem('silentsuite-hosted-auth-invalidated')
+    const laterSaved = await (await sessionWithToken('synthetic-later-token')).save()
+    hooks.beforeCacheClear = async () => {
+      // A sign-in in another tab stores its session before it removes the marker.
+      await secureSet('etebase_session', laterSaved, { persist: true, owner: userA.id })
+    }
+    hooks.failSecureClear = true
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(hooks.beforeCacheClear).toBeNull()
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    // That session is not this tab's: the changes kept for it stay, and the clear stops as when the check refuses it.
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBe(marker)
+    expect(getSessionScope()).toBeNull()
+    expect(billingCalls()).toEqual([])
+  })
+
+  it('a refresh that finds the session ended resolves when its session end throws, as on a Billing answer', async () => {
+    await signInWithPendingChange()
+    useEtebaseStore.setState({ syncEngine: { stop: () => { throw new Error('synthetic stop failure') } } as never })
+    recordHostedSessionEnded()
+
+    await expect(useAuthStore.getState().refreshSession()).resolves.toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(billingCalls()).toEqual([])
+  })
+
+  it('a refresh that finds the session ended ends in this tab only when a newer session is stored on the device, as during a sign-up in another tab', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    // Another tab stored a new session and has not removed the marker yet (a sign-up stores its
+    // session at its Billing step and removes the marker only when it finishes).
+    const laterSaved = await (await sessionWithToken('synthetic-later-token')).save()
+    await secureSet('etebase_session', laterSaved, { persist: true, owner: userA.id })
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    // That session, the cache and the marker stay for the other tab.
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(laterSaved)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended ends in this tab only when the local data cache belongs to another account', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    // Another account's sign-in in another tab, for that tab only, bound the cache and has not removed the marker yet.
+    const other = 'another synthetic account'
+    await ensureFingerprint(other, getAccountEpoch())
+    expect((await getMeta())?.accountFingerprint).toBe(other)
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    // This tab's own stored session goes: only it has this tab's token.
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    // That account's cache and the marker stay.
+    expect((await getMeta())?.accountFingerprint).toBe(other)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    ['no token', async () => fixture.savedSyntheticAccount as string],
+    ['an empty token', async () => (await sessionWithToken('')).save()],
+  ])('a refresh that finds the session ended in a tab whose account has %s keeps its changes and clears nothing on the device', async (_form, tokenlessSession) => {
+    await signInWithPendingChange()
+    const core = await import('@silentsuite/core')
+    const tokenlessSaved = await tokenlessSession()
+    // Account.restore leaves the token as saved: this tab's account and the stored session alike.
+    const tokenless = await core.restoreSession('', tokenlessSaved)
+    expect(typeof tokenless.authToken === 'string' && tokenless.authToken !== '').toBe(false)
+    await secureSet('etebase_session', tokenlessSaved, { persist: true, owner: userA.id })
+    useEtebaseStore.setState({ account: tokenless as never, accountFingerprint: fingerprint })
+    recordHostedSessionEnded()
+    const marker = localStorage.getItem('silentsuite-hosted-auth-invalidated')
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // No token proves the stored session is this tab's: this tab signs out in this tab only.
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(tokenlessSaved)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).toBe(marker)
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended after a Log out in another tab keeps nothing and clears nothing: that Log out ends this tab', async () => {
+    await signInWithPendingChange()
+    establishLogoutGeneration(localStorage.getItem(LOGOUT_GENERATION_KEY))
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'synthetic-logout-in-another-tab')
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+    expect(await getAll()).toHaveLength(1)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh in a tab already signed out that finds the session ended keeps nothing and clears nothing', async () => {
+    await signInWithPendingChange()
+    useAuthStore.setState({ user: null, isAuthenticated: false })
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+    expect(await getAll()).toHaveLength(1)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh in a tab with no account open that finds the session ended keeps nothing and clears nothing', async () => {
+    await signInWithPendingChange()
+    // Signed in here, but no account is open in this tab, so no note text is in its page.
+    useEtebaseStore.setState({ account: null, accountFingerprint: null })
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    // Nothing is sealed with a session stored on the device, which may be another sign-in's.
+    expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+    expect(await getAll()).toHaveLength(1)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
+    // Nothing recorded that this account's session ended: its changes can still be queued.
+    await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    expect(await getAll()).toHaveLength(2)
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended removes this tab\'s session copy and names before it keeps its changes', async () => {
+    await signInWithPendingChange()
+    sessionStorage.setItem('silentsuite-tab-etebase-session', JSON.stringify({ generation: null, owner: userA.id, session: saved }))
+    sessionStorage.setItem('silentsuite-notebooks', JSON.stringify({ synthetic: 'decrypted name' }))
+    recordHostedSessionEnded()
+    let openGate!: () => void
+    hooks.keepGate = new Promise<void>((resolve) => { openGate = resolve })
+
+    const ending = useAuthStore.getState().refreshSession()
+    await vi.waitFor(() => expect(queueWaits).toHaveLength(1))
+    // Gone while the keep still runs, as at a refresh that ends this tab only.
+    expect(sessionStorage.getItem('silentsuite-tab-etebase-session')).toBeNull()
+    expect(sessionStorage.getItem('silentsuite-notebooks')).toBeNull()
+    openGate()
+
+    expect(await ending).toBe(false)
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+  })
+
+  it('a refresh that finds the session ended, after that end removed the stored session, keeps the changes and clears the device', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    // The end in another tab removed the stored session, as every end without Log out does.
+    await secureClear()
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(await getAll()).toEqual([])
+    // Nothing stored is another sign-in's: the cache goes too.
+    expect(await getMeta()).toBeNull()
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended clears the device when the stored session is this tab\'s own, token and all', async () => {
+    await signInWithPendingChange()
+    // This tab's session as a sign-in makes it, with a token, stored and open here.
+    const own = await sessionWithToken('synthetic-own-token')
+    await secureSet('etebase_session', await own.save(), { persist: true, owner: userA.id })
+    useEtebaseStore.setState({ account: own as never, accountFingerprint: fingerprint })
+    recordHostedSessionEnded()
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(await getAll()).toEqual([])
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect(await getMeta()).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended ends in this tab only when its check cannot read whose the local data cache is, removing only its own stored session', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    // The keep's own reads succeed; the check after it cannot read the cache's owner.
+    hooks.afterKeep = () => { hooks.failNextMetaRead = true }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(hooks.failNextMetaRead).toBe(false)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    // Nothing on the device is cleared for an owner it cannot tell, but this tab's own stored session, by its token.
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended ends in this tab only when its check cannot read the stored session, removing it once it reads as its own', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    // The keep's own reads succeed; the check after it reads no copy, though one is stored.
+    hooks.afterKeep = () => { hooks.failNextStoredSessionRead = true }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(hooks.failNextStoredSessionRead).toBe(false)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    // Read again with this tab's token, it is this tab's own: it goes.
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a refresh that finds the session ended leaves a stored session it can never read in place, with the changes it kept', async () => {
+    await signInWithPendingChange()
+    recordHostedSessionEnded()
+    // The keep's own reads succeed; from the check after it on, no copy is read, though one is stored.
+    hooks.afterKeep = () => { hooks.failStoredSessionRead = true }
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    hooks.failStoredSessionRead = false
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
+    expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
   })
 
   it('a sync-server 401 keeps the session and its note text when storage refuses that text, and says so', async () => {

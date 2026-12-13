@@ -623,6 +623,32 @@ describe('Notes list semantics', () => {
     expect(tabStops()).toEqual([row(/Gamma/)])
   })
 
+  // jsdom applies no stylesheet, so this pins only the classes and that every row stays in the DOM.
+  // Whether a browser skips a row, shows it on focus or finds its text is not visible here.
+  it('lets the browser skip rows outside the scroll area without removing them', () => {
+    loaded(threeNotes())
+    renderWithIntl(<NotesPage />)
+    const items = within(screen.getByRole('list')).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+    for (const item of items) {
+      // Behind @supports: Safari 18 to 25 cannot find text in a skipped row, and they lack anchor-name.
+      expect(item).toHaveClass('supports-[anchor-name:--a]:[content-visibility:auto]', '[contain-intrinsic-size:auto_3.75rem]')
+      expect(item).not.toHaveClass('[content-visibility:auto]')
+      expect(item.querySelector('[data-note-id]')).not.toBeNull()
+    }
+  })
+
+  // jsdom applies no stylesheet and measures no time. This pins the class names only: space-y is a sibling
+  // rule, and with content-visibility a row added at the top restyled every row after it (about 200 ms at
+  // 5,000 rows in Chromium, 5 ms with a grid gap), so the spacing must not come back as space-y.
+  it('spaces the rows with a grid gap, not a sibling rule', () => {
+    loaded(threeNotes())
+    renderWithIntl(<NotesPage />)
+    const list = screen.getByRole('list')
+    expect(list).toHaveClass('grid', 'grid-cols-1', 'gap-1.5')
+    expect(list.className).not.toMatch(/space-y/)
+  })
+
   it('moves focus with Up, Down, Home and End without opening a note', () => {
     loaded(threeNotes())
     renderWithIntl(<NotesPage />)
@@ -664,5 +690,120 @@ describe('Notes list semantics', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search notes' }), { target: { value: 'one' } })
     expect(screen.queryByRole('button', { name: /Beta/ })).not.toBeInTheDocument()
     expect(tabStops()).toEqual([row(/Alpha/)])
+  })
+})
+
+// The rows are memoized so that a selection, focus or typing change does not draw all of a long
+// list again. jsdom has no render counter for a component, so each row's own Date counts it: a row
+// calls toISOString on its note's updated_at once per render.
+describe('Notes list rows draw again only when their own input changes', () => {
+  const dated = (id: string, overrides: Partial<StoredNote> = {}) => {
+    const updated_at = new Date('2026-01-01T00:00:00Z')
+    const draws = vi.spyOn(updated_at, 'toISOString')
+    return { stored: note(id, { updated_at, ...overrides }), draws }
+  }
+  const rowsOf = () => {
+    const alpha = dated('a', { title: 'Alpha' })
+    const beta = dated('b', { title: 'Beta' })
+    const gamma = dated('c', { title: 'Gamma' })
+    return { alpha, beta, gamma, notes: [alpha.stored, beta.stored, gamma.stored] }
+  }
+
+  it('leaves the rows that did not change alone when another row is opened or focused', () => {
+    const { alpha, beta, gamma, notes } = rowsOf()
+    loaded(notes)
+    renderWithIntl(<NotesPage />)
+    expect(beta.draws).toHaveBeenCalledTimes(1)
+
+    // Opening Gamma changes Gamma (open) and Alpha (it held the Tab stop); Beta is the same row as before.
+    fireEvent.click(row(/Gamma/), { detail: 1 })
+    expect(row(/Gamma/)).toHaveAttribute('aria-current', 'true')
+    expect(beta.draws).toHaveBeenCalledTimes(1)
+    expect(gamma.draws.mock.calls.length).toBeGreaterThan(1)
+    expect(alpha.draws.mock.calls.length).toBeGreaterThan(1)
+
+    // Moving focus changes the Tab stop of two rows, not of Beta's neighbor.
+    const gammaDraws = gamma.draws.mock.calls.length
+    act(() => { row(/Alpha/).focus() })
+    expect(row(/Alpha/)).toHaveAttribute('tabindex', '0')
+    expect(beta.draws).toHaveBeenCalledTimes(1)
+    expect(gamma.draws.mock.calls.length).toBeGreaterThan(gammaDraws)
+  })
+
+  it('leaves the other rows alone when a save publishes a new version of the open note', () => {
+    const { alpha, beta, gamma, notes } = rowsOf()
+    loaded(notes)
+    const view = renderWithIntl(<NotesPage />)
+    fireEvent.click(row(/Gamma/), { detail: 1 })
+    const betaDraws = beta.draws.mock.calls.length
+    const alphaDraws = alpha.draws.mock.calls.length
+    const gammaDraws = gamma.draws.mock.calls.length
+
+    // What a save does: the store replaces the note with a new object and the page renders again.
+    const saved = note('c', { title: 'Gamma, edited', updated_at: gamma.stored.updated_at })
+    storeMock.noteState.notes = [notes[0]!, notes[1]!, saved]
+    view.rerender(<NotesPage />)
+    expect(row(/Gamma, edited/)).toHaveAttribute('aria-current', 'true')
+    expect(gamma.draws.mock.calls.length).toBeGreaterThan(gammaDraws)
+    expect(beta.draws.mock.calls.length).toBe(betaDraws)
+    expect(alpha.draws.mock.calls.length).toBe(alphaDraws)
+  })
+
+  it('shows a changed title, preview and date from a new version of the note', () => {
+    const { notes } = rowsOf()
+    loaded(notes)
+    const view = renderWithIntl(<NotesPage />)
+    expect(row(/Beta/)).toHaveTextContent('Beta')
+
+    // A sync or another tab replaces the note with a new object; the other rows keep theirs.
+    const changed = note('b', { title: 'Beta renamed', content: 'New preview text', updated_at: new Date('2026-02-03T00:00:00Z') })
+    storeMock.noteState.notes = [notes[0]!, changed, notes[2]!]
+    view.rerender(<NotesPage />)
+    expect(row(/Beta renamed/)).toHaveTextContent('New preview text')
+    expect(within(row(/Beta renamed/)).getByText(/./, { selector: 'time' })).toHaveAttribute('datetime', '2026-02-03T00:00:00.000Z')
+    expect(row(/Alpha/)).toHaveTextContent('Alpha')
+  })
+
+  it('shows new text, and a new date, when only one of them changed in a sync', () => {
+    const { notes } = rowsOf()
+    loaded(notes)
+    const view = renderWithIntl(<NotesPage />)
+
+    storeMock.noteState.notes = [notes[0]!, { ...notes[1]!, content: 'Only the text changed' }, notes[2]!]
+    view.rerender(<NotesPage />)
+    expect(row(/Beta/)).toHaveTextContent('Only the text changed')
+
+    storeMock.noteState.notes = [notes[0]!, { ...notes[1]!, content: 'Only the text changed', updated_at: new Date('2026-04-05T00:00:00Z') }, notes[2]!]
+    view.rerender(<NotesPage />)
+    expect(within(row(/Beta/)).getByText(/./, { selector: 'time' })).toHaveAttribute('datetime', '2026-04-05T00:00:00.000Z')
+  })
+
+  it('shows a note moved to another notebook, and a renamed notebook, on the row', () => {
+    const { notes } = rowsOf()
+    loaded(notes, [PERSONAL, WORK])
+    const view = renderWithIntl(<NotesPage />)
+    expect(row(/Beta/)).toHaveTextContent('Personal Notes')
+
+    storeMock.noteState.notes = [notes[0]!, { ...notes[1]!, notebookId: 'notes-2' }, notes[2]!]
+    view.rerender(<NotesPage />)
+    expect(row(/Beta/)).toHaveTextContent('Work')
+
+    storeMock.notebookState.lists = [PERSONAL, { ...WORK, name: 'Work renamed' }]
+    view.rerender(<NotesPage />)
+    expect(row(/Beta/)).toHaveTextContent('Work renamed')
+    expect(row(/Alpha/)).toHaveTextContent('Personal Notes')
+  })
+
+  it('keeps the Tab stop and the open row right after a note is added above them', () => {
+    const { notes } = rowsOf()
+    loaded(notes)
+    const view = renderWithIntl(<NotesPage />)
+    fireEvent.click(row(/Beta/), { detail: 1 })
+
+    storeMock.noteState.notes = [note('z', { title: 'Zeta', updated_at: new Date('2026-03-01T00:00:00Z') }), ...notes]
+    view.rerender(<NotesPage />)
+    expect(row(/Beta/)).toHaveAttribute('aria-current', 'true')
+    expect(within(screen.getByRole('list')).getAllByRole('button').filter((button) => button.tabIndex === 0)).toEqual([row(/Beta/)])
+    expect(row(/Zeta/)).not.toHaveAttribute('aria-current')
   })
 })

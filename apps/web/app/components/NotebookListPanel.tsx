@@ -3,13 +3,15 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import { useNotebookStore, type Notebook } from '@/app/stores/use-notebook-store'
+import { canWriteNotebook, useNotebookStore, type Notebook } from '@/app/stores/use-notebook-store'
+import { useNotebookNewNoteStore } from '@/app/stores/use-notebook-new-note-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { useEtebaseStore, type CollectionDeleteRefusal } from '@/app/stores/use-etebase-store'
 import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canDeleteCollection } from '@/app/lib/collection-access'
+import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 
 /** The message for each reason a notebook delete was refused. */
 const DELETE_REFUSAL_KEY = {
@@ -18,14 +20,6 @@ const DELETE_REFUSAL_KEY = {
   unreadable: 'deleteNotebookUnreadable',
 } as const satisfies Record<CollectionDeleteRefusal, string>
 
-// Creates can overlap across mounts (the mobile sheet remounts the panel while a request is
-// still running), so which one stars its notebook has to be settled without blocking any of
-// them: a stalled request must never stop later creates. The create that started last wins, and
-// a star made by a create is never read as the user's own pick.
-let createSeq = 0
-let lastStarredSeq = 0
-let starringByCreate = false
-
 export function NotebookListPanel() {
   const t = useTranslations('Notes')
   const { lists, activeListId, toggleVisibility, setActiveList, getNextColor } = useNotebookStore()
@@ -33,6 +27,7 @@ export function NotebookListPanel() {
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
   const notes = useNoteStore((s) => s.notes)
+  const createInNotebook = useNotebookNewNoteStore((s) => s.createInNotebook)
   const [isAdding, setIsAdding] = useState(false)
   const [newName, setNewName] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Notebook | null>(null)
@@ -55,45 +50,24 @@ export function NotebookListPanel() {
     if (name) {
       isCreatingRef.current = true
       setNewName('')
-      const seq = ++createSeq
-      // Watch the store, not this component: the panel can unmount while the create runs (the
-      // mobile sheet closes), and a pick made then, or a pick and its undo, must still count.
-      let defaultChanged = false
-      const stopWatching = useNotebookStore.subscribe((state, previous) => {
-        if (!starringByCreate && state.activeListId !== previous.activeListId) defaultChanged = true
-      })
       let uid: string | null | undefined
       try {
         uid = await createCollection('notes', name, getNextColor())
       } catch {
-        // Like a refused create: nothing is starred, the name stays in the field and it says so.
+        // Like a refused create: the name stays in the field and it says so.
         showErrorToast('Failed to create notebook. Please try again.')
         uid = null
       } finally {
-        stopWatching()
         isCreatingRef.current = false
       }
       if (uid) {
-        // The notebook the user just made is where they mean to write next: it becomes the
-        // default, which is where New note goes. The create has already put it in the list.
-        // A default changed while the create ran is the user's choice and stays, and so does the
-        // star of a create that started after this one and has already returned.
-        if (!defaultChanged && lastStarredSeq < seq) {
-          starringByCreate = true
-          try {
-            setActiveList(uid)
-          } finally {
-            starringByCreate = false
-          }
-          lastStarredSeq = seq
-        }
         if (fromKeyboard && document.activeElement === nameInputRef.current) focusAddRef.current = true
         setIsAdding(false)
       } else {
         setNewName(name)
       }
     }
-  }, [createCollection, getNextColor, newName, setActiveList])
+  }, [createCollection, getNextColor, newName])
 
   const handleDelete = useCallback((id: string) => {
     if (lists.length <= 1) return
@@ -126,7 +100,7 @@ export function NotebookListPanel() {
   }, [lists, setActiveList, toggleVisibility])
 
   return (
-    <div className="px-3 py-2">
+    <div className="px-3 py-2" data-notebook-panel>
       <div className="flex items-center justify-between mb-1">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--muted))]">
           {t('notebooks')}
@@ -142,7 +116,7 @@ export function NotebookListPanel() {
       </div>
 
       <div className="space-y-0.5">
-        {lists.map((list) => (
+        {sortNotebooksForDisplay(lists, activeListId).map((list) => (
           <CollectionListItem
             kind="notes"
             key={list.id}
@@ -157,6 +131,9 @@ export function NotebookListPanel() {
             deleteLabel={t('deleteNotebook')}
             // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
             renameInputClassName="max-md:text-base [@media(pointer:coarse)]:text-base"
+            newItem={canWriteNotebook(list)
+              ? { label: t('newNoteInNotebook', { name: list.name }), disabled: !createInNotebook, onClick: () => createInNotebook?.(list.id) }
+              : null}
             onToggleVisibility={() => toggleVisibility(list.id)}
             onRename={(name) => handleRename(list.id, name)}
             onSetDefault={() => handleSetDefault(list.id)}

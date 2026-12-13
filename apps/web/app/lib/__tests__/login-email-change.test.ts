@@ -11,6 +11,7 @@ const core = vi.hoisted(() => ({
   }),
   saveSession: vi.fn(async (account: any) => JSON.stringify({ username: account.user.username, token: account.authToken, serverUrl: account.serverUrl })),
   logIn: vi.fn(),
+  isMfaRequiredError: vi.fn((err: any) => err?.content?.code === 'mfa_required'),
   logout: vi.fn(async () => undefined),
   signLoginEmailChange: vi.fn(async () => ({ response: new Uint8Array([1, 2]), signature: new Uint8Array([3]) })),
   encodeLoginEmailChangeRequest: vi.fn(() => new Uint8Array([0x82, 9])),
@@ -168,7 +169,7 @@ describe('requestLoginEmailChange', () => {
     expect(await requestLoginEmailChange('  New@Example.TEST ', 'pw')).toBe('sent')
     expect(core.logIn).toHaveBeenCalledWith('https://server.test/', 'login@example.test', 'pw')
     expect(core.logIn.mock.calls.flat()).not.toContain('contact@example.test')
-    expect(core.signLoginEmailChange).toHaveBeenCalledWith(fresh, 'new@example.test')
+    expect(core.signLoginEmailChange).toHaveBeenCalledWith(fresh, 'new@example.test', undefined)
     const [serverUrl, serverInit] = fetchMock.mock.calls[0]
     expect(serverUrl).toBe('https://server.test/api/v1/billing/login-email/request/')
     expect(serverInit.headers).toEqual({ 'Content-Type': 'application/msgpack', Authorization: 'Token tok-fresh' })
@@ -178,6 +179,33 @@ describe('requestLoginEmailChange', () => {
     expect(billingInit.credentials).toBe('include')
     expect(JSON.parse(billingInit.body)).toEqual({ email: 'new@example.test', handoff: 'h'.repeat(43) })
     expect(core.logout).toHaveBeenCalledWith(fresh)
+  })
+
+  it('with 2FA on, asks for a code, then signs with this session and the code', async () => {
+    const live = { authToken: 'tok-live', serverUrl: 'https://server.test/' }
+    state.live = live
+    core.logIn.mockRejectedValue(Object.assign(new Error('mfa'), { name: 'UnauthorizedError', content: { code: 'mfa_required' } }))
+    expect(await requestLoginEmailChange('new@example.test', 'pw')).toEqual({ mfa: { kind: 'required' } })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    fetchMock
+      .mockImplementationOnce(async () => json(401, { code: 'mfa_invalid_code' }))
+      .mockImplementationOnce(async () => json(200, { handoff: 'h'.repeat(43), expiresIn: 120 }))
+      .mockImplementationOnce(async () => json(200, { status: 'sent' }))
+    expect(await requestLoginEmailChange('new@example.test', 'pw', { method: 'totp', code: '123456' })).toEqual({ mfa: { kind: 'invalid' } })
+    expect(await requestLoginEmailChange('new@example.test', 'pw', { method: 'recovery', code: 'AAAA-BBBB-CCCC-DDDD' })).toBe('sent')
+    expect(core.signLoginEmailChange).toHaveBeenLastCalledWith(live, 'new@example.test', { method: 'recovery', code: 'AAAA-BBBB-CCCC-DDDD' })
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Token tok-live')
+    // The unfinished sign-in left no session to log out.
+    expect(core.logout).not.toHaveBeenCalled()
+  })
+
+  it('keeps the lockout wait and the server-listed methods for 2FA answers', async () => {
+    state.live = { authToken: 'tok-live', serverUrl: 'https://server.test/' }
+    core.logIn.mockRejectedValue(Object.assign(new Error('mfa'), { name: 'UnauthorizedError', content: { code: 'mfa_required', methods: ['totp'] } }))
+    expect(await requestLoginEmailChange('new@example.test', 'pw')).toEqual({ mfa: { kind: 'required', methods: ['totp'] } })
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ code: 'mfa_too_many_attempts' }), { status: 429, headers: { 'Retry-After': '600' } }))
+    expect(await requestLoginEmailChange('new@example.test', 'pw', { method: 'totp', code: '123456' })).toEqual({ mfa: { kind: 'locked', retryAfterSeconds: 600 } })
   })
 
   it.each([

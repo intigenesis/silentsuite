@@ -1161,6 +1161,18 @@ describe('ExportPage Notes export', () => {
     })
   })
 
+  it('lists the notebooks with the default first, then by name', () => {
+    addNotebook('t10', 'Test10')
+    addNotebook('work', 'Work')
+    addNotebook('t2', 'test2')
+    useNotebookStore.setState({ activeListId: 'work' })
+    render(<ExportPage />)
+
+    const select = document.getElementById('export-notes-select') as HTMLSelectElement
+    expect([...select.options].slice(1).map((option) => option.textContent)).toEqual(['Work', 'test2', 'Test10'])
+    useNotebookStore.setState({ activeListId: 'all' })
+  })
+
   it('leaves Notes out of the page and the ZIP when the account has no notebook', async () => {
     render(<ExportPage />)
 

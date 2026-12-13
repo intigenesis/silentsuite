@@ -39,6 +39,20 @@ def reset_dav_password(username):
     return 0
 
 
+def _ask_mfa_code():
+    """Return (method, code) for a 2FA sign-in, or None when nothing is entered."""
+    try:
+        # Codes are secrets too: read them without echo, like the password.
+        code = getpass.getpass('2FA code (or "r" to use a recovery code): ').strip()
+        method = "totp"
+        if code.lower() == "r":
+            code = getpass.getpass("Recovery code: ").strip()
+            method = "recovery"
+    except EOFError:
+        return None
+    return (method, code) if code else None
+
+
 def manual_login():
     """Interactive CLI login for development/testing.
 
@@ -65,14 +79,26 @@ def manual_login():
     print()
     print("Authenticating with server...")
 
-    try:
-        stored_session = etebase_transport.login_session(Account, Client, config.ETEBASE_SERVER_URL, username, password)
-    except etebase_transport.ClientCertificateError as exc:
-        print(f"Error: {exc.user_message}")
-        sys.exit(1)
-    except Exception:
-        print("Error: Authentication failed.")
-        sys.exit(1)
+    mfa = None
+    while True:
+        try:
+            stored_session = etebase_transport.login_session(
+                Account, Client, config.ETEBASE_SERVER_URL, username, password, mfa,
+            )
+            break
+        except etebase_transport.MfaRequired as exc:
+            if exc.invalid:
+                print(etebase_transport.MFA_INVALID_MESSAGE)
+            mfa = _ask_mfa_code()
+            if mfa is None:
+                print("Error: Authentication failed.")
+                sys.exit(1)
+        except (etebase_transport.ClientCertificateError, etebase_transport.MfaError) as exc:
+            print(f"Error: {exc.user_message}")
+            sys.exit(1)
+        except Exception:
+            print("Error: Authentication failed.")
+            sys.exit(1)
 
     print("Authentication successful!")
     print("Saving credentials...")

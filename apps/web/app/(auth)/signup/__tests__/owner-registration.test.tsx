@@ -136,7 +136,7 @@ describe('opted-in owner registration (self-host build)', () => {
 
     // A later ordinary login carries no owner credential or grant.
     await auth.etebaseLogIn(USERNAME, ACCOUNT_PASSWORD)
-    expect(sdk.login).toHaveBeenLastCalledWith(USERNAME, ACCOUNT_PASSWORD, ORIGIN)
+    expect(sdk.login).toHaveBeenLastCalledWith(USERNAME, ACCOUNT_PASSWORD, ORIGIN, expect.objectContaining({ onMfaRequired: expect.any(Function) }))
     expect(ownerFetchCalls()).toHaveLength(1)
   })
 
@@ -275,7 +275,7 @@ describe('owner registration off (default build)', () => {
     fillAccountForm(false)
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
-    await waitFor(() => expect(sdk.login).toHaveBeenCalledWith(USERNAME, ACCOUNT_PASSWORD, ORIGIN))
+    await waitFor(() => expect(sdk.login).toHaveBeenCalledWith(USERNAME, ACCOUNT_PASSWORD, ORIGIN, expect.objectContaining({ onMfaRequired: expect.any(Function) })))
     expect(sdk.signup).toHaveBeenCalledTimes(1)
     expect(sdk.signup.mock.calls[0][3]).toBeUndefined()
     expect(ownerFetchCalls()).toHaveLength(0)

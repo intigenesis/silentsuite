@@ -540,6 +540,34 @@ export async function secureClear(current?: () => boolean): Promise<void> {
   }
 }
 
+/**
+ * Clears secure storage as `secureClear` does, but only while the durable session is one `accept`
+ * takes (its text; null when none is stored), and only while it is still that write in the
+ * transaction that clears it. Resolves false, clearing nothing stored, when it is another session
+ * or a stored copy cannot be opened; rejects when storage fails or `accept` throws.
+ */
+export async function secureClearIfSession(accept: (session: string | null) => Promise<boolean>, current?: () => boolean): Promise<boolean> {
+  if (current && !current()) return false
+  removeTabSession()
+  setSessionScope(null)
+  return serialized(async () => {
+    const { record, key } = await readStoredSnapshotNow()
+    const session = record === undefined ? null : await storedPlaintext(record, key)
+    if ((record !== undefined && session === null) || !await accept(session)) return false
+    if (current && !current()) return false
+    let cleared = false
+    await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
+      const req = store.get(SESSION_KEY)
+      req.onsuccess = () => {
+        if (record === undefined ? req.result !== undefined : !isSameWrite(req.result, record as WrappedSession | string)) return
+        store.clear()
+        cleared = true
+      }
+    }))
+    return cleared
+  })
+}
+
 /** Confirm raw credential and wrapping material absence after the read commits. */
 export async function isStoredSessionRemoved(current: () => boolean): Promise<boolean> {
   if (!current()) return false

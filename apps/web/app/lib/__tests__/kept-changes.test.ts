@@ -1480,6 +1480,15 @@ describe('Delete now (#1267)', () => {
     expect(await readKeptChangesSummary()).toBeNull()
   })
 
+  it('counts the kept changes it deletes, and not a record that is not one', async () => {
+    await queueHeldNote()
+    await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })
+    await putStoredKeptChanges([{ id: 'synthetic-not-a-kept-change' }])
+
+    expect(await deleteKeptChanges()).toBe(1)
+    expect(await readStoredKeptChanges()).toEqual([])
+  })
+
   it('leaves a change kept after the notice counted, which the confirmation never showed', async () => {
     await queueHeldNote()
     await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })

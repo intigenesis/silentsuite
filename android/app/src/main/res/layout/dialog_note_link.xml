@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The question before a link in a note opens (NoteLinkDialog): for a web address the site it goes to, first, then
+     the full address, always left to right, selectable, and copied with the sensitive mark. It scrolls when the
+     address is long; the site comes before it, so an address that starts like a known site cannot push the site it
+     goes to out of sight, and a long site shows its end (NoteLinks.siteShown). -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/spacing_24"
+        android:paddingEnd="@dimen/spacing_24"
+        android:paddingTop="@dimen/spacing_8">
+
+        <!-- The site a web address goes to (NoteLinkDialog); hidden for a mail address. -->
+        <TextView
+            android:id="@+id/note_link_host"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="@dimen/spacing_8"
+            android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+            android:textColor="@color/semantic_on_surface_variant"
+            android:textDirection="ltr"
+            android:textAlignment="textStart"
+            android:visibility="gone" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/notes_link_message"
+            android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+            android:textColor="@color/semantic_on_surface_variant" />
+
+        <io.silentsuite.sync.ui.notes.SensitiveTextView
+            android:id="@+id/note_link_address"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/spacing_8"
+            android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
+            android:textColor="@color/semantic_on_surface"
+            android:textDirection="ltr"
+            android:textAlignment="textStart"
+            android:textIsSelectable="true" />
+    </LinearLayout>
+</ScrollView>

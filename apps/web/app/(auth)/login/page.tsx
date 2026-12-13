@@ -131,7 +131,8 @@ export default function LoginPage() {
     }
     // Read the store directly to avoid a stale closure over `error`.
     const state = useAuthStore.getState()
-    if ((isUnlock || (isBillingReauth && state.isAuthenticated)) && !state.error
+    // Back at the 2FA code step signs nothing in: only a completed sign-in leaves this page.
+    if ((isUnlock || (isBillingReauth && state.isAuthenticated)) && !state.error && !state.signInCancelled
       && (!isDesktopBundle || (state.isAuthenticated && !state.desktopAuthIssue))) {
       const returnTo = safeReturnTo(searchParams.get('returnTo'))
       router.replace(returnTo)

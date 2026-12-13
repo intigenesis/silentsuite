@@ -1,4 +1,5 @@
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
+import { captureMfaAttempt, completeMfaLogin, type MfaAttempt } from '@/app/lib/mfa'
 
 interface EtebaseAuthResult {
   authToken: string
@@ -151,14 +152,22 @@ export async function etebaseSignUp(
   return { authToken, savedSession }
 }
 
+/**
+ * `attempt`: what the calling sign-in held when it started (captureMfaAttempt);
+ * by default, this call's start. A Log out after it means no 2FA code step.
+ */
 export async function etebaseLogIn(
   email: string,
   password: string,
   serverUrl?: string,
+  attempt?: MfaAttempt,
 ): Promise<EtebaseAuthResult> {
+  const started = attempt ?? captureMfaAttempt()
   await new Promise((r) => setTimeout(r, 50))
   const { logIn, saveSession, getAccountFingerprint } = await import('@silentsuite/core')
-  const account = await logIn(serverUrl || ETEBASE_SERVER_URL, email, password)
+  const server = serverUrl || ETEBASE_SERVER_URL
+  // With 2FA on, the code step opens here for every sign-in path; leaving it throws MfaLoginCancelled.
+  const account = await logIn(server, email, password, { onMfaRequired: (content) => completeMfaLogin(server, content, { attempt: started }) })
   const authToken = (account as any).authToken as string
   const savedSession = await saveSession(account)
   let accountFingerprint: string | undefined

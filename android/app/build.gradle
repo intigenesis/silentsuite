@@ -250,6 +250,17 @@ dependencies {
     implementation 'org.apache.commons:commons-lang3:3.8.1'
 
     implementation 'com.github.cachapa:ExpandableLayout:2.9.2'
+
+    // The Notes reading view's Markdown parser (BSD-2-Clause, no dependencies of its own), with the GFM tables, task
+    // list and strikethrough extensions. The app's own code turns the parsed nodes into views and applies the Notes
+    // Markdown profile's link, image and raw HTML rules; none of the library's renderers is used. 0.32.0 fixed an
+    // Android incompatibility with a minSdk below 30.
+    def commonmarkVersion = '0.32.0'
+    implementation "org.commonmark:commonmark:$commonmarkVersion"
+    implementation "org.commonmark:commonmark-ext-gfm-tables:$commonmarkVersion"
+    implementation "org.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion"
+    implementation "org.commonmark:commonmark-ext-task-list-items:$commonmarkVersion"
+
     implementation project(':cert4android')
     implementation project(':ical4android')
     implementation project(':vcard4android')

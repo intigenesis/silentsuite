@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The viewer's details line, a row of the formatted note (NoteMarkdownAdapter). The title row reuses note_title. -->
+    <item name="note_meta" type="id" />
+</resources>

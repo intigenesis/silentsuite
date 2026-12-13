@@ -367,6 +367,19 @@ describe('email-link seven-day no-card continuation', () => {
     expect(authState.prepareSignupDraft).toHaveBeenCalledTimes(1)
   })
 
+  it('Back at the 2FA code step of an existing account shows no error and keeps the confirmation usable', async () => {
+    const confirm = await openConfirmation()
+    authState.createEtebaseAccount.mockRejectedValueOnce(Object.assign(new Error('Two-factor sign-in was cancelled.'), { name: 'MfaLoginCancelled' }))
+    fireEvent.click(confirm)
+    await waitFor(() => expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(confirm).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/cancelled/i)).not.toBeInTheDocument()
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
+    await waitFor(() => expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(2))
+  })
+
   it('keeps the exact selection when Back cancellation is not confirmed', async () => {
     await openConfirmation()
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))

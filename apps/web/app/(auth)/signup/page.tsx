@@ -15,6 +15,7 @@ import {
 import { Button } from '@silentsuite/ui'
 import { Input } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { isMfaLoginCancelled } from '@/app/lib/mfa'
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { BILLING_API_URL } from '@/app/lib/config'
@@ -321,6 +322,8 @@ type UnfinishedCheckoutPanel = {
 const UNFINISHED_NEEDS_SUPPORT = { contractVersion: 2, state: 'needs-support' } as const
 
 function describePaymentStartError(err: unknown): string {
+  // Back at the 2FA code step started nothing: no error, the same choice stays open.
+  if (isMfaLoginCancelled(err)) return ''
   return err instanceof BillingResponseError
     && err.billingProblemType === 'https://api.silentsuite.io/errors/provider-unavailable'
     ? 'Payment creation is not yet confirmed. Retry this same payment, or recover its status. Do not start another payment.'
@@ -515,7 +518,7 @@ function StepCreateAccount({
         try {
           await onNext(needsPassword ? data : { email: data.email, confirmEmail: data.email, password: '', confirmPassword: '' }, owner)
         } catch (err: unknown) {
-          if ((err as { name?: unknown } | null)?.name === 'AbortError') return
+          if ((err as { name?: unknown } | null)?.name === 'AbortError' || isMfaLoginCancelled(err)) return
           const message = err instanceof Error ? err.message : 'Account creation failed. Please try again.'
           setSubmitError(message)
         } finally {
@@ -2611,7 +2614,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
           await createAccountForIntent(data.password, normalizedUrl, pending.activation.checkoutIntentToken)
         } catch (err) {
           // Nothing was written for this claim: it stays unattempted.
-          if (isExistingAccountPasswordError(err)) claimAttemptedRef.current = priorClaimAttempted
+          if (isExistingAccountPasswordError(err) || isMfaLoginCancelled(err)) claimAttemptedRef.current = priorClaimAttempted
           throw err
         }
         await provisionAnnualNoCard(pending.activation.checkoutIntentToken)
@@ -2776,7 +2779,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setCryptoPaymentSession(null)
       setStep('vault')
     } catch (err) {
-      setProvisionError(err instanceof Error ? err.message : 'Payment succeeded, but account creation needs one more step.')
+      setProvisionError(isMfaLoginCancelled(err) ? null : err instanceof Error ? err.message : 'Payment succeeded, but account creation needs one more step.')
       setStep('paidAccount')
     } finally {
       operationRef.current = false

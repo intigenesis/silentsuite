@@ -14,6 +14,8 @@ on:
     paths:
       - 'android/**'
       - 'tests/test_android_*.py'
+      # The Android unit tests read the Notes Markdown vectors in place.
+      - 'contracts/notes-markdown/**'
       # Android builds package a static copy of the web app (apps/web/android-bundle),
       # so the web app and everything its install reads are build inputs too.
       - 'apps/web/**'
@@ -34,6 +36,8 @@ on:
     paths:
       - 'android/**'
       - 'tests/test_android_*.py'
+      # The Android unit tests read the Notes Markdown vectors in place.
+      - 'contracts/notes-markdown/**'
       # Android builds package a static copy of the web app (apps/web/android-bundle),
       # so the web app and everything its install reads are build inputs too.
       - 'apps/web/**'
@@ -130,8 +134,9 @@ jobs:
   # The trigger stays broad so the static contracts and the signing boundary see
   # every workflow change. Everything that builds or runs the app waits for this
   # job and runs only when the change touches what those jobs read: android/**,
-  # this workflow, and the web app with its install inputs (debug builds package
-  # a static copy of it, apps/web/android-bundle). Jobs that need conscrypt-r28 or etebase-16kb skip with
+  # this workflow, the web app with its install inputs (debug builds package
+  # a static copy of it, apps/web/android-bundle), and the Notes Markdown
+  # vectors, which the unit tests read in place. Jobs that need conscrypt-r28 or etebase-16kb skip with
   # them. Manual dispatches, and pushes whose base cannot be read, build
   # everything.
   #
@@ -181,7 +186,7 @@ jobs:
             status=0
             git diff --quiet --no-renames "$base" HEAD -- android .github/workflows/build-android.yml \
               apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
-              LICENSE scripts/verify-android-build-reproducibility.py || status=$?
+              LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown || status=$?
             case "$status" in
               0) android=false ;;
               1) ;;

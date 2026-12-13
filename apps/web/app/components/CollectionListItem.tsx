@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { MoreHorizontal, Palette, Pencil, Star, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Palette, Pencil, Plus, Star, Trash2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
 interface CollectionListItemProps {
@@ -26,6 +26,12 @@ interface CollectionListItemProps {
   countLabel?: string
   /** Extra classes for the rename field. Absent for Calendar, Contacts and Tasks, which keep the base size. */
   renameInputClassName?: string
+  /**
+   * Notes only: a button before the actions button that starts a new item in this collection.
+   * null keeps its room on a row that cannot take one, so the counts line up. Absent for
+   * Calendar, Contacts and Tasks, whose rows keep their width.
+   */
+  newItem?: { label: string; disabled: boolean; onClick: () => void } | null
   onToggleVisibility: () => void
   onRename: (name: string) => void
   onSetDefault: () => void
@@ -47,6 +53,7 @@ export function CollectionListItem({
   count,
   countLabel,
   renameInputClassName,
+  newItem,
   onToggleVisibility,
   onRename,
   onSetDefault,
@@ -211,12 +218,26 @@ export function CollectionListItem({
         )}
       </div>
 
-      <div className="flex w-10 shrink-0 items-center justify-end gap-0.5 max-md:w-auto">
+      <div className={`flex ${newItem === undefined ? 'w-10' : 'w-14'} shrink-0 items-center justify-end gap-0.5 max-md:w-auto`}>
         {isDefault && (
           <Star
             className="h-3 w-3 fill-current text-amber-500"
             aria-label={defaultLabel}
           />
+        )}
+        {newItem && (
+          <button
+            type="button"
+            onClick={() => {
+              setMenuOpen(false)
+              newItem.onClick()
+            }}
+            disabled={newItem.disabled}
+            className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[rgb(var(--muted))]"
+            aria-label={newItem.label}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
         )}
         <button
           ref={menuButtonRef}

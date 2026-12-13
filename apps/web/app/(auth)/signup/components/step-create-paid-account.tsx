@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Check, Eye, EyeOff } from 'lucide-react'
 import { Button, Input } from '@silentsuite/ui'
+import { isMfaLoginCancelled } from '@/app/lib/mfa'
 
 const paidAccountSchema = z
   .object({
@@ -129,7 +130,7 @@ export function StepCreatePaidAccount({
         try {
           await onNext(passwordOnly ? { ...data, confirmPassword: data.password } : data)
         } catch (err) {
-          setSubmitError(err instanceof Error ? err.message : 'Could not create account. Please try again.')
+          if (!isMfaLoginCancelled(err)) setSubmitError(err instanceof Error ? err.message : 'Could not create account. Please try again.')
         } finally {
           submittingRef.current = false
           setIsSubmitting(false)

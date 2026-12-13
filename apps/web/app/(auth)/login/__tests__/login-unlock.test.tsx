@@ -11,6 +11,7 @@ const authState = {
   unlockEtebaseSession: vi.fn(async () => {}),
   isLoading: false,
   error: null as string | null,
+  signInCancelled: false,
   clearError: vi.fn(),
   isAuthenticated: false,
 }
@@ -45,6 +46,7 @@ beforeEach(() => {
   authState.clearError.mockClear()
   authState.isAuthenticated = false
   authState.error = null
+  authState.signInCancelled = false
   searchParams = new URLSearchParams()
   localStorage.clear()
 })
@@ -98,6 +100,19 @@ describe('LoginPage unlock route', () => {
     expect(authState.login).not.toHaveBeenCalled()
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/calendar'))
     expect(replace).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not redirect when the unlock ended at the 2FA code step (Back)', async () => {
+    authState.isAuthenticated = true
+    searchParams = new URLSearchParams('reason=unlock&returnTo=/calendar')
+    authState.unlockEtebaseSession.mockImplementationOnce(async () => { authState.signInCancelled = true })
+    render(<LoginPage />)
+    fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: 'user@example.com' } })
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'test-password' } })
+    fireEvent.submit(screen.getByRole('button', { name: /log in/i }))
+    await waitFor(() => expect(authState.unlockEtebaseSession).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 0))
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it('does not redirect after a failed unlock submit', async () => {

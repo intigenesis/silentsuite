@@ -56,6 +56,9 @@ const config: Config = {
       // an appearance is chosen; originally they are the scale shade.
       borderColor: { emerald: accentLines, teal: accentLines },
       ringColor: { emerald: accentLines, teal: accentLines },
+      // The gap between an element and its ring takes the page color (Tailwind's
+      // default is white). Rings on another surface name it, as the sidebar does.
+      ringOffsetColor: { DEFAULT: 'rgb(var(--background))' },
       outlineColor: { emerald: accentLines, teal: accentLines },
       // The solid teal buttons (white text) move to the strong shades once an
       // appearance is chosen.

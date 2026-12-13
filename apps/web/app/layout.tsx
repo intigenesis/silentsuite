@@ -7,6 +7,7 @@ import { AndroidLocaleProvider } from '@/app/providers/android-locale-provider'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { getLocale, getMessages } from 'next-intl/server'
 import { AuthProvider } from '@/app/providers/auth-provider'
+import { MfaSignInPrompt } from '@/app/components/mfa-sign-in-prompt'
 import { APPEARANCE_INIT_SCRIPT } from '@/app/lib/appearance'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import './globals.css'
@@ -57,6 +58,7 @@ export default async function RootLayout({
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
             <AuthProvider>
               {children}
+              <MfaSignInPrompt />
             </AuthProvider>
           </ThemeProvider>
         </NextIntlClientProvider>

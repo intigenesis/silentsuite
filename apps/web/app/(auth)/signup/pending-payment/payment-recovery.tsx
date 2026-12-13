@@ -454,7 +454,10 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
           setRestoredEmail(activePendingSignup.email)
           setState('vault')
         } catch (error) {
-          setRestartError(error instanceof Error ? error.message : 'Could not finish signing in.')
+          // Back in the 2FA code step is a choice, not an error: keep the form without an alert.
+          if (!(error instanceof Error && error.name === 'MfaLoginCancelled')) {
+            setRestartError(error instanceof Error ? error.message : 'Could not finish signing in.')
+          }
         } finally {
           sessionInFlight.current = false
           setRecoveringSession(false)

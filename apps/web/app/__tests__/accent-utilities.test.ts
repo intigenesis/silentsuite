@@ -85,6 +85,14 @@ describe('accent utilities', () => {
     expect(result.css).toMatch(/--tw-ring-color: rgb\(var\(--accent-line-500\) \/ var\(--accent-soft-alpha\)\)/)
   })
 
+  it('gives the ring offset the page color by default, never white', async () => {
+    const result = await postcss([tailwindcss({ ...tailwindConfig, content: [{ raw: 'ring-2 ring-offset-2', extension: 'html' }], corePlugins: { preflight: false } })])
+      .process('@tailwind base; @tailwind utilities;', { from: undefined })
+    const defaults = [...result.css.matchAll(/--tw-ring-offset-color: ([^;\n]+)/g)].map((match) => match[1])
+    expect(defaults.length).toBeGreaterThan(0)
+    expect(new Set(defaults)).toEqual(new Set(['rgb(var(--background))']))
+  })
+
   it.each([false, true])('dark=%s: the import list keeps its original selected-colour ring when nothing is stored', (dark) => {
     const source = readFileSync(path.join(__dirname, '..', 'components', 'import', 'ImportListSelector.tsx'), 'utf8')
     expect(source).toContain('ring-[rgb(var(--accent-line-500))] dark:ring-[rgb(var(--accent-line-400))]')

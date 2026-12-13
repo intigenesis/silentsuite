@@ -61,7 +61,7 @@ describe('self-host build without an explicit Etebase URL', () => {
 
     await auth.etebaseLogIn('synthetic@example.invalid', 'synthetic-password')
 
-    expect(logIn).toHaveBeenCalledWith(UMBREL_TWO, 'synthetic@example.invalid', 'synthetic-password')
+    expect(logIn).toHaveBeenCalledWith(UMBREL_TWO, 'synthetic@example.invalid', 'synthetic-password', expect.objectContaining({ onMfaRequired: expect.any(Function) }))
   })
 
   it('classifies the same-origin server as default and other servers as custom', async () => {

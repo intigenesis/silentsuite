@@ -997,7 +997,7 @@ describe('a collection listing sent before a create and answered after it', () =
     engineControl.onStarted = null
   })
 
-  it('keeps a notebook created while a notes listing was out, with its star, notes and queued delete', async () => {
+  it('keeps a notebook created while a notes listing was out, set as default, with notes and queued delete', async () => {
     const control = serverAccount({ [NOTES]: [shared()] })
     signIn(control.account, { notes: [shared()] })
     const engine = new coreMock.SyncEngine()
@@ -1007,7 +1007,7 @@ describe('a collection listing sent before a create and answered after it', () =
 
     const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
     expect(engine.trackCollection).toHaveBeenCalledWith(NOTES, uid)
-    // What the notebook panel does once the create returns.
+    // The user chooses Set as default on it while the listing is still out.
     useNotebookStore.getState().setActiveList(uid)
     useNoteStore.setState({ notes: [{ id: 'note-1', notebookId: uid } as any] })
     await workIn('notes', uid, 'note-1')
@@ -1075,7 +1075,7 @@ describe('a collection listing sent before a create and answered after it', () =
     expect(await control.listed(NOTES, 1)).toEqual([SHARED])
     expect(noteCollections()).toEqual([SHARED])
     expect(notebooks()).toEqual([SHARED])
-    expect(useNotebookStore.getState().activeListId).toBe(SHARED)
+    expect(useNotebookStore.getState().activeListId).toBe('all')
     expect(useEtebaseStore.getState().itemCollectionMap.has('note-1')).toBe(false)
     expect(await queued()).not.toContain('delete:note-1-deleted')
   })
