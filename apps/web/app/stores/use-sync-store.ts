@@ -133,8 +133,13 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
   initializeSync: () => {
     const handleOnline = async () => {
       set({ isOnline: true })
-      // Replay offline queue before regular sync
-      await get().replayOfflineQueue()
+      // Replay offline queue before regular sync. A queue that cannot be read or written
+      // (a full disk) keeps its changes for a later replay and does not stop the sync.
+      try {
+        await get().replayOfflineQueue()
+      } catch (err) {
+        logger.warn('[sync-store] Offline queue replay on reconnect failed', getSafeErrorDetails(err))
+      }
       get().simulateSyncCycle()
     }
 

@@ -4,7 +4,7 @@ import { create } from 'zustand'
 import type { Task, TaskICalDate, TaskStatus, Priority, SyncStatus } from '@silentsuite/core'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { enqueue, readOutstanding } from '@/app/lib/offline-queue'
+import { enqueue, isQueueStorageFailure, readOutstanding } from '@/app/lib/offline-queue'
 import { assertOfflineQueueAccountGuard, captureOfflineQueueAccountGuard, isOfflineQueueBoundaryCancellation } from '@/app/lib/offline-queue-account'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
@@ -159,7 +159,12 @@ async function syncTaskEdit(id: string, updated: Task, accountEpoch: number): Pr
         return 'queued'
       } catch (error) {
         if (isOfflineQueueBoundaryCancellation(error)) return false
-        throw error
+        if (!isQueueStorageFailure(error)) throw error
+        // The queue did not take the edit (a full disk): said, as for a send that failed.
+        try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
+        console.error('[task-store] Failed to queue task update', getSafeErrorDetails(error))
+        showErrorToast('Failed to save task. Please try again.')
+        return false
       }
     }
   }
@@ -317,7 +322,13 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           const itemInCache = etebase.itemCache.has(targetId)
           if (itemInCache) {
             try {
-              return await etebase.deleteItem('tasks', targetId)
+              const deleted = await etebase.deleteItem('tasks', targetId)
+              // Neither sent nor queued (a full disk, a server error; deleteItem has said why): the
+              // task is shown again, unless another account took over meanwhile.
+              if (deleted === false && isCurrentAccountEpoch(accountEpoch) && useEtebaseStore.getState().account === etebase.account && taskToDelete) {
+                set((state) => (state.tasks.some((t) => t.id === targetId) ? state : { tasks: [...state.tasks, { ...taskToDelete, id: targetId }] }))
+              }
+              return deleted
             } catch (err) {
               console.error('[task-store] Failed to sync task deletion to Etebase', getSafeErrorDetails(err))
               showErrorToast('Failed to delete task. Please try again.')
@@ -334,7 +345,12 @@ export const useTaskStore = create<TaskState & TaskActions>()(
               return 'queued'
             } catch (error) {
               if (isOfflineQueueBoundaryCancellation(error)) return false
-              throw error
+              try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
+              // The queue did not take the delete (a full disk): the task stays and the failure is said.
+              console.error('[task-store] Failed to queue task deletion', getSafeErrorDetails(error))
+              if (taskToDelete) set((state) => (state.tasks.some((t) => t.id === id) ? state : { tasks: [...state.tasks, taskToDelete] }))
+              showErrorToast('Failed to delete task. Please try again.')
+              return false
             }
           }
         }
@@ -402,7 +418,11 @@ export const useTaskStore = create<TaskState & TaskActions>()(
               assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
             } catch (error) {
               if (isOfflineQueueBoundaryCancellation(error)) return
-              throw error
+              if (!isQueueStorageFailure(error)) throw error
+              // The queue did not take the change (a full disk): said, as for a send that failed.
+              try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return }
+              console.error('[task-store] Failed to queue task toggle', getSafeErrorDetails(error))
+              showErrorToast('Failed to save task. Please try again.')
             }
           }
         }

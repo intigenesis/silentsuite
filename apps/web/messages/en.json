@@ -774,6 +774,8 @@
     "heldBaseChanged": "Not saved to the server: this item changed somewhere else after your edit, so it wasn't saved over it. Your edit is kept on this device.",
     "keptChanged": "{count, plural, one {# change kept when a session ended won't be sent: its item changed or was deleted on the server since.} other {# changes kept when a session ended won't be sent: their items changed or were deleted on the server since.}}",
     "keptUnreadable": "{count, plural, one {# change kept when a session ended can't be read on this device and won't be sent.} other {# changes kept when a session ended can't be read on this device and won't be sent.}}",
+    "queueActionFailed": "That didn't finish. What's listed here is still on this device. Try again.",
+    "heldUnlisted": "The list of changes waiting on this device can't be read right now. Nothing was removed.",
     "fallbackNote": "Note",
     "fallbackContact": "Contact",
     "staleQueue": "Some changes have been pending for over 24 hours. Please check your internet connection.",

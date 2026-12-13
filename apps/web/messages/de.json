@@ -774,6 +774,8 @@
     "heldBaseChanged": "Nicht auf dem Server gespeichert: Dieser Eintrag wurde nach deiner Änderung an anderer Stelle geändert und deshalb nicht überschrieben. Deine Änderung bleibt auf diesem Gerät gespeichert.",
     "keptChanged": "{count, plural, one {# Änderung, die beim Ende einer Sitzung aufbewahrt wurde, wird nicht gesendet: Der zugehörige Eintrag wurde seitdem auf dem Server geändert oder gelöscht.} other {# Änderungen, die beim Ende einer Sitzung aufbewahrt wurden, werden nicht gesendet: Die zugehörigen Einträge wurden seitdem auf dem Server geändert oder gelöscht.}}",
     "keptUnreadable": "{count, plural, one {# Änderung, die beim Ende einer Sitzung aufbewahrt wurde, kann auf diesem Gerät nicht gelesen werden und wird nicht gesendet.} other {# Änderungen, die beim Ende einer Sitzung aufbewahrt wurden, können auf diesem Gerät nicht gelesen werden und werden nicht gesendet.}}",
+    "queueActionFailed": "Das wurde nicht abgeschlossen. Was hier aufgeführt ist, ist weiterhin auf diesem Gerät. Versuche es erneut.",
+    "heldUnlisted": "Die Liste der Änderungen, die auf diesem Gerät warten, kann gerade nicht gelesen werden. Es wurde nichts entfernt.",
     "fallbackNote": "Notiz",
     "fallbackContact": "Kontakt",
     "staleQueue": "Einige Änderungen stehen seit über 24 Stunden aus. Bitte prüfe deine Internetverbindung.",

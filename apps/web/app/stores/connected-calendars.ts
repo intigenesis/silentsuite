@@ -6,7 +6,7 @@ import { useEtebaseStore } from './use-etebase-store'
 import { useAuthStore } from './use-auth-store'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { captureOfflineQueueAccountGuard, assertOfflineQueueAccountGuard } from '@/app/lib/offline-queue-account'
-import { casStub, getAll, insertIfNoOutstanding, ReplayNotConfirmedError, type OfflineQueueAccountGuard, type QueueEntry } from '@/app/lib/offline-queue'
+import { casStub, getAll, insertIfNoOutstanding, isQueueStorageFailure, ReplayNotConfirmedError, type OfflineQueueAccountGuard, type QueueEntry } from '@/app/lib/offline-queue'
 import { sealQueuePayload, openQueuePayload } from '@/app/lib/data-cache'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 
@@ -217,10 +217,19 @@ export async function saveConnectedEvent(action: 'create' | 'update' | 'delete',
     placeholder: placeholder ? Array.from(snapshot.manager.cacheSave(placeholder, { saveContent: true })) : undefined }
   const sealed = await sealQueuePayload(JSON.stringify(payload), associatedData(account.serverUrl, guard, entry), guard.accountEpoch)
   check()
-  if (!sealed || !await insertIfNoOutstanding({ ...entry, sealed }, guard, () => {
-    check()
-    return snapshots.get(calendarId) === snapshot && useAuthStore.getState().canWrite()
-  })) throw new Error('Could not save an encrypted draft. Check pending changes and retry.')
+  const draftNotSaved = 'Could not save an encrypted draft. Check pending changes and retry.'
+  let inserted: boolean
+  try {
+    inserted = !!sealed && await insertIfNoOutstanding({ ...entry, sealed }, guard, () => {
+      check()
+      return snapshots.get(calendarId) === snapshot && useAuthStore.getState().canWrite()
+    })
+  } catch (err) {
+    // Storage that did not take the draft (a full disk) is said in the dialog's words, not the browser's.
+    if (isQueueStorageFailure(err)) throw new Error(draftNotSaved)
+    throw err
+  }
+  if (!inserted) throw new Error(draftNotSaved)
   check()
   generation++
   const local = useConnectedCalendars.getState().proposals.filter(p => p.local)

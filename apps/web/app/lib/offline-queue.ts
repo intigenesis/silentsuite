@@ -134,6 +134,37 @@ function assertGuard(guard?: OfflineQueueAccountGuard): void {
   assertCurrentAccountEpoch(guard.accountEpoch)
 }
 
+/**
+ * Rejects a queue transaction's promise when the transaction fails, and
+ * returns the abort a request handler calls with the error it caught.
+ *
+ * Only an abort with no error is an account change: the account guards abort
+ * that way. Storage that refuses the transaction (a full disk, an I/O failure,
+ * a connection the browser closed, which aborts with AbortError) aborts it with
+ * its own error, and a failed request reaches the transaction before `tx.error`
+ * is set, so each rejects with that error rather than reading as an account
+ * change or as null. A request that fails only because the transaction is
+ * aborting (AbortError) leaves the answer to the abort event.
+ */
+function failOnStorageError(
+  tx: IDBTransaction,
+  reject: (reason: unknown) => void,
+  noError: () => unknown = () => new AccountBoundaryChangedError(),
+): (caught: unknown) => void {
+  let cause: unknown
+  tx.onerror = (event) => {
+    const source = event.target as IDBRequest | IDBTransaction | null
+    // Requests still pending when the transaction aborts fail with AbortError; onabort follows.
+    if (source?.error?.name === 'AbortError') return
+    reject(source?.error ?? tx.error ?? new DOMException('The offline queue could not be written.', 'UnknownError'))
+  }
+  tx.onabort = () => reject(tx.error ?? cause ?? noError())
+  return (caught) => {
+    cause = caught
+    tx.abort()
+  }
+}
+
 function queueCommitGuard(store: IDBObjectStore, tx: IDBTransaction, guard?: OfflineQueueAccountGuard, current?: () => boolean): void {
   if (!guard && !current) return
   const request = store.get('__account_boundary_commit_guard__')
@@ -147,7 +178,9 @@ function queueCommitGuard(store: IDBObjectStore, tx: IDBTransaction, guard?: Off
 
 function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+  // A connection that did not open, or that the browser closed (site data cleared while the page
+  // was open), is not kept: the next queue call opens a new one, so trying again can work.
+  const opening: Promise<IDBDatabase> = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
@@ -155,10 +188,16 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' })
       }
     }
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      const db = request.result
+      db.onclose = () => { if (dbPromise === opening) dbPromise = null }
+      resolve(db)
+    }
     request.onerror = () => reject(request.error)
   })
-  return dbPromise
+  dbPromise = opening
+  opening.catch(() => { if (dbPromise === opening) dbPromise = null })
+  return opening
 }
 
 /**
@@ -369,6 +408,7 @@ async function enqueueInternal(
   return new Promise<string>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    failOnStorageError(tx, reject)
     store.put(record)
     queueCommitGuard(store, tx, guard)
     tx.oncomplete = () => {
@@ -376,8 +416,6 @@ async function enqueueInternal(
       notifyEnqueueListeners()
       resolve(record.id)
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(guard ? new AccountBoundaryChangedError() : tx.error)
   })
 }
 
@@ -428,6 +466,7 @@ async function insertIfNoOutstandingNow(
   return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const abort = failOnStorageError(tx, reject)
     const request = store.getAll()
     let inserted = false
     request.onsuccess = () => {
@@ -443,8 +482,8 @@ async function insertIfNoOutstandingNow(
         store.put(record)
         inserted = true
         queueCommitGuard(store, tx, guard)
-      } catch {
-        tx.abort()
+      } catch (err) {
+        abort(err)
       }
     }
     request.onerror = () => reject(request.error)
@@ -455,8 +494,6 @@ async function insertIfNoOutstandingNow(
       }
       resolve(inserted)
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(new AccountBoundaryChangedError())
   })
 }
 
@@ -515,6 +552,7 @@ async function replaceStubNow(
   return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const abort = failOnStorageError(tx, reject)
     const request = store.getAll()
     let replaced = false
     request.onsuccess = () => {
@@ -528,8 +566,8 @@ async function replaceStubNow(
         store.put(next)
         replaced = true
         queueCommitGuard(store, tx, guard)
-      } catch {
-        tx.abort()
+      } catch (err) {
+        abort(err)
       }
     }
     request.onerror = () => reject(request.error)
@@ -537,8 +575,6 @@ async function replaceStubNow(
       if (replaced) notifyListeners(guard)
       resolve(replaced)
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(new AccountBoundaryChangedError())
   })
 }
 
@@ -561,6 +597,7 @@ export async function casStub(
   return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const abort = failOnStorageError(tx, reject)
     const lookup = store.get(id)
     let applied = false
     lookup.onsuccess = () => {
@@ -572,8 +609,8 @@ export async function casStub(
         else store.put({ ...current, ...change, rev: rev + 1 })
         applied = true
         queueCommitGuard(store, tx, guard)
-      } catch {
-        tx.abort()
+      } catch (err) {
+        abort(err)
       }
     }
     lookup.onerror = () => reject(lookup.error)
@@ -581,8 +618,6 @@ export async function casStub(
       if (applied) notifyListeners(guard)
       resolve(applied)
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(new AccountBoundaryChangedError())
   })
 }
 
@@ -595,6 +630,7 @@ export async function getAll(guard?: OfflineQueueAccountGuard): Promise<QueueEnt
     // atomically before callers observe the queue.
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    failOnStorageError(tx, reject)
     const request = store.getAll()
     let safeEntries: QueueEntry[] = []
     request.onsuccess = () => {
@@ -614,8 +650,6 @@ export async function getAll(guard?: OfflineQueueAccountGuard): Promise<QueueEnt
     request.onerror = () => reject(request.error)
     queueCommitGuard(store, tx, guard)
     tx.oncomplete = () => resolve(safeEntries)
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(guard ? new AccountBoundaryChangedError() : tx.error)
   })
 }
 
@@ -646,6 +680,7 @@ export async function dismissLegacy(id: string, guard: OfflineQueueAccountGuard)
   return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const abort = failOnStorageError(tx, reject)
     const lookup = store.get(id)
     let removed = false
     lookup.onsuccess = () => {
@@ -656,8 +691,8 @@ export async function dismissLegacy(id: string, guard: OfflineQueueAccountGuard)
         store.delete(id)
         removed = true
         queueCommitGuard(store, tx, guard)
-      } catch {
-        tx.abort()
+      } catch (err) {
+        abort(err)
       }
     }
     lookup.onerror = () => reject(lookup.error)
@@ -665,8 +700,6 @@ export async function dismissLegacy(id: string, guard: OfflineQueueAccountGuard)
       if (removed) notifyListeners(guard)
       resolve(removed)
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(new AccountBoundaryChangedError())
   })
 }
 
@@ -690,6 +723,7 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const abort = failOnStorageError(tx, reject)
     if (guard) {
       const lookup = store.get(id)
       lookup.onsuccess = () => {
@@ -698,7 +732,7 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
           const entry = lookup.result as QueueEntry | undefined
           if (entry?.accountFingerprint === guard.accountFingerprint) store.delete(id)
           queueCommitGuard(store, tx, guard)
-        } catch { tx.abort() }
+        } catch (err) { abort(err) }
       }
       lookup.onerror = () => reject(lookup.error)
     } else {
@@ -708,8 +742,6 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
       notifyListeners(guard)
       resolve()
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(guard ? new AccountBoundaryChangedError() : tx.error)
   })
 }
 
@@ -729,6 +761,7 @@ export async function removeItemMutations(
   return new Promise<number>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const abort = failOnStorageError(tx, reject)
     const request = store.getAll()
     let removed = 0
     request.onsuccess = () => {
@@ -749,8 +782,8 @@ export async function removeItemMutations(
           }
         }
         queueCommitGuard(store, tx, guard)
-      } catch {
-        tx.abort()
+      } catch (err) {
+        abort(err)
       }
     }
     request.onerror = () => reject(request.error)
@@ -758,8 +791,6 @@ export async function removeItemMutations(
       notifyListeners(guard)
       resolve(removed)
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(new AccountBoundaryChangedError())
   })
 }
 
@@ -772,14 +803,13 @@ async function updateEntry(entry: QueueEntry, guard?: OfflineQueueAccountGuard):
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    failOnStorageError(tx, reject)
     store.put(entry)
     queueCommitGuard(store, tx, guard)
     tx.oncomplete = () => {
       notifyListeners(guard)
       resolve()
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(guard ? new AccountBoundaryChangedError() : tx.error)
   })
 }
 
@@ -803,16 +833,15 @@ export async function putKeptEntries(entries: readonly QueueEntry[], guard: Offl
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    // The commit guard aborts with no error when the account changed. Storage that did not take
+    // the records is not that: a full disk aborts the commit with QuotaExceededError.
+    failOnStorageError(tx, reject)
     for (const entry of entries) store.put(entry)
     queueCommitGuard(store, tx, guard, current)
     tx.oncomplete = () => {
       notifyListeners(guard)
       resolve()
     }
-    tx.onerror = () => reject(tx.error)
-    // The commit guard aborts with no error when the account changed. Storage that did not take
-    // the records is not that: a full disk aborts the commit with QuotaExceededError.
-    tx.onabort = () => reject(tx.error ?? new AccountBoundaryChangedError())
   })
 }
 
@@ -844,8 +873,7 @@ export async function removeKeptEntries(entries: readonly QueueEntry[], current?
       if (!current || current()) notifyListeners()
       resolve({ missing: Array.from(missing), changed })
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error ?? new AccountBoundaryChangedError())
+    failOnStorageError(tx, reject)
     withAccountStorageGuard(store, current, () => {
       const request = store.getAll()
       request.onsuccess = () => {
@@ -921,11 +949,10 @@ async function writeSessionEnded(accountFingerprint: string, ended: boolean): Pr
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    failOnStorageError(tx, reject, () => new DOMException('Transaction aborted', 'AbortError'))
     if (ended) store.put({ id: sessionEndedId(accountFingerprint), accountFingerprint, endedAt: Date.now() })
     else store.delete(sessionEndedId(accountFingerprint))
     tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error ?? new DOMException('Transaction aborted', 'AbortError'))
   })
 }
 
@@ -997,8 +1024,7 @@ export async function clearExpiredSessionEnded(maxAgeMs: number, now = Date.now(
       cursor.continue()
     }
     tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error ?? new DOMException('Transaction aborted', 'AbortError'))
+    failOnStorageError(tx, reject, () => new DOMException('Transaction aborted', 'AbortError'))
   })
 }
 
@@ -1036,8 +1062,8 @@ export async function clearAll(current?: () => boolean, keepSessionEnded = false
       if (!current || current()) notifyListeners()
       resolve()
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error ?? new DOMException('Transaction aborted', 'AbortError'))
+    // Its boundary check (withAccountStorageGuard) is what aborts with no error: an account change, never a full disk.
+    failOnStorageError(tx, reject, () => (current ? new AccountBoundaryChangedError() : new DOMException('Transaction aborted', 'AbortError')))
     const store = tx.objectStore(STORE_NAME)
     withAccountStorageGuard(store, current, () => {
       if (!keepSessionEnded) {
@@ -1083,10 +1109,11 @@ async function clearMatchingEntries(matches: (entry: QueueEntry) => boolean, gua
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
+    const abort = failOnStorageError(tx, reject)
     const request = store.openCursor()
     request.onsuccess = () => {
-      try { assertCurrent() } catch {
-        tx.abort()
+      try { assertCurrent() } catch (err) {
+        abort(err)
         return
       }
       const cursor = request.result
@@ -1102,8 +1129,6 @@ async function clearMatchingEntries(matches: (entry: QueueEntry) => boolean, gua
       if (!current || current()) notifyListeners(guard)
       resolve()
     }
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error ?? new AccountBoundaryChangedError())
   })
 }
 
@@ -1223,6 +1248,12 @@ export async function replay(
         results.push({ entry, success: false, error: err instanceof Error ? err.message : String(err) })
         continue
       }
+      if (isStorageError(err)) {
+        // This device's storage failed before the server confirmed anything: not a refusal by the
+        // server, so no retry is counted, and the rest waits for storage that works.
+        results.push({ entry, success: false, error: err instanceof Error ? err.message : String(err) })
+        break
+      }
       if (err instanceof ReplayNotConfirmedError || isOfflineError(err)) {
         results.push({
           entry,
@@ -1301,10 +1332,51 @@ function notifyEnqueueListeners(): void {
   }
 }
 
+/**
+ * The errors IndexedDB itself reports. AbortError is not among them: a fetch
+ * that was cancelled reports it too.
+ */
+const STORAGE_ERROR_NAMES = new Set([
+  'QuotaExceededError',
+  'UnknownError',
+  'ConstraintError',
+  'DataError',
+  'DataCloneError',
+  'InvalidStateError',
+  'TransactionInactiveError',
+  'ReadOnlyError',
+  'VersionError',
+])
+
+/**
+ * Whether IndexedDB refused the work (a full disk, an I/O failure), by name:
+ * the DOMException may come from another realm (a worker, a test's IndexedDB).
+ */
+export function isStorageError(err: unknown): boolean {
+  const name = typeof err === 'object' && err !== null ? (err as { name?: unknown }).name : undefined
+  return typeof name === 'string' && STORAGE_ERROR_NAMES.has(name)
+}
+
+/**
+ * Whether a queue function's rejection is storage that failed rather than an
+ * account change: an IndexedDB refusal, or AbortError, which from the queue
+ * means the browser closed the connection (site data cleared while the page was
+ * open). Only for errors of this device's IndexedDB work (the queue, the local
+ * data cache), never for one a fetch can raise: a cancelled fetch is AbortError too.
+ */
+export function isQueueStorageFailure(err: unknown): boolean {
+  if (isStorageError(err)) return true
+  const name = typeof err === 'object' && err !== null ? (err as { name?: unknown }).name : undefined
+  return name === 'AbortError'
+}
+
 /** Helper: returns true if an error looks like a network/offline error */
 export function isOfflineError(err: unknown): boolean {
   // A queue refusal is never "offline": treating it so would hide a failed save.
   if (err instanceof OfflineQueueRefusedError) return false
+  // Neither is storage that refused a write (a full disk): while offline it would otherwise read
+  // as "offline", and the change it lost would be taken for queued.
+  if (isStorageError(err)) return false
   if (!navigator.onLine) return true
   if (err instanceof TypeError && err.message.includes('fetch')) return true
   if (err instanceof DOMException && err.name === 'NetworkError') return true

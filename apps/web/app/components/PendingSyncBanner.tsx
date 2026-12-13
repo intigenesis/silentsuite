@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useState, useEffect } from 'react'
+import { useCallback, useState, useEffect, useId } from 'react'
 import { useTranslations } from 'next-intl'
 import { AlertTriangle, CloudOff, RefreshCw, Trash2 } from 'lucide-react'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -24,6 +24,8 @@ import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch
 import { captureAndroidNotesAccess, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { discardChangedKeptChanges, discardUnreadableKeptChanges, useKeptChangesStore } from '@/app/lib/kept-changes'
+import { logger } from '@/app/lib/logger'
+import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 
 type HeldReason = NonNullable<QueueEntry['held']>
 
@@ -77,6 +79,13 @@ export function PendingSyncBanner() {
   const notices = isAndroidBundle && !notesVisible ? allNotices.filter(notice => notice.collectionType !== 'notes') : allNotices
   const [noticeReads, setNoticeReads] = useState(0)
   const rereadNotices = useCallback(() => setNoticeReads((count) => count + 1), [])
+  // The account whose held records could not be read, or whose last row action did not finish
+  // (a full disk): each is said here rather than shown as an empty list or a click that did nothing.
+  const [unlistedFor, setUnlistedFor] = useState<string | null>(null)
+  const [actionFailedFor, setActionFailedFor] = useState<string | null>(null)
+  const unlisted = !!accountFingerprint && unlistedFor === accountFingerprint
+  const unlistedTextId = useId()
+  const actionFailed = !!accountFingerprint && actionFailedFor === accountFingerprint
 
   // Held and legacy records of this account, read again on every queue change.
   useEffect(() => {
@@ -89,6 +98,7 @@ export function PendingSyncBanner() {
     const read = () => {
       getAll(guard).then((entries) => {
         if (cancelled) return
+        setUnlistedFor(null)
         setNotices(entries
           .filter((entry) => (entry.sealed && entry.held) || isLegacyEntry(entry))
           .map((entry) => ({
@@ -100,8 +110,12 @@ export function PendingSyncBanner() {
             held: entry.sealed ? entry.held : undefined,
             legacy: isLegacyEntry(entry),
           })))
-      }).catch(() => {
-        if (!cancelled) setNotices([])
+      }).catch((err) => {
+        if (cancelled) return
+        setNotices([])
+        if (err instanceof AccountBoundaryChangedError) return
+        logger.warn('[pending-sync] Held changes could not be read', getSafeErrorDetails(err))
+        setUnlistedFor(guard.accountFingerprint)
       })
     }
     read()
@@ -135,8 +149,15 @@ export function PendingSyncBanner() {
     }
   }, [pendingCount, account, accountFingerprint])
 
+  // A row action that did not finish is said only while something is listed to try again on.
+  const nothingListed = pendingCount === 0 && failedCount === 0 && notices.length === 0 && !unreadableKept && !changedKept
+  // An action that fails after the list emptied is cleared too, so it cannot come back with a later change.
+  useEffect(() => {
+    if (nothingListed && actionFailedFor !== null) setActionFailedFor(null)
+  }, [nothingListed, actionFailedFor])
+
   // A held or legacy record is listed even when nothing is pending or failed.
-  if (pendingCount === 0 && failedCount === 0 && notices.length === 0 && !unreadableKept && !changedKept) return null
+  if (nothingListed && !unlisted) return null
 
   const isQueueNearLimit = pendingCount >= MAX_QUEUE_SIZE
   // Row actions are bound to the account as rendered; a later account makes them no-ops.
@@ -153,13 +174,21 @@ export function PendingSyncBanner() {
     return title || (fallback && t(fallback))
   }
 
+  /** A row action that did not finish (a full disk) is said; one for an account that ended is not. */
+  const actionDidNotFinish = (accountOfAction: string, err: unknown) => {
+    if (err instanceof AccountBoundaryChangedError) return
+    logger.warn('[pending-sync] A pending-changes action did not finish', getSafeErrorDetails(err))
+    setActionFailedFor(accountOfAction)
+  }
+
   /** Asserts the captured account, runs one queue action, then always reads the list again. */
   const runNoticeAction = async (guard: OfflineQueueAccountGuard, action: () => Promise<void>) => {
     try {
       assertCurrentAccountEpoch(guard.accountEpoch)
       await action()
+      setActionFailedFor(null)
     } catch (err) {
-      if (!(err instanceof AccountBoundaryChangedError)) throw err
+      actionDidNotFinish(guard.accountFingerprint, err)
     } finally {
       rereadNotices()
     }
@@ -194,22 +223,32 @@ export function PendingSyncBanner() {
       if (isOnline) {
         await replayOfflineQueue()
       }
+      setActionFailedFor(null)
     } catch (err) {
-      if (err instanceof AccountBoundaryChangedError) return
-      throw err
+      actionDidNotFinish(accountFingerprint, err)
+    }
+  }
+
+  /** Discards the kept changes a row lists; one that does not finish (a full disk) is said. */
+  const runKeptDiscard = async (fingerprint: string, discard: (fingerprint: string) => Promise<void>) => {
+    try {
+      await discard(fingerprint)
+      setActionFailedFor(null)
+    } catch (err) {
+      actionDidNotFinish(fingerprint, err)
     }
   }
 
   // Only the kept changes listed go; they never opened, so nothing was read from them.
-  const handleDiscardKept = (fingerprint: string) => discardUnreadableKeptChanges(fingerprint)
+  const handleDiscardKept = (fingerprint: string) => runKeptDiscard(fingerprint, discardUnreadableKeptChanges)
 
   const handleDiscardFailed = async () => {
     if (!account || !accountFingerprint) return
     try {
       await clearFailed({ accountEpoch: getAccountEpoch(), accountFingerprint })
+      setActionFailedFor(null)
     } catch (err) {
-      if (err instanceof AccountBoundaryChangedError) return
-      throw err
+      actionDidNotFinish(accountFingerprint, err)
     }
   }
 
@@ -259,6 +298,28 @@ export function PendingSyncBanner() {
           </div>
         )}
       </div>
+      )}
+
+      {actionFailed && !nothingListed && (
+        <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-800 dark:text-red-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+          <span>{t('queueActionFailed')}</span>
+        </div>
+      )}
+
+      {unlisted && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span id={unlistedTextId} className="flex-1">{t('heldUnlisted')}</span>
+          <button
+            onClick={rereadNotices}
+            aria-describedby={unlistedTextId}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
+          >
+            <RefreshCw className="h-3 w-3" />
+            {t('retry')}
+          </button>
+        </div>
       )}
 
       {/* Held and legacy records (#744 §12): each action is bound to its record and the rendered account. */}
@@ -328,7 +389,7 @@ export function PendingSyncBanner() {
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span className="flex-1">{t('keptChanged', { count: changedKept.summary.count })}</span>
           <button
-            onClick={() => void discardChangedKeptChanges(changedKept.accountFingerprint)}
+            onClick={() => void runKeptDiscard(changedKept.accountFingerprint, discardChangedKeptChanges)}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-800 transition-colors hover:bg-red-500/20 dark:text-red-400"
           >
             <Trash2 className="h-3 w-3" />

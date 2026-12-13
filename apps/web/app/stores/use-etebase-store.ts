@@ -35,6 +35,7 @@ import {
   insertIfNoOutstanding,
   isLegacyEntry,
   isOfflineError,
+  isQueueStorageFailure,
   readOutstanding,
   reopenAfterSessionEnd,
   replaceStub,
@@ -1274,18 +1275,21 @@ async function updateNoteAtCapturedBase(
   let proving = false
   let standIn = false
   const admitOffline = async (): Promise<'queued' | false> => {
+    let storageFailed = false
     const queued = await queueOfflineUpdate(
       'notes',
       itemUid,
       collection?.uid ?? knownCollectionUid,
       content,
       meta,
-      { ...options, admissionRevision },
+      { ...options, admissionRevision, onStorageFailure: () => { storageFailed = true } },
       offlineQueueGuard,
       accountEpoch,
       get,
     )
-    return queued === 'queued' ? 'queued' : refuse()
+    // Storage that did not take the text (a full disk) is a failed save, not a refusal: the
+    // editor says "Not saved" and tries again, and no conflict is named.
+    return queued === 'queued' ? 'queued' : storageFailed ? false : refuse()
   }
   // Outstanding custody comes first (§7 step 2): no dispatch or admission runs
   // while this note has queued work, except a proved descendant of its stub.
@@ -1295,7 +1299,10 @@ async function updateNoteAtCapturedBase(
     assertGuard()
   } catch (err) {
     if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
-    return refuse()
+    // A queue that cannot be read (a full disk, a closed connection) fails the save: it proves
+    // nothing about the note, so the editor says "Not saved" and tries again, naming no conflict.
+    logger.warn('[etebase-store] Note custody read failed', getSafeErrorDetails(err))
+    return false
   }
   // The note's own refused text, held as a v2 record (#1113 D1), is not queued work:
   // it never replays on its own, so the save goes on and an accepted one deletes it.
@@ -1319,7 +1326,7 @@ async function updateNoteAtCapturedBase(
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
       logger.warn('[etebase-store] Sealed note succession failed', getSafeErrorDetails(err))
-      return refuse()
+      return isQueueStorageFailure(err) ? false : refuse()
     }
   }
   // No notebook object in memory (reload while offline): only checked admission is possible.
@@ -1880,7 +1887,16 @@ async function clearMembersConditionally(
   const periods = new Map<string, number | undefined>()
   for (const member of members) {
     assertGuard()
-    const outstanding = await readOutstanding({ collectionType: type, itemUid: member.uid }, guard)
+    let outstanding: QueueEntry[]
+    try {
+      outstanding = await readOutstanding({ collectionType: type, itemUid: member.uid }, guard)
+    } catch (err) {
+      if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return 0
+      // Unknown whether this device owes work on it (a full disk): it is not deleted.
+      logger.warn('[etebase-store] Clear could not read queued work for a member', getSafeErrorDetails(err))
+      protectedCount += 1
+      continue
+    }
     assertGuard()
     let isProtected = outstanding.length > 0 || !knownRevision(member.revision)
     if (!isProtected && noteStore) {
@@ -1908,10 +1924,19 @@ async function clearMembersConditionally(
         protectedCount += 1
         continue
       }
-      const inserted = await insertIfNoOutstanding(
-        { type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid: member.uid, expectedEtag: member.revision },
-        guard,
-      )
+      let inserted: boolean
+      try {
+        inserted = await insertIfNoOutstanding(
+          { type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid: member.uid, expectedEtag: member.revision },
+          guard,
+        )
+      } catch (queueErr) {
+        if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return 0
+        // The queue did not take the delete (a full disk): the member stays, counted as not deleted.
+        logger.warn('[etebase-store] Clear could not queue a member delete', getSafeErrorDetails(queueErr))
+        protectedCount += 1
+        continue
+      }
       assertGuard()
       if (inserted) removed.push(member.uid)
       else protectedCount += 1
@@ -2396,6 +2421,8 @@ async function queueOfflineUpdate(
     sealIntent?: SealIntent
     base?: SealedEditingBase
     admissionRevision?: string | null
+    /** Called when storage refused the queue write (a full disk), as opposed to a refusal. */
+    onStorageFailure?: () => void
   } | undefined,
   offlineQueueGuard: OfflineQueueAccountGuard,
   accountEpoch: number,
@@ -2442,6 +2469,7 @@ async function queueOfflineUpdate(
   } catch (queueErr) {
     if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return false
     console.error('[etebase-store] Failed to enqueue update', getSafeErrorDetails(queueErr))
+    if (isQueueStorageFailure(queueErr)) options?.onStorageFailure?.()
     if (!options?.suppressErrorToast) {
       showErrorToast(`Failed to save ${itemSaveNoun(type)} for offline sync. Please try again.`)
     }
@@ -2634,7 +2662,17 @@ async function hydrateListStores(
   requestBirthdayReconcile(accountEpoch)
 }
 
-async function removeItemsFromDomainStore(type: CollectionTypeKey, collectionUid: string, itemUids?: string[], accountEpoch?: number): Promise<number> {
+/**
+ * Removes items of a collection from its domain store: those `itemUids` names, or every item of the
+ * collection but those `keep` names.
+ */
+async function removeItemsFromDomainStore(
+  type: CollectionTypeKey,
+  collectionUid: string,
+  itemUids?: string[],
+  accountEpoch?: number,
+  keep?: ReadonlySet<string>,
+): Promise<number> {
   if (type === 'preferences') return 0
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
 
@@ -2648,13 +2686,13 @@ async function removeItemsFromDomainStore(type: CollectionTypeKey, collectionUid
       const events = state.events.filter((event) => {
         const shouldRemove = itemUidSet
           ? itemUidSet.has(event.id)
-          : (event.calendarId ?? 'default') === collectionUid
+          : (event.calendarId ?? 'default') === collectionUid && !keep?.has(event.id)
         if (shouldRemove) removed++
         return !shouldRemove
       })
       const selectedEventId = state.selectedEventId && (itemUidSet
         ? itemUidSet.has(state.selectedEventId)
-        : state.events.some((event) => event.id === state.selectedEventId && (event.calendarId ?? 'default') === collectionUid))
+        : !keep?.has(state.selectedEventId) && state.events.some((event) => event.id === state.selectedEventId && (event.calendarId ?? 'default') === collectionUid))
         ? null
         : state.selectedEventId
       return { events, selectedEventId }
@@ -2669,7 +2707,7 @@ async function removeItemsFromDomainStore(type: CollectionTypeKey, collectionUid
       tasks: state.tasks.filter((task) => {
         const shouldRemove = itemUidSet
           ? itemUidSet.has(task.id)
-          : (task.listId ?? 'default') === collectionUid
+          : (task.listId ?? 'default') === collectionUid && !keep?.has(task.id)
         if (shouldRemove) removed++
         return !shouldRemove
       }),
@@ -2688,7 +2726,7 @@ async function removeItemsFromDomainStore(type: CollectionTypeKey, collectionUid
         const owned = hasUnsavedNoteText(note.id) || isNoteSaveClosing(note.id) || Boolean(getNoteObligation(note.id))
         const shouldRemove = !owned && (itemUidSet
           ? itemUidSet.has(note.id)
-          : (note.notebookId ?? 'default') === collectionUid)
+          : (note.notebookId ?? 'default') === collectionUid && !keep?.has(note.id))
         if (shouldRemove) removed++
         return !shouldRemove
       }),
@@ -2705,7 +2743,7 @@ async function removeItemsFromDomainStore(type: CollectionTypeKey, collectionUid
       const owned = Boolean(state.contactSaveStates?.[contact.id]) || hasContactFieldDraft(contact.id)
       const shouldRemove = !owned && (itemUidSet
         ? itemUidSet.has(contact.id)
-        : (contact.listId ?? 'default') === collectionUid)
+        : (contact.listId ?? 'default') === collectionUid && !keep?.has(contact.id))
       if (shouldRemove) removed++
       return !shouldRemove
     }),
@@ -2781,6 +2819,17 @@ async function removeQueuedMutationsForCollection(
     logger.warn(`[etebase-store] Failed to prune queued mutations for ${type}/${collectionUid}`, err)
     return 0
   }
+}
+
+/**
+ * A copy of a cached Etebase item for a delete: the SDK's `delete()` marks the item itself deleted,
+ * so a delete that fails would leave the cached item marked, and the next edit of a row shown again
+ * would delete it on the server. `deleteItemIfUnchanged` deletes a clone the same way. A test
+ * double without `_clone` passes as it is.
+ */
+function cloneForDelete<T>(item: T): T {
+  const clonable = item as { _clone?: () => T }
+  return typeof clonable?._clone === 'function' ? clonable._clone() : item
 }
 
 function collectionItemNoun(type: CollectionTypeKey): string {
@@ -4419,7 +4468,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
       for (let i = 0; i < itemEntries.length; i += BATCH_SIZE) {
         const batchEntries = itemEntries.slice(i, i + BATCH_SIZE)
-        const batchItems = batchEntries.map(({ item }) => item)
+        // Copies: a batch that fails leaves the cached items as they were.
+        const batchItems = batchEntries.map(({ item }) => cloneForDelete(item))
         for (const item of batchItems) item.delete()
         assertCurrentAccountEpoch(accountEpoch)
         await itemManager.batch(batchItems)
@@ -4439,15 +4489,31 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           assertCurrentAccountEpoch(accountEpoch)
           await removeQueuedMutationsForCollection(type, collection.uid, false, accountEpoch, accountFingerprint)
           const alreadyDeleted = new Set(successfulUids)
+          const queuedUids: string[] = []
           for (const { uid } of itemEntries) {
             if (alreadyDeleted.has(uid)) continue
             try {
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
               await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid: uid }, offlineQueueGuard)
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+              queuedUids.push(uid)
             } catch (queueErr) {
               if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return 0
               console.error('[etebase-store] Failed to enqueue collection item delete', getSafeErrorDetails(queueErr))
+              // The queue did not take this delete (a full disk): a server item not deleted or queued
+              // stays shown. Items made offline go as on a clear that finishes: their queued creates
+              // were removed above.
+              const gone = [...successfulUids, ...queuedUids]
+              const kept = new Set(itemEntries.map((entry) => entry.uid).filter((uid) => !gone.includes(uid)))
+              removeCachedItems(gone)
+              const removedLocal = await removeItemsFromDomainStore(type, collection.uid, undefined, accountEpoch, kept)
+              assertCurrentAccountEpoch(accountEpoch)
+              if (removedLocal > 0) {
+                showErrorToast(`Deleted ${removedLocal} of ${removedLocal + kept.size} ${collectionItemNoun(type)}. Please try again to delete the rest.`)
+              } else {
+                showErrorToast(`Failed to delete ${collectionItemNoun(type)}. Please try again.`)
+              }
+              return 0
             }
           }
           removeCachedItems(itemEntries.map(({ uid }) => uid))
@@ -5623,6 +5689,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         } catch (queueErr) {
           if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return false
           console.error('[etebase-store] Failed to admit a conditional delete', getSafeErrorDetails(queueErr))
+          // The queue did not take the delete (a full disk): the item stays, and that is said.
+          showErrorToast(`Failed to delete ${itemSaveNoun(type)} for offline sync. Please try again.`)
           return false
         }
       }
@@ -5676,7 +5744,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     try {
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-      await core.deleteItem(account, collection, item)
+      await core.deleteItem(account, collection, cloneForDelete(item))
       assertCurrentAccountEpoch(accountEpoch)
       const newCache = new Map(get().itemCache)
       const newTypeMap = new Map(get().itemTypeMap)

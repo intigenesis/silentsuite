@@ -286,7 +286,7 @@ async function syncEventToEtebase(
     }
   } catch (err) {
     try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
-    const { enqueue, isOfflineError } = await import('@/app/lib/offline-queue')
+    const { enqueue, isOfflineError, isQueueStorageFailure } = await import('@/app/lib/offline-queue')
     if (!isOfflineError(err)) {
       showErrorToast('Failed to save event. Please try again.')
     } else if (mode === 'update' && content) {
@@ -311,7 +311,12 @@ async function syncEventToEtebase(
           assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
         } catch (queueError) {
           if (isOfflineQueueBoundaryCancellation(queueError)) return null
-          throw queueError
+          if (!isQueueStorageFailure(queueError)) throw queueError
+          // The queue did not take the move (a full disk): said, as for a send that failed.
+          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
+          console.error('[calendar-store] Failed to queue event move', getSafeErrorDetails(queueError))
+          showErrorToast('Failed to save event. Please try again.')
+          return null
         }
       }
     }
@@ -510,6 +515,17 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     assertUserWritableCalendar(eventToDelete?.calendarId)
     // Optimistic update
     set((state) => ({ events: state.events.filter((e) => e.id !== id) }))
+    // A delete that did not happen (a full disk, a server error) shows the event again, under the
+    // id the delete was for once a pending create finished.
+    const showEventAgain = (shownId: string) => {
+      if (eventToDelete) set((state) => (state.events.some((e) => e.id === shownId) ? state : { events: [...state.events, { ...eventToDelete, id: shownId }] }))
+    }
+    // The queue did not take the delete: the event stays and the failure is said.
+    const keepEvent = (queueError: unknown, shownId: string) => {
+      console.error('[calendar-store] Failed to queue event deletion', getSafeErrorDetails(queueError))
+      showEventAgain(shownId)
+      showErrorToast('Failed to delete event. Please try again.')
+    }
 
     // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
     const accountEpoch = getAccountEpoch()
@@ -524,7 +540,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       const itemInCache = etebase.itemCache.has(targetId)
       if (itemInCache) {
         try {
-          await etebase.deleteItem('calendar', targetId)
+          // Neither sent nor queued; deleteItem has said why.
+          if (await etebase.deleteItem('calendar', targetId) === false) {
+            try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return }
+            showEventAgain(targetId)
+          }
         } catch (err) {
           // If the error is a network/offline error, enqueue for later replay.
           // Non-offline errors are logged and the optimistic removal stands.
@@ -552,7 +572,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
         } catch (queueError) {
           if (isOfflineQueueBoundaryCancellation(queueError)) return
-          throw queueError
+          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return }
+          keepEvent(queueError, id)
         }
       }
     }
@@ -844,6 +865,16 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       case 'all': {
         // Delete the master event entirely
         set({ events: events.filter((e) => e.id !== id) })
+        // A delete that did not happen (a full disk, a server error) shows the series again.
+        const showSeriesAgain = (shownId: string) => {
+          set((state) => (state.events.some((e) => e.id === shownId) ? state : { events: [...state.events, { ...master, id: shownId }] }))
+        }
+        // The queue did not take the delete: the series stays and the failure is said.
+        const keepSeries = (queueError: unknown, shownId: string) => {
+          console.error('[calendar-store] Failed to queue recurring event deletion', getSafeErrorDetails(queueError))
+          showSeriesAgain(shownId)
+          showErrorToast('Failed to delete event. Please try again.')
+        }
 
         // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
         const accountEpoch = getAccountEpoch()
@@ -858,7 +889,11 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           const itemInCache = etebase.itemCache.has(targetId)
           if (itemInCache) {
             try {
-              await etebase.deleteItem('calendar', targetId)
+              // Neither sent nor queued; deleteItem has said why.
+              if (await etebase.deleteItem('calendar', targetId) === false) {
+                try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
+                showSeriesAgain(targetId)
+              }
             } catch (err) {
               const { isOfflineError, enqueue } = await import('@/app/lib/offline-queue')
               try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
@@ -883,7 +918,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
               assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
             } catch (queueError) {
               if (isOfflineQueueBoundaryCancellation(queueError)) break
-              throw queueError
+              try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
+              keepSeries(queueError, id)
             }
           }
         }

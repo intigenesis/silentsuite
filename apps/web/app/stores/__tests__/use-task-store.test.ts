@@ -10,6 +10,7 @@ import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { _setEncryptedQueuePersistenceAvailableForTests, getAll, replay } from '@/app/lib/offline-queue'
 import { TEST_FINGERPRINT, bumpEpochWhenQueuePutRuns, enqueueCreateFromStore, expectOwnedQueueEntry, expectQuietQueueCommitCancellation, queueGuard, replayOwnedEntry, resetRealOfflineQueue } from './offline-queue-store-test-utils'
 import { EtebaseRequest, ReferenceServer, makeSavedNote } from './web744-sdk-fixture'
+import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
 
 // Set before any module reads it; restored after the file.
 const onLineDescriptor = vi.hoisted(() => {
@@ -456,6 +457,68 @@ describe('useTaskStore', () => {
         () => expect(useTaskStore.getState().tasks).toEqual([]),
         toastMock,
       )
+    })
+
+    it('keeps a task created offline and says the delete failed when its queued delete does not commit on a full disk', async () => {
+      useTaskStore.setState({ tasks: [queuedTask()] })
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
+      try {
+        await expect(useTaskStore.getState().deleteTask('temp-task')).resolves.toBe(false)
+      } finally {
+        failure.restore()
+        errorSpy.mockRestore()
+      }
+
+      expect(failure.log).toHaveLength(1)
+      expect(failure.log[0]!.transactionErrorName).toBe('QuotaExceededError')
+      expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(['temp-task'])
+      expect(toastMock.showErrorToast).toHaveBeenCalledExactlyOnceWith('Failed to delete task. Please try again.')
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it.each([
+      ['an edit', () => useTaskStore.getState().updateTask('temp-task', { title: 'Renamed' }), false],
+      ['a completion toggle', () => useTaskStore.getState().toggleComplete('temp-task'), undefined],
+    ] as const)('says %s of a task created offline was not saved when its queued update does not commit on a full disk', async (_change, change, settled) => {
+      useTaskStore.setState({ tasks: [queuedTask()] })
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
+      try {
+        await expect(change()).resolves.toBe(settled)
+      } finally {
+        failure.restore()
+        errorSpy.mockRestore()
+      }
+
+      expect(failure.log).toHaveLength(1)
+      expect(failure.log[0]!.transactionErrorName).toBe('QuotaExceededError')
+      expect(toastMock.showErrorToast).toHaveBeenCalledExactlyOnceWith('Failed to save task. Please try again.')
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it('shows a synced task again when deleteItem reports it was not deleted', async () => {
+      const { deleteItem } = acknowledgedAccount()
+      deleteItem.mockResolvedValue(false as never)
+      useEtebaseStore.setState({ itemCache: new Map([['remote-task', {}]]) } as any)
+      useTaskStore.setState({ tasks: [{ ...queuedTask('remote-task') }] })
+
+      await expect(useTaskStore.getState().deleteTask('remote-task')).resolves.toBe(false)
+
+      expect(deleteItem).toHaveBeenCalledExactlyOnceWith('tasks', 'remote-task')
+      expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(['remote-task'])
+    })
+
+    it('leaves a synced task gone when the account changed while its delete ran', async () => {
+      const { deleteItem } = acknowledgedAccount()
+      deleteItem.mockImplementation(async () => { bumpAccountEpoch(); return false as never })
+      useEtebaseStore.setState({ itemCache: new Map([['remote-task', {}]]) } as any)
+      useTaskStore.setState({ tasks: [{ ...queuedTask('remote-task') }] })
+
+      await useTaskStore.getState().deleteTask('remote-task')
+
+      expect(deleteItem).toHaveBeenCalledOnce()
+      expect(useTaskStore.getState().tasks).toEqual([])
     })
   })
 })

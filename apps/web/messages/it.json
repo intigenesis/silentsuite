@@ -774,6 +774,8 @@
     "heldBaseChanged": "Non salvata sul server: questo elemento è stato modificato altrove dopo la tua modifica, quindi non è stato sovrascritto. La tua modifica è conservata su questo dispositivo.",
     "keptChanged": "{count, plural, one {# modifica conservata al termine di una sessione non verrà inviata: il suo elemento è stato modificato o eliminato sul server nel frattempo.} other {# modifiche conservate al termine di una sessione non verranno inviate: i loro elementi sono stati modificati o eliminati sul server nel frattempo.}}",
     "keptUnreadable": "{count, plural, one {# modifica conservata al termine di una sessione non è leggibile su questo dispositivo e non verrà inviata.} other {# modifiche conservate al termine di una sessione non sono leggibili su questo dispositivo e non verranno inviate.}}",
+    "queueActionFailed": "L'operazione non è stata completata. Ciò che è elencato qui è ancora su questo dispositivo. Riprova.",
+    "heldUnlisted": "L'elenco delle modifiche in attesa su questo dispositivo non può essere letto al momento. Non è stato rimosso nulla.",
     "fallbackNote": "Nota",
     "fallbackContact": "Contatto",
     "staleQueue": "Alcune modifiche sono in sospeso da oltre 24 ore. Controlla la connessione a Internet.",

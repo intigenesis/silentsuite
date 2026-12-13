@@ -211,6 +211,35 @@ describe('useSyncStore', () => {
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith(getAccountEpoch()))
   })
 
+  it('still runs the sync cycle on reconnect when the offline queue cannot be read (full disk)', async () => {
+    // The store's own actions, wrapped so their calls and outcomes can be read; both run for real.
+    const { replayOfflineQueue, simulateSyncCycle } = useSyncStore.getState()
+    const replaySpy = vi.fn(replayOfflineQueue)
+    const syncSpy = vi.fn(simulateSyncCycle)
+    useSyncStore.setState({ replayOfflineQueue: replaySpy, simulateSyncCycle: syncSpy })
+    onTestFinished(() => useSyncStore.setState({ replayOfflineQueue, simulateSyncCycle }))
+    // The handler the store registers for the browser's online event, so its own promise can be read.
+    const addListener = vi.spyOn(window, 'addEventListener')
+    onTestFinished(useSyncStore.getState().initializeSync())
+    const onOnline = addListener.mock.calls.find(([type]) => type === 'online')?.[1] as ((event: Event) => Promise<void>) | undefined
+    addListener.mockRestore()
+    expect(onOnline).toBeTypeOf('function')
+    await flushPromises()
+    // The queue read the replay starts with fails on storage (the queue module is mocked in this file).
+    const storageError = new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    vi.mocked(getPendingCount).mockRejectedValueOnce(storageError)
+    useSyncStore.getState().setOnline(false)
+
+    await expect(onOnline!(new Event('online'))).resolves.toBeUndefined()
+
+    expect(replaySpy.mock.settledResults).toEqual([{ type: 'rejected', value: storageError }])
+    expect(syncSpy).toHaveBeenCalledOnce()
+    expect(useSyncStore.getState().isOnline).toBe(true)
+    // The sync cycle runs to its end, so it cannot reach into the next case.
+    await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('synced'))
+    await flushPromises()
+  })
+
   it('keeps a failed engine poll visible after successful full domain refreshes', async () => {
     activityOutcome.mockClear()
     const previous = new Date('2026-01-01T00:00:00Z')

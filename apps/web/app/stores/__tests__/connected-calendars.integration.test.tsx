@@ -20,6 +20,7 @@ import { useCalendarStore } from '../use-calendar-store'
 import { useSyncStore } from '../use-sync-store'
 import { useConnectedCalendars, resetConnectedCalendars, refreshConnectedCalendars, resolveConnectedConflict } from '../connected-calendars'
 import { EtebaseRequest, ReferenceServer, makeSavedNote, respond, queueGuard, FINGERPRINT } from './web744-sdk-fixture'
+import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
 
 // Schedule-X needs browser layout. The workspace, search, dialog and stores run normally.
 vi.mock('@/app/(app)/calendar/components/CalendarGrid', () => ({ CalendarGrid: () => null }))
@@ -313,4 +314,20 @@ it('retains the encrypted draft when the collection changes after replay has che
   expect((await getAll(queueGuard()))[0]?.tempId).toBe(entry!.tempId)
   expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
   expect((await readReplicaRecord(header, await im.fetch(entry!.tempId)))?.body).toMatchObject({ state: 'queued' })
+})
+
+it.each(['QuotaExceededError', 'AbortError'])('says the encrypted draft was not saved when its queue write fails on storage (%s)', async (errorName) => {
+  const { opened } = await discover()
+  const failure = failCommits(errorName, { storeName: 'mutations' })
+  try {
+    await expect(native().updateEvent(opened.id, { title: 'Draft on a full disk' }, opened))
+      .rejects.toThrow('Could not save an encrypted draft. Check pending changes and retry.')
+  } finally {
+    failure.restore()
+  }
+  expect(failure.log).toHaveLength(1)
+  expect(failure.log[0]!.transactionErrorName).toBe(errorName)
+  expect(read().events[0]?.title).toBe(opened.title)
+  expect(read().proposals.filter(p => p.local)).toEqual([])
+  expect(await getAll(queueGuard())).toEqual([])
 })

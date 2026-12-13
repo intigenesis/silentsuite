@@ -439,6 +439,28 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
     )
   })
 
+  it('sets restoreBlocked and says so when the session read fails on storage while offline, and preserves the session', async () => {
+    // The real classifier: offline, a storage error is still a storage error, as it is online.
+    const actual = await vi.importActual<typeof import('@/app/lib/offline-queue')>('@/app/lib/offline-queue')
+    offlineQueueMock.isOfflineError.mockImplementation(actual.isOfflineError)
+    onTestFinished(() => { offlineQueueMock.isOfflineError.mockImplementation(() => false) })
+    const onLine = Object.getOwnPropertyDescriptor(window.navigator, 'onLine')
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => false })
+    onTestFinished(() => {
+      if (onLine) Object.defineProperty(window.navigator, 'onLine', onLine)
+      else delete (window.navigator as { onLine?: boolean }).onLine
+    })
+    const { secureGet, secureRemove } = await getSecureStorage()
+    vi.mocked(secureGet).mockRejectedValueOnce(new DOMException('The read failed', 'UnknownError'))
+
+    await useEtebaseStore.getState().initialize()
+
+    expect(window.navigator.onLine).toBe(false)
+    expect(useEtebaseStore.getState().restoreBlocked).toBe(true)
+    expect(vi.mocked(secureRemove)).not.toHaveBeenCalled()
+    expect(toastStoreMock.showErrorToast).toHaveBeenCalledWith('Failed to restore session. Please try signing in again.')
+  })
+
   it('does NOT set restoreBlocked on an offline restore error, and shows no toast', async () => {
     const { secureGet } = await getSecureStorage()
     vi.mocked(secureGet).mockResolvedValueOnce('raw-session')

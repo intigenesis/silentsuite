@@ -55,7 +55,7 @@ It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desk
 
 ### Will offline edits sync when I reconnect?
 
-Yes. The web app works offline: encrypted changes queue while you are offline and sync when you reconnect. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them.
+Yes. The web app works offline: encrypted changes queue while you are offline and sync when you reconnect. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them.
 
 For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Creating a note, moving one, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
 
