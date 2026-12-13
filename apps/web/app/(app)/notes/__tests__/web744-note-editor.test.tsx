@@ -78,7 +78,9 @@ vi.mock('../MarkdownEditor', () => ({
 }))
 
 import NotesPage from '../page'
-import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, replay } from '@/app/lib/offline-queue'
+import { OfflineToast } from '@/app/components/OfflineToast'
+import { useSyncStore } from '@/app/stores/use-sync-store'
+import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, remove, replay } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { _resetDeletedNotebooksForTests, useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -121,12 +123,14 @@ function ui() {
   return within(document.body)
 }
 
-function renderNotesPage({ strict = false } = {}) {
+function renderNotesPage({ strict = false, withToast = false } = {}) {
   const container = document.body.appendChild(document.createElement('div'))
   const root = harness.createRoot(container)
   const page = (
     <NextIntlClientProvider locale="en" messages={messages}>
       <NotesPage />
+      {/* The shared toast, as the app shell mounts it beside every page. */}
+      {withToast && <OfflineToast />}
     </NextIntlClientProvider>
   )
   act(() => {
@@ -594,7 +598,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       .toEqual([1, 2, 'Queued second 744', item.etag, 1])
 
     expect(successor?.base?.digest).toBe(firstPayload?.base?.digest)
-    expect(saveStatus()).toHaveTextContent('Saved')
+    expect(saveStatus().textContent).toBe('Saved on this device. Waiting to sync.')
     server.offline = false
     const guard = queueGuard()
     await replay((queued, checkpoint) => useEtebaseStore.getState().replayQueuedMutation(queued, guard, checkpoint), guard)
@@ -1089,7 +1093,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       hideTab()
       await settle()
 
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
       expect(await getAll(queueGuard())).toEqual([])
       expect(beforeUnloadPrevented()).toBe(false)
     })
@@ -1241,7 +1245,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       hideTab()
       await settle()
 
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
       expect(await serverTitle(account, collection, item.uid)).toBe(DRAFT_TITLE)
       expect(await getAll(queueGuard())).toEqual([])
     })
@@ -1395,7 +1399,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       const copies = await serverCopies(account, collection)
       expect(copies).toHaveLength(1)
       expect(new TextDecoder().decode(await copies[0].getContent())).toBe('TYPED AFTER LOST COPY 1113')
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
     })
 
     it('confirms a copy that landed and changed elsewhere without overwriting it', async () => {
@@ -1708,7 +1712,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       hideTab()
       await settle()
 
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
       const fresh = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
       expect(fresh.getMeta()).toMatchObject({ name: 'After the newer version 1113', color: '#123456' })
       expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
@@ -2147,6 +2151,409 @@ describe('#744 the rendered note editor saves only through its captured base', (
 
       expect([titleBox().value, bodyBox().value]).toEqual([SAVED_TITLE, PEER_BODY])
       expect(storedNote(item.uid)).toMatchObject({ content: PEER_BODY, revision: peerItem.etag })
+    })
+  })
+
+  describe('an edit queued on this device', () => {
+    const QUEUED_TITLE = 'Queued on this device 278'
+    const OFFLINE_LABEL = 'Saved on this device. Waiting for a connection.'
+    const ONLINE_LABEL = 'Saved on this device. Waiting to sync.'
+    const TOAST = 'Saved offline, will sync when connected'
+
+    const queuedRow = () => ui().getByRole('button', { name: new RegExp(`^(${BASE_TITLE}|${QUEUED_TITLE})`) })
+    const otherRow = () => ui().getByRole('button', { name: new RegExp(OTHER_TITLE) })
+    const label = () => saveStatus().textContent
+    const announced = () => ui().getByTestId('note-save-announcement').textContent
+    const isCollectionRead = (collection: any) => (method: string, path: string) => method === 'get' && path.endsWith(`collection/${collection.uid}`)
+
+    afterEach(() => {
+      act(() => useSyncStore.setState({ isOnline: true }))
+    })
+
+    /** The connection drops: the browser says so, and the server cannot be reached. */
+    function goOffline() {
+      act(() => useSyncStore.setState({ isOnline: false }))
+      server.offline = true
+    }
+
+    /** As the sync handler does: lists the notebook from the server and hands the rows to the note store. */
+    async function syncNotes(collection: any) {
+      const core = await import('@silentsuite/core')
+      await useEtebaseStore.getState().refreshCollection('notes', collection.uid)
+      const items = await useEtebaseStore.getState().fetchAllItems('notes')
+      const rows = items.map((item) => ({ ...core.noteFromEtebaseItem(item.uid, item.content, item.meta, item.collectionUid), revision: item.revision }))
+      act(() => useNoteStore.getState().syncFromRemote(rows))
+    }
+
+    async function queuedEntries() {
+      return (await getAll(queueGuard())).map((entry) => `${entry.type}:${entry.itemUid}${entry.held ? `:held ${entry.held}` : ''}`)
+    }
+
+    /** Writes one queue record straight into IndexedDB, as an older version of the app could have. */
+    async function putRawQueueRecord(record: Record<string, unknown>) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('silentsuite-offline-queue')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('mutations', 'readwrite')
+          tx.objectStore('mutations').put(record)
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+        })
+      } finally {
+        db.close()
+      }
+    }
+
+    /** Marks the note's queue record held as another tab's replay would, writing IndexedDB directly. */
+    async function holdInAnotherTab(itemUid: string) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('silentsuite-offline-queue')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('mutations', 'readwrite')
+          const store = tx.objectStore('mutations')
+          const all = store.getAll()
+          all.onsuccess = () => {
+            for (const record of all.result) if (record.itemUid === itemUid) store.put({ ...record, held: 'base-changed' })
+          }
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+        })
+      } finally {
+        db.close()
+      }
+    }
+
+    async function replayQueue() {
+      const guard = queueGuard()
+      await replay((queued, checkpoint) => useEtebaseStore.getState().replayQueuedMutation(queued, guard, checkpoint), guard)
+      await settle()
+    }
+
+    /** The open note's title edited offline and queued on this device. */
+    async function queueTitleEdit() {
+      goOffline()
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE } })
+      hideTab()
+      await settle()
+    }
+
+    it('says the edit is saved on this device and waiting for a connection, then Saved once the server has it', async () => {
+      const { account, collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      // The store queued the edit.
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // Online again, the edit still waits until the queue sends it: the server has the base.
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
+      expect(label()).toBe(ONLINE_LABEL)
+      await replayQueue()
+      expect(await serverTitle(account, collection, item.uid)).toBe(QUEUED_TITLE)
+      expect(await queuedEntries()).toEqual([])
+      // Accepted, but this page has not read the server's copy yet.
+      expect(label()).toBe(ONLINE_LABEL)
+
+      await syncNotes(collection)
+      await settle()
+
+      expect(label()).toBe('Saved')
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+    })
+
+    it('still says so after switching to another note and back, and not after a reload', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      const view = renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      fireEvent.click(otherRow())
+      await settle()
+      expect([titleBox().value, label()]).toEqual([OTHER_TITLE, ''])
+
+      fireEvent.click(queuedRow())
+      await settle()
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // A reload lists the note from the display cache: a new row, with no revision.
+      view.unmount()
+      act(() => useNoteStore.setState((state) => ({ notes: state.notes.map((note) => ({ ...note })) })))
+      renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+      expect(label()).toBe('')
+    })
+
+    it('stops saying the edit waits once replay holds it, because the note changed elsewhere', async () => {
+      const { account, collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      await peerWritesA(account, collection, item)
+      await replayQueue()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
+      expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+      expect(label()).toBe('')
+    })
+
+    it('says nothing when the note is opened again after its queued edit was discarded', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+      fireEvent.click(otherRow())
+      await settle()
+      const [record] = await getAll(queueGuard())
+      await act(async () => { await remove(record!.id, queueGuard()) })
+
+      fireEvent.click(queuedRow())
+      // Not even for a moment before the queue is read.
+      expect([titleBox().value, label()]).toEqual([QUEUED_TITLE, ''])
+      await settle()
+
+      expect(await queuedEntries()).toEqual([])
+      expect(label()).toBe('')
+    })
+
+    it('stops saying the edit waits when this tab is shown again and another tab held it', async () => {
+      const { item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // Another tab's replay holds the record: the queue changes, and this tab's listeners hear nothing.
+      await holdInAnotherTab(item.uid)
+      await settle()
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new harness.window.Event('visibilitychange'))
+      await settle()
+
+      expect(label()).toBe('')
+    })
+
+    it('stops saying the edit waits once it is discarded', async () => {
+      const { item } = await openSavedNote()
+      await queueTitleEdit()
+      const [record] = await getAll(queueGuard())
+      expect(record).toMatchObject({ type: 'sealed-update', itemUid: item.uid })
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      await act(async () => { await remove(record!.id, queueGuard()) })
+      await settle()
+
+      expect(await queuedEntries()).toEqual([])
+      expect(label()).toBe('')
+    })
+
+    it('shows nothing, not Saved, when the server copy that comes in has other text', async () => {
+      const { account, collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      server.offline = false
+      const peerItem = await peerWritesA(account, collection, item)
+      refreshFromServer(item.uid, peerItem, { title: BASE_TITLE, content: PEER_BODY })
+      await settle()
+
+      expect([titleBox().value, bodyBox().value]).toEqual([BASE_TITLE, PEER_BODY])
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe('')
+    })
+
+    it('reads out the queued state when it ends a failed save', async () => {
+      const { collection, item } = await openSavedNote()
+      // A server error on the write, not a refusal or a lost connection.
+      const transport = EtebaseRequest.default
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const method = String(options?.method ?? 'get').toLowerCase()
+        if (isTransaction(method, new URL(url).pathname.split('/').filter(Boolean).join('/'))) return respond(500, { detail: 'Server error' })
+        return transport(url, options)
+      }
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      hideTab()
+      await settle()
+      EtebaseRequest.default = transport
+      expect([label(), announced()]).toEqual(['Not saved', 'Not saved'])
+
+      // The kept text's record goes, as when the banner discards it, so the next save can queue.
+      const [held] = await getAll(queueGuard())
+      expect(held).toMatchObject({ itemUid: item.uid })
+      await act(async () => { await remove(held!.id, queueGuard()) })
+      await queueTitleEdit()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect([label(), announced()]).toEqual([OFFLINE_LABEL, OFFLINE_LABEL])
+
+      // The failure was read out as ended; the Saved that follows the sync is shown, not read out
+      // again, not even for one render: every text the live region held is recorded.
+      const region = ui().getByTestId('note-save-announcement')
+      const texts: string[] = []
+      const collect = (records: MutationRecord[]) => {
+        for (const record of records) {
+          if (record.oldValue !== null) texts.push(record.oldValue)
+          if (record.type === 'characterData') texts.push((record.target as Text).data)
+          for (const node of [...record.addedNodes, ...record.removedNodes]) texts.push(node.textContent ?? '')
+        }
+      }
+      const observer = new harness.window.MutationObserver(collect)
+      observer.observe(region, { subtree: true, childList: true, characterData: true, characterDataOldValue: true })
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      await replayQueue()
+      await syncNotes(collection)
+      await settle()
+      collect(observer.takeRecords())
+      observer.disconnect()
+      expect([label(), announced(), region.isConnected]).toEqual(['Saved', '', true])
+      // The observer saw the region change: the reason read out again once the connection returned.
+      expect(texts).toContain(ONLINE_LABEL)
+      expect(texts).not.toContain('Saved')
+    })
+
+    it('says Saved after the sync for an edit queued with a blank title, which the server lists as Untitled', async () => {
+      const { account, collection, item } = await openSavedNote()
+      goOffline()
+      fireEvent.change(titleBox(), { target: { value: '' } })
+      hideTab()
+      await settle()
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      await replayQueue()
+      await syncNotes(collection)
+      await settle()
+
+      // The server has the blank title itself; only the list shows it as Untitled.
+      expect(await serverTitle(account, collection, item.uid)).toBe('')
+      expect(storedNote(item.uid)?.title).toBe('Untitled')
+      expect(label()).toBe('Saved')
+    })
+
+    it('stops saying the edit waits when only an entry that replay never sends is left', async () => {
+      const { collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      const [sealed] = await getAll(queueGuard())
+      // A content-free update that an older version of the app wrote: replay leaves it for the user.
+      await putRawQueueRecord({
+        id: 'legacy-278', type: 'update', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid,
+        createdAt: 1, retryCount: 0, status: 'pending', accountFingerprint: FINGERPRINT,
+      })
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      await act(async () => { await remove(sealed!.id, queueGuard()) })
+      await settle()
+
+      expect((await getAll(queueGuard())).map((entry) => entry.id)).toEqual(['legacy-278'])
+      expect(label()).toBe('')
+    })
+
+    it('shows no "Saved offline" toast for the edit its editor shows as saved on this device', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage({ withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+      expect(ui().queryByText(TOAST)).toBeNull()
+    })
+
+    it('shows no toast in Strict Mode, where the editor effects run twice', async () => {
+      const { item } = await seedSavedNote()
+      renderNotesPage({ strict: true, withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+      expect(ui().queryByText(TOAST)).toBeNull()
+    })
+
+    it('shows no toast for text the open editor keeps as Not saved', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      renderNotesPage({ withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      await peerWritesA(account, collection, item)
+      hideTab()
+      await settle()
+
+      // The refused text is kept in a record of the queue, which notified the toast.
+      expect((await getAll(queueGuard())).map((entry) => entry.itemUid)).toEqual([item.uid])
+      expect(label()).toBe('Not saved')
+      expect(ui().queryByText(TOAST)).toBeNull()
+    })
+
+    it('still shows the toast for an edit saved as its editor closes, which no editor shows', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage({ withToast: true })
+      fireEvent.click(otherRow())
+      await settle()
+      goOffline()
+      fireEvent.change(titleBox(), { target: { value: 'Other note queued 278' } })
+
+      // Switching notes closes this editor; its last save runs after it is gone.
+      fireEvent.click(queuedRow())
+      await settle()
+
+      expect(titleBox().value).toBe(BASE_TITLE)
+      expect((await queuedEntries()).length).toBe(1)
+      expect(ui().getByText(TOAST)).toBeTruthy()
+    })
+
+    it('shows the toast when the editor closes while its save is still on its way', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage({ withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE } })
+      const read = server.holdNext(isCollectionRead(collection))
+      hideTab()
+      await read.arrived
+      expect(ui().queryByText(TOAST)).toBeNull()
+
+      fireEvent.click(otherRow())
+      // The connection is lost on that save's notebook read, after its editor closed.
+      act(() => useSyncStore.setState({ isOnline: false }))
+      read.release(true)
+      await settle()
+
+      expect(titleBox().value).toBe(OTHER_TITLE)
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(ui().getByText(TOAST)).toBeTruthy()
     })
   })
 })

@@ -189,6 +189,8 @@
     "saveStatePending": "Ungespeicherte Änderungen",
     "saveStateSaving": "Wird gespeichert…",
     "saveStateSaved": "Gespeichert",
+    "saveStateQueuedOffline": "Auf diesem Gerät gespeichert. Wartet auf eine Verbindung.",
+    "saveStateQueuedOnline": "Auf diesem Gerät gespeichert. Wartet auf Synchronisierung.",
     "saveStateFailed": "Nicht gespeichert",
     "closingSave": "Deine letzten Änderungen an dieser Notiz werden gespeichert…",
     "reopeningHeldText": "Dieser Browser wird auf nicht gespeicherten Text geprüft…",

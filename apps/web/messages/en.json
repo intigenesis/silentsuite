@@ -189,6 +189,8 @@
     "saveStatePending": "Unsaved changes",
     "saveStateSaving": "Saving\u2026",
     "saveStateSaved": "Saved",
+    "saveStateQueuedOffline": "Saved on this device. Waiting for a connection.",
+    "saveStateQueuedOnline": "Saved on this device. Waiting to sync.",
     "saveStateFailed": "Not saved",
     "closingSave": "Saving your last changes to this note…",
     "reopeningHeldText": "Checking this browser for text that was not saved…",

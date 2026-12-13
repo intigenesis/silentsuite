@@ -94,7 +94,7 @@ A note cannot change notebooks on the server, so a move creates the note again i
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.
 
-A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
+A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
 
 ### Text That Was Not Saved
 
@@ -305,6 +305,10 @@ What happens to a note's links:
 
 Edits made while offline to a note that is already open are encrypted locally and sent when you reconnect, unless the note changed somewhere else in the meantime. Then your edit stays in this browser and is not sent (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)). A note you delete while offline leaves the list at once, and the delete is sent when you reconnect. If the note has changes still waiting in this browser, the delete does not happen while you are offline, and no message says why. On the hosted service with "Keep me signed in on this device" off (the default), edits and deletes still waiting when you close the tab can be lost: opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes them, as it does text that was not saved (see [Text That Was Not Saved](#text-that-was-not-saved)).
 
+While an edit waits, the editor says **Saved on this device. Waiting for a connection.**, or **Saved on this device. Waiting to sync.** once you are back online. When this browser reads the note from the server with your edit in it, the label says **Saved**. The label clears instead when the edit stops waiting another way: this browser held it (for example after a change somewhere else, which the banner explains), it was discarded, or it was sent while the note was closed or from another tab. Only the tab you typed in shows this label, and only until it reloads; the pending count at the top of the page still includes the edit.
+
+The **Saved offline, will sync when connected** message at the bottom of the page is not shown for changes to the note open in the editor, whose label says what happened to them. It still appears for other changes saved offline, such as a deleted note.
+
 In Safari and other WebKit-based browsers, such as Chrome and Firefox on iPhone, the offline banner adds that the browser can delete edits kept on this device after seven days of browsing without using SilentSuite. See [Text That Was Not Saved](#text-that-was-not-saved).
 
 In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note**, the **+** on each notebook row and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
@@ -341,7 +345,7 @@ In the web app:
 - To move a note, choose the notebook in the notebook menu, press Tab to reach **Move**, and press Enter. Focus then sits on the notebook menu of the moved note.
 - After you delete a note, focus goes to the next note in the list, or to the one before it when the deleted note was last. If you moved focus somewhere else while the delete ran, it stays there.
 - After Enter adds a notebook in the sidebar, or Escape closes the new notebook's name field, focus returns to the **Add notebook** button.
-- Screen readers announce **Not saved**, **Could not move note** and **Saved as a copy**, and **Saved** only when it follows **Not saved**. **Unsaved changes**, **Saving…** and any other **Saved** are shown but not announced, so typing is not interrupted. Going offline is announced once.
+- Screen readers announce **Not saved**, **Could not move note** and **Saved as a copy**, and **Saved** or **Saved on this device** only when it follows **Not saved** (**Saved on this device** again with its new reason when the connection returns). **Unsaved changes**, **Saving…** and any other **Saved** or **Saved on this device** are shown but not announced, so typing is not interrupted. Going offline is announced once.
 
 ## Not Available Yet
 

@@ -61,6 +61,9 @@ vi.mock('@/app/stores/use-note-store', () => ({
   noteEditorStateChanged: () => {},
   releaseNoteObligation: () => {},
   getHeldNoteDraft: () => undefined,
+  // No save here was queued offline.
+  isQueuedNoteRecord: () => false,
+  watchQueuedNoteEdit: () => () => {},
   holdNoteDraft: () => {},
   releaseHeldNoteDraft: () => {},
   beginClosingNoteSave: () => {},
@@ -395,7 +398,7 @@ describe('Notes announcements', () => {
     expect(state).toHaveTextContent('Saving')
     expect(announcement()).toHaveTextContent('')
     await act(async () => { resolveSave(true) })
-    expect(state).toHaveTextContent('Saved')
+    expect(state.textContent).toBe('Saved')
     expect(announcement()).toHaveTextContent('')
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Note body' }), { target: { value: 'draft two' } })
@@ -409,15 +412,47 @@ describe('Notes announcements', () => {
     expect(announcement()).toHaveTextContent('')
     await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
     await act(async () => { resolveSave(true) })
-    expect(state).toHaveTextContent('Saved')
-    expect(announcement()).toHaveTextContent('Saved')
+    expect(state.textContent).toBe('Saved')
+    expect(announcement().textContent).toBe('Saved')
 
     // The next ordinary save is shown, not announced again.
     fireEvent.change(screen.getByRole('textbox', { name: 'Note body' }), { target: { value: 'draft four' } })
     await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
     await act(async () => { resolveSave(true) })
-    expect(state).toHaveTextContent('Saved')
+    expect(state.textContent).toBe('Saved')
     expect(announcement()).toHaveTextContent('')
+  })
+
+  it('says Unsaved changes for typing during a save that is then queued, and why it waits once that typing is queued too', async () => {
+    vi.useFakeTimers()
+    storeMock.syncState.isOnline = false
+    let finishSave: (queued: boolean) => void = () => {}
+    storeMock.noteState.updateNote.mockImplementation((_id: string, _patch: unknown, capture?: { onQueued?: () => void }) => (
+      new Promise<boolean>((resolve) => {
+        finishSave = (queued) => {
+          if (queued) capture?.onQueued?.()
+          resolve(true)
+        }
+      })
+    ))
+    loaded([note('n1', { title: 'Original', content: 'server body' })])
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(row(/Original/), { detail: 1 })
+    const state = screen.getByTestId('note-save-state')
+
+    fireEvent.change(await noteBody(), { target: { value: 'draft one' } })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+    expect(state.textContent).toBe('Saving…')
+    // Typed while that save runs; the save is then queued on this device.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note body' }), { target: { value: 'draft two' } })
+    await act(async () => { finishSave(true) })
+    expect(state.textContent).toBe('Unsaved changes')
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+    expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(2)
+    await act(async () => { finishSave(true) })
+    expect(state.textContent).toBe('Saved on this device. Waiting for a connection.')
+    expect(announcement().textContent).toBe('')
   })
 
   it('announces a move that did not happen', async () => {

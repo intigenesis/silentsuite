@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { WifiOff } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { onEnqueue } from '@/app/lib/offline-queue'
+import { isOfflineToastQuietFor } from '@/app/lib/offline-save-notice'
 
 const TOAST_DURATION = 3000
 
@@ -20,7 +21,9 @@ export function OfflineToast() {
   }, [])
 
   useEffect(() => {
-    const unsub = onEnqueue(() => {
+    const unsub = onEnqueue((entry) => {
+      // An open editor already says this edit is saved on this device (Notes); once is enough.
+      if (isOfflineToastQuietFor(entry)) return
       show()
     })
     return unsub

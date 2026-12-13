@@ -65,6 +65,9 @@ vi.mock('@/app/stores/use-note-store', () => ({
   releaseNoteObligation: () => {},
   // Held text and closing saves are covered by the rendered #744 editor test.
   getHeldNoteDraft: () => undefined,
+  // No save here was queued offline.
+  isQueuedNoteRecord: () => false,
+  watchQueuedNoteEdit: () => () => {},
   holdNoteDraft: () => {},
   releaseHeldNoteDraft: () => {},
   beginClosingNoteSave: () => {},
@@ -916,7 +919,7 @@ describe('NotesPage', () => {
     await act(async () => {
       resolveSave(true)
     })
-    expect(saveState()).toHaveTextContent('Saved')
+    expect(saveState().textContent).toBe('Saved')
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Note body' }), { target: { value: 'draft two' } })
     await act(async () => {
