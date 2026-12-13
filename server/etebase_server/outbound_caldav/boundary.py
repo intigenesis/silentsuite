@@ -4,7 +4,7 @@ from django.db import DatabaseError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse, Response
 
-from .config import DAV_BASE, enabled_origin
+from .config import DAV_BASE, enabled_origin, pairing_web_origin
 
 
 class ShareBoundary:
@@ -28,6 +28,20 @@ class ShareBoundary:
         if len(host) != 1 or host[0].lower() != urlsplit(origin).netloc.lower():
             await self._error(scope, receive, send, 404)
             return
+
+        # Gate even method mismatches before routing, auth or body handling.
+        pairings = self.roots[0] + "/pairings"
+        if path == pairings or path.startswith(pairings + "/"):
+            suffix = path[len(pairings):]
+            if not pairing_web_origin() or suffix not in ("", "/poll", "/lookup", "/deny", "/prepare", "/finish"):
+                await self._error(scope, receive, send, 404)
+                return
+            method = scope["method"]
+            headers = Headers(scope=scope)
+            preflight = method == "OPTIONS" and "origin" in headers and "access-control-request-method" in headers
+            if not preflight and method != "POST" and not (method == "GET" and not suffix):
+                await self._error(scope, receive, send, 405)
+                return
 
         started = False
 
@@ -54,7 +68,7 @@ class ShareBoundary:
         if status == 503:
             headers["Retry-After"] = "1"
         if scope["path"].startswith(self.roots[0]):
-            code = {404: "not_found", 503: "unavailable", 500: "request_failed"}[status]
+            code = {404: "not_found", 405: "method_not_allowed", 503: "unavailable", 500: "request_failed"}[status]
             response = JSONResponse({"code": code}, status_code=status, headers=headers)
         else:
             response = Response(status_code=status, headers=headers)

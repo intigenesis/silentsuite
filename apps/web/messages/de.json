@@ -1197,6 +1197,8 @@
     "errInvalid": "Dieser Code hat nicht funktioniert. Versuch es noch einmal.",
     "errExpired": "Die Anmeldung hat zu lange gedauert. Melde dich erneut an.",
     "errLocked": "Zu viele Versuche. Versuch es in {time} erneut.",
+    "errRateLimited": "Zu viele Versuche. Warte kurz und versuch es erneut.",
+    "errUnreachable": "Der Server ist nicht erreichbar. Prüf deine Verbindung und versuch es erneut.",
     "errUnavailable": "Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.",
     "errEnrollExpired": "Die Einrichtung hat zu lange gedauert. Starte sie neu.",
     "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal.",

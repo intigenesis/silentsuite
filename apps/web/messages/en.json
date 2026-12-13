@@ -1197,6 +1197,8 @@
     "errInvalid": "That code didn't work. Try again.",
     "errExpired": "This sign-in took too long. Sign in again.",
     "errLocked": "Too many attempts. Try again in {time}.",
+    "errRateLimited": "Too many attempts. Wait a moment and try again.",
+    "errUnreachable": "Couldn't reach the server. Check your connection and try again.",
     "errUnavailable": "Two-factor sign-in isn't available right now. Try again later.",
     "errEnrollExpired": "This setup took too long. Start again.",
     "errFailed": "Something went wrong. Try again.",

@@ -1197,6 +1197,8 @@
     "errInvalid": "Il codice non è valido. Riprova.",
     "errExpired": "L'accesso ha richiesto troppo tempo. Accedi di nuovo.",
     "errLocked": "Troppi tentativi. Riprova tra {time}.",
+    "errRateLimited": "Troppi tentativi. Attendi un momento e riprova.",
+    "errUnreachable": "Impossibile raggiungere il server. Controlla la connessione e riprova.",
     "errUnavailable": "L'accesso a due fattori non è disponibile al momento. Riprova più tardi.",
     "errEnrollExpired": "La configurazione ha richiesto troppo tempo. Ricomincia.",
     "errFailed": "Qualcosa è andato storto. Riprova.",

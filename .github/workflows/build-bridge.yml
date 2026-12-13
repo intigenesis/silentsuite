@@ -238,6 +238,7 @@ jobs:
               exit 1
               ;;
           esac
+          "$BINARY" agent pair --help | grep -F -- "--handoff-file"
           # Load the native etebase module inside the frozen binary (offline,
           # throwaway data directory), and check the bundled extension is the
           # one this environment installed and the SDK continuity lanes test.
@@ -359,6 +360,7 @@ jobs:
                 exit 1
                 ;;
             esac
+            dist/silentsuite-bridge agent pair --help | grep -F -- "--handoff-file"
             OUT="$(SILENTSUITE_DATA_DIR="$(mktemp -d)" dist/silentsuite-bridge --list-accounts)"
             echo "$OUT"
             if ! printf '%s' "$OUT" | grep -F "No accounts configured." >/dev/null; then

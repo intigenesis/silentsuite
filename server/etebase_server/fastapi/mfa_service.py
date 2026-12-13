@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import math
 import secrets
 import urllib.parse
 import uuid
@@ -18,7 +19,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Min, Q
 from django.utils import timezone
 from fastapi import Request
 
@@ -332,33 +333,32 @@ def ip_digest(request: Request) -> str | None:
     return hmac.new(settings.SECRET_KEY.encode("utf-8"), address.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _retry_after(oldest_created_at, now) -> int:
-    remaining = (oldest_created_at + RATE_LIMIT_WINDOW - now).total_seconds()
-    return max(1, int(remaining) + 1)
+def rate_limit_wait(scope, limit, now, *, window=None, **filters) -> int:
+    """Wait for a slot in a rolling window, scope-wide if no filters are given."""
+    duration = window if window is not None else RATE_LIMIT_WINDOW
+    events = MfaRateLimitEvent.objects.filter(scope=scope, created_at__gt=now - duration, **filters)
+    recent = events.aggregate(total=Count("pk"), oldest=Min("created_at"))
+    if recent["total"] < limit:
+        return 0
+    until = recent["oldest"] + duration
+    if window is None:
+        return _retry_after_until(until, now)
+    return max(1, math.ceil((until - now).total_seconds()))
 
 
 def check_rate_limit(scope: str, *, user: UserType | None, ip_hash: str | None) -> int:
     """Return 0 when allowed, otherwise the Retry-After seconds."""
     account_limit, ip_limit = RATE_LIMITS.get(scope, (10, 30))
     now = timezone.now()
-    cutoff = now - RATE_LIMIT_WINDOW
     if user is not None:
-        events = MfaRateLimitEvent.objects.filter(scope=scope, user=user, created_at__gt=cutoff)
-        if events.count() >= account_limit:
-            oldest = events.order_by("created_at").values_list("created_at", flat=True).first()
-            if oldest is not None:
-                return _retry_after(oldest, now)
-    if ip_hash:
-        events = MfaRateLimitEvent.objects.filter(scope=scope, ip_hash=ip_hash, created_at__gt=cutoff)
-        if events.count() >= ip_limit:
-            oldest = events.order_by("created_at").values_list("created_at", flat=True).first()
-            if oldest is not None:
-                return _retry_after(oldest, now)
-    return 0
+        wait = rate_limit_wait(scope, account_limit, now, user=user)
+        if wait:
+            return wait
+    return rate_limit_wait(scope, ip_limit, now, ip_hash=ip_hash) if ip_hash else 0
 
 
-def record_rate_limit_event(scope: str, *, user: UserType | None, ip_hash: str | None) -> None:
-    MfaRateLimitEvent.objects.create(scope=scope, user=user, ip_hash=ip_hash)
+def record_rate_limit_event(scope: str, *, user: UserType | None, ip_hash: str | None, now=None) -> None:
+    MfaRateLimitEvent.objects.create(scope=scope, user=user, ip_hash=ip_hash, created_at=now or timezone.now())
 
 
 def cleanup_rate_limit_events(now=None) -> int:

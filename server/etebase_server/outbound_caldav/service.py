@@ -17,7 +17,7 @@ from etebase_server.fastapi.db_hack import django_db_cleanup
 
 from . import config
 from .kinds import collection_name, resource_kind
-from .models import Grant, Intent, Resource
+from .models import Grant, Intent, Pairing, Resource
 from .schema import utc_instant, utc_string
 
 PENDING = 102
@@ -25,10 +25,11 @@ COMMITTED = (201, 204)
 
 
 class ShareError(Exception):
-    def __init__(self, status, code):
+    def __init__(self, status, code, *, retry=None):
         super().__init__(code)
         self.status = status
         self.code = code
+        self.retry = retry
 
 
 def missing():
@@ -197,7 +198,9 @@ def needs_kinds(grant):
     return grant.source_kind != "events" or bool(grant.extra_sources) or grant.access_level != "read_write"
 
 
-def require_kinds(grant, kinds):
+def require_kinds(grant, kinds, *, revoke=False):
+    if not (revoke and kinds) and Pairing.objects.filter(grant=grant).exists():
+        raise missing()
     if not kinds and needs_kinds(grant):
         raise missing()
 

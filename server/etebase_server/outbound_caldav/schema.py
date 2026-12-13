@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from etebase_server.fastapi.routers.collection import CollectionItemIn, CollectionItemRevisionInOut
 
 from .config import (
+    ITEM_BYTES,
     MAX_BUSY_ADD_CHANGED,
     MAX_BUSY_ADD_INTERVALS,
     MAX_BUSY_INTERVALS,
@@ -196,3 +197,67 @@ class Reject(StrictInput):
     generation: Generation
     sourceUid: NativeId | None = None
     reason: Literal["conflict", "unsupported", "unavailable"]
+
+
+CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+CODE_PATTERN = re.compile(rf"[{CODE_ALPHABET}]{{5}}-?[{CODE_ALPHABET}]{{5}}")
+PairingId = Annotated[str, Field(pattern=UUID4)]
+
+
+class PairStart(StrictInput):
+    label: Annotated[str, Field(min_length=1, max_length=64)]
+    accessLevel: AccessLevel
+    kinds: Annotated[list[SourceKind], Field(min_length=1, max_length=4)] = Field(
+        default_factory=lambda: list(ITEM_BYTES)
+    )
+
+    @field_validator("label")
+    @classmethod
+    def printable(cls, value):
+        if not value.isprintable() or value != value.strip():
+            raise ValueError("invalid label")
+        return value
+
+    @field_validator("kinds")
+    @classmethod
+    def distinct(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("duplicate kind")
+        return value
+
+
+class PairPoll(StrictInput):
+    pollSecret: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$")]
+
+
+class PairLookup(StrictInput):
+    userCode: str
+
+    @field_validator("userCode")
+    @classmethod
+    def normalize(cls, value):
+        if not value.isascii() or not CODE_PATTERN.fullmatch(value.strip().upper()):
+            raise ValueError("invalid code")
+        return value.strip().upper().replace("-", "")
+
+
+class PairDecision(PairLookup):
+    requestId: PairingId
+
+
+class PairPrepare(PairDecision):
+    share: CreateGrant
+
+    @field_validator("share")
+    @classmethod
+    def full_only(cls, share):
+        if share.mode != "full" or share.model_fields_set != {"mode", "label", "zone", "accessLevel", "sources"}:
+            raise ValueError("full selection required")
+        if not share.sources:
+            raise ValueError("sources required")
+        return share
+
+
+class PairFinish(StrictInput):
+    requestId: PairingId
+    grantId: PairingId

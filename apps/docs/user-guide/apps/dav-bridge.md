@@ -349,6 +349,28 @@ On the dashboard, turn on **Keep my shares up to date from this computer** under
 
 The setting only affects shares you've created or confirmed in the web app; it doesn't create shares. It covers Full access and Read only shares. Scheduling shares keep working without any app open and are updated by the signed-in web app; see [Scheduling Shares](../external-sharing.md#scheduling-shares).
 
+### Request Access as an Agent
+
+The experimental `agent pair` command is unreleased. Check for `agent pair` in `silentsuite-bridge --help` before using it. Pairing also needs a server with pairing enabled and a web app that supports approval.
+
+Run this on the agent's machine under its own operating system account, away from the owner's Bridge profile and keys.
+
+```sh
+silentsuite-bridge agent pair --label Desk --kinds events
+```
+
+This command requests a separate DAV login and exits after pickup. It doesn't sign in to a SilentSuite account, open a browser, start a local server or publish shares. The owner still needs a signed-in publisher as described above.
+
+- Access defaults to `read_only`. Request `--access read_write` only if the agent needs to add, change or delete items. The owner can still choose Read only.
+- Use `--kinds` with a comma-separated list of `events`, `tasks`, `contacts` and `notes` to limit the request. Omit it to let the owner choose any kind.
+- For self-hosting, use `--server https://sync.example.org`. Otherwise the Bridge uses `SILENTSUITE_SERVER_URL` or its default, `https://server.silentsuite.io`. Use `--web-origin https://app.example.org` to require a specific approval site.
+
+Pass only the code, settings address and deadline to the owner over a trusted channel. Keep the command running while the owner [reviews and approves the request](../external-sharing.md#pair-an-agent). The agent has ten minutes from the start to collect access.
+
+The terminal shows the granted access, DAV addresses and path to a private JSON file under the agent's application data directory (`silentsuite-agent/shares`). Give that file only to the agent's DAV client. It contains the username and password. If pickup or saving is uncertain, ask the owner to check External sharing and revoke the share before trying again.
+
+For a headless agent, add `--handoff-file PATH`. Use a new filename in an existing private directory (mode `0700` on macOS and Linux). The agent reads `userCode`, `verificationUrl` and `expiresAt` from that file while the command runs. The Bridge removes it on exit. Redirected output requires this option. On success, standard output contains only the login file path. Capture it privately.
+
 ## Auto-Start
 
 ### Install Auto-Start

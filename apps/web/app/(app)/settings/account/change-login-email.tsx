@@ -3,8 +3,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { isHostedAccount, requestLoginEmailChange, type LoginEmailRequestResult } from '@/app/lib/login-email-change'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { MfaCodeField, mfaFactor, useMfaErrorText } from '@/app/components/mfa-code-field'
-import { fetchMfaStatus, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
+import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
+import { fetchMfaStatus, type MfaError, type ReauthFailure, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 const DEVICE_NOTE = 'Phones and the desktop Bridge that are signed in keep syncing. They keep showing your old email. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account.'
@@ -38,7 +38,7 @@ export function ChangeLoginEmail() {
   const [listedMethods, setListedMethods] = useState<MfaMethod[] | undefined>(undefined)
   const [statusRead, setStatusRead] = useState(0)
   // Shown when 2FA is on, or once the server asked for a code (status unknown).
-  const mfaResult = typeof result === 'object' && result ? result.mfa : null
+  const mfaResult = typeof result === 'object' && result && 'mfa' in result ? result.mfa : null
   const mfaShown = mfaStatus?.enabled === true || mfaResult !== null || listedMethods !== undefined
   const recoveryOffered = mfaStatus ? mfaStatus.recoveryCodesRemaining > 0 : listedMethods?.includes('recovery') ?? true
 
@@ -70,7 +70,7 @@ export function ChangeLoginEmail() {
     try {
       const outcome = await requestLoginEmailChange(email, password, factor)
       setResult(outcome)
-      if (typeof outcome === 'object' && outcome.mfa.methods) setListedMethods(outcome.mfa.methods)
+      if (typeof outcome === 'object' && 'mfa' in outcome && outcome.mfa.methods) setListedMethods(outcome.mfa.methods)
       if (outcome === 'sent' || outcome === 'unknown') {
         setPassword('')
       }
@@ -144,7 +144,7 @@ export function ChangeLoginEmail() {
       )}
       {result && (
         <p role={pending ? 'status' : 'alert'} className={`text-xs ${pending ? 'text-[rgb(var(--primary-text))]' : 'text-red-400'}`}>
-          {typeof result === 'object' ? <MfaResultText error={result.mfa} /> : MESSAGES[result]}
+          {typeof result !== 'object' ? MESSAGES[result] : 'mfa' in result ? <MfaResultText error={result.mfa} /> : <ReauthResultText failure={result.reauth} />}
         </p>
       )}
       <p className="text-xs text-[rgb(var(--muted))]">{DEVICE_NOTE} {RECEIPT_NOTE}</p>
@@ -170,4 +170,8 @@ export function ChangeLoginEmail() {
 
 function MfaResultText({ error }: { error: MfaError }) {
   return <>{useMfaErrorText()(error)}</>
+}
+
+function ReauthResultText({ failure }: { failure: ReauthFailure }) {
+  return <>{useReauthFailureText()(failure)}</>
 }

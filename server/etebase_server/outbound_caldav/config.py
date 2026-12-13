@@ -34,7 +34,10 @@ ORIGIN = re.compile(r"https://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5}
 def enabled_origin() -> str | None:
     if not settings.ETEBASE_OUTBOUND_CALDAV_ENABLED or not settings.ETEBASE_OUTBOUND_CALDAV_SAFE_INGRESS:
         return None
-    origin = settings.ETEBASE_OUTBOUND_CALDAV_ORIGIN
+    return https_origin(settings.ETEBASE_OUTBOUND_CALDAV_ORIGIN)
+
+
+def https_origin(origin) -> str | None:
     if not isinstance(origin, str) or not ORIGIN.fullmatch(origin):
         return None
     try:
@@ -44,3 +47,22 @@ def enabled_origin() -> str | None:
     if port == 0:
         return None
     return origin.rstrip("/")
+
+
+def pairing_web_origin() -> str | None:
+    origin = enabled_origin()
+    if not origin or not settings.ETEBASE_OUTBOUND_CALDAV_PAIRING_ENABLED:
+        return None
+    configured = settings.ETEBASE_OUTBOUND_CALDAV_WEB_ORIGIN
+    web = origin if configured is None else https_origin(configured)
+    if not web:
+        return None
+    host = urlsplit(web).hostname
+    if not host or len(host) > 253:
+        return None
+    if ":" not in host and any(
+        not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+        for label in host.removesuffix(".").split(".")
+    ):
+        return None
+    return web

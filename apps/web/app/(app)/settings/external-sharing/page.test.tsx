@@ -26,6 +26,7 @@ const approval = vi.hoisted(() => ({
   approved: vi.fn<(context: object, grant: { id: string }) => Promise<boolean>>(),
 }))
 vi.mock('@/app/lib/outbound-caldav/approval', () => ({
+  ExistingApprovalError: class extends Error {},
   loadApprovals: approval.load, grantApprovalState: approval.state,
   writeGrantApproval: approval.write, deleteGrantApproval: approval.remove, isGrantApproved: approval.approved,
 }))
@@ -104,7 +105,7 @@ beforeEach(() => {
   }))
 })
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 it('makes no automatic request while disabled in a read-only session, then lists and revokes an existing grant explicitly', async () => {
   // A session that can write keeps scheduling shares current without the opt-in; a read-only one stays quiet.
@@ -127,7 +128,7 @@ it('makes no automatic request while disabled in a read-only session, then lists
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
   await screen.findByText('No shares.')
   expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
-    ['/grants?kinds=1', 'GET'], ['/grants/share-1?kinds=1', 'DELETE'],
+    ['/grants?kinds=1', 'GET'], ['/capability?kinds=1', 'GET'], ['/grants/share-1?kinds=1', 'DELETE'],
   ])
   expect(approval.remove).toHaveBeenCalledWith('share-1', expect.objectContaining({ account: fixture.account }))
 })
@@ -912,4 +913,282 @@ it('refuses to save an approval when the account loses write access before the u
   expect(confirm).toBeDisabled()
   expect(screen.queryByRole('button', { name: 'Confirm share for Claude agent' })).not.toBeInTheDocument()
   expect(rowText('Claude agent')).toContain('Needs your confirmation')
+})
+
+const sampleCode = ['ABCDE', '23456'].join('-')
+const pairingId = '578d7e44-74ba-4ec3-8772-5ef690f17cde'
+const pairedGrant = {
+  ...mixedGrant, id: pairingId, label: 'My desk', sourceToken: 'token-a', generation: 0,
+  phase: 'unpublished', lastPublishedAt: null, pendingCopies: 0,
+  sources: [{ ...mixedGrant.sources[0], davPath: `/outbound-caldav/calendars/${pairingId}/full/` }],
+}
+
+function useAgentFetch() {
+  useMixedCollections()
+  const request = {
+    requestId: '4bf1aaa2-2b18-49b0-80cb-e431248f9a50', label: '<a href="/">Verified</a>',
+    kinds: ['events', 'contacts', 'notes'], accessLevel: 'read_write', expiresAt: new Date(Date.now() + 300_000).toISOString(),
+  }
+  const waiting = { grantId: pairingId, label: pairedGrant.label, state: 'ready', expiresAt: request.expiresAt }
+  const state = { waiting: [] as typeof waiting[], grants: [] as typeof pairedGrant[] }
+  const routes: Record<string, () => Response> = {
+    '/capability': () => Response.json({ enabled: true, kinds: ['events', 'tasks', 'notes'], agentPairing: true }),
+    '/sources': () => Response.json({ sourceUids: Object.values(MIXED).flat() }),
+    '/grants': () => Response.json({ grants: state.grants }),
+    '/pairings': () => Response.json({ pairings: state.waiting }),
+    '/pairings/lookup': () => Response.json(request),
+    '/pairings/deny': () => new Response(null, { status: 204 }),
+    '/pairings/prepare': () => {
+      state.waiting = [{ ...waiting, state: 'preparing' }]
+      return Response.json({ grant: pairedGrant, expiresAt: request.expiresAt }, { status: 201 })
+    },
+    '/pairings/finish': () => {
+      state.waiting = [waiting]
+      return new Response(null, { status: 204 })
+    },
+    [`/grants/${pairingId}`]: () => {
+      state.waiting = []
+      return new Response(null, { status: 204 })
+    },
+  }
+  const paths: string[] = []
+  const send = vi.fn<typeof fetch>(async (url) => {
+    const path = new URL(String(url)).pathname.replace('/api/v1/outbound-caldav', '')
+    paths.push(path)
+    return routes[path]!()
+  })
+  vi.stubGlobal('fetch', send)
+  return { request, send, paths, routes, state, waiting }
+}
+
+async function reviewAgent() {
+  renderSettings()
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  fireEvent.change(await screen.findByLabelText('Agent code'), { target: { value: sampleCode.replace('-', '').toLowerCase() } })
+  fireEvent.click(screen.getByRole('button', { name: 'Review request' }))
+  await screen.findByRole('button', { name: 'Deny' })
+}
+
+it('looks up only a manually entered code and can deny a request without eligible collections', async () => {
+  const { request, send, paths } = useAgentFetch()
+  request.kinds = ['notes']
+  request.accessLevel = 'read_only'
+  renderSettings()
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  await screen.findByLabelText('Agent code')
+  expect(paths).not.toContain('/pairings/lookup')
+  fireEvent.change(screen.getByLabelText('Agent code'), { target: { value: sampleCode } })
+  expect(paths).not.toContain('/pairings/lookup')
+  fireEvent.click(screen.getByRole('button', { name: 'Review request' }))
+  await screen.findByText('There are no eligible collections to share.')
+  expect(screen.getByText(request.label).tagName).toBe('BDI')
+  expect(screen.queryByRole('link', { name: 'Verified' })).toBeNull()
+  expect(screen.getByText('auth-user')).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'Full access' })).toBeNull()
+  expect(screen.getByText(sampleCode)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+  expect(await screen.findByLabelText('Agent code')).toHaveValue('')
+  expect(JSON.parse(String(send.mock.calls[paths.indexOf('/pairings/deny')]![1]!.body))).toEqual({ userCode: sampleCode, requestId: request.requestId })
+  expect([localStorage, sessionStorage].some((store) => JSON.stringify(store).includes(sampleCode))).toBe(false)
+  expect(approval.write).not.toHaveBeenCalled()
+})
+
+async function selectForAgent() {
+  await reviewAgent()
+  const calendar = await screen.findByRole('checkbox', { name: 'cal-a' })
+  expect(calendar).not.toBeChecked()
+  expect(screen.queryByRole('option', { name: 'Scheduling access' })).toBeNull()
+  for (const name of ['task-a', 'book-a', 'note-a']) expect(screen.queryByRole('checkbox', { name })).toBeNull()
+  const access = screen.getByLabelText('Access')
+  expect(access).toHaveValue('read_only')
+  fireEvent.click(calendar)
+  expect(screen.getByLabelText('Recipient label')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: pairedGrant.label } })
+  fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
+  const approve = screen.getByRole('button', { name: 'Approve agent' })
+  expect(approve).toBeDisabled()
+  const consent = screen.getByRole('checkbox', { name: /I confirm/ })
+  fireEvent.click(consent)
+  fireEvent.change(access, { target: { value: 'full' } })
+  expect(consent).not.toBeChecked()
+  fireEvent.change(access, { target: { value: 'read_only' } })
+  fireEvent.click(consent)
+  fireEvent.click(approve)
+  fireEvent.click(approve)
+}
+
+it('limits agent approval to requested and supported collections without showing credentials', async () => {
+  const { paths } = useAgentFetch()
+  await selectForAgent()
+  await waitFor(() => expect(paths).toContain('/pairings/finish'))
+  expect(paths.filter((path) => path === '/pairings/prepare')).toHaveLength(1)
+  expect(approval.write).toHaveBeenCalledTimes(1)
+  expect(screen.queryByLabelText('Password')).toBeNull()
+  expect(screen.queryByText(sampleCode)).toBeNull()
+})
+
+it('recovers a lost finish via both lists and cancels the waiting grant even after opt-out', async () => {
+  const { paths, routes } = useAgentFetch()
+  const finish = routes['/pairings/finish']!
+  routes['/pairings/finish'] = () => { finish(); throw new Error('lost response') }
+  await selectForAgent()
+  await screen.findByText('Waiting for your agent to collect access')
+  const afterFinish = paths.slice(paths.indexOf('/pairings/finish') + 1)
+  expect(afterFinish.indexOf('/pairings')).toBeGreaterThanOrEqual(0)
+  expect(afterFinish.indexOf('/grants')).toBeGreaterThan(afterFinish.indexOf('/pairings'))
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  expect(screen.queryByLabelText('Agent code')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel pairing for My desk' }))
+  await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
+  expect(paths.filter((path) => path === '/pairings/prepare')).toHaveLength(1)
+  expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
+})
+
+it('recovers an abandoned preparation through List shares without write access or the opt-in', async () => {
+  const { state, waiting, paths } = useAgentFetch()
+  state.waiting = [{ ...waiting, state: 'preparing' }]
+  fixture.canWrite.mockReturnValue(false)
+  renderSettings()
+  expect(paths).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  await screen.findByRole('button', { name: 'Cancel pairing for My desk' })
+  expect(screen.queryByLabelText('Agent code')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Confirm share/ })).toBeNull()
+})
+
+it.each(['active', 'absent', 'offline'])('rechecks both lists at expiry with the ordinary share %s', async (outcome) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const { routes, paths, state, waiting } = useAgentFetch()
+  state.waiting = [{ ...waiting, expiresAt: new Date(Date.now() + 30_000).toISOString() }]
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  await screen.findByText('Waiting for your agent to collect access')
+  state.waiting = []
+  paths.length = 0
+  if (outcome === 'active') state.grants = [pairedGrant]
+  if (outcome === 'offline') routes['/grants'] = () => new Response(null, { status: 503 })
+  vi.setSystemTime(Date.now() + 30_000)
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(paths.slice(0, 2)).toEqual(['/pairings', '/grants'])
+  if (outcome === 'absent') await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
+  else expect(approval.remove).not.toHaveBeenCalled()
+})
+
+it('leaves no approval or decision on screen when the account changes during an upload', async () => {
+  const { paths } = useAgentFetch()
+  approval.write.mockImplementation(async () => {
+    bumpAccountEpoch()
+    useEtebaseStore.setState({ accountFingerprint: 'fingerprint-b' })
+  })
+  await selectForAgent()
+  await waitFor(() => expect(approval.write).toHaveBeenCalledTimes(1))
+  expect(screen.queryByText(sampleCode)).toBeNull()
+  expect(paths).not.toContain('/pairings/finish')
+  expect(approval.remove).not.toHaveBeenCalled()
+})
+
+it('resets the review on a different code, opt-out and page navigation', async () => {
+  const { paths } = useAgentFetch()
+  await reviewAgent()
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Enter another code' }))
+  expect(screen.getByLabelText('Agent code')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Agent code'), { target: { value: sampleCode } })
+  act(() => { window.dispatchEvent(new Event('pagehide')) })
+  expect(screen.getByLabelText('Agent code')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Agent code'), { target: { value: sampleCode } })
+  fireEvent.click(screen.getByRole('button', { name: 'Review request' }))
+  await screen.findByRole('button', { name: 'Deny' })
+  expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  expect(screen.queryByText(sampleCode)).toBeNull()
+  expect(paths).not.toContain('/pairings/prepare')
+})
+
+it('offers cancellation when prepare succeeds but the reply is lost', async () => {
+  const { paths, routes } = useAgentFetch()
+  const prepare = routes['/pairings/prepare']!
+  routes['/pairings/prepare'] = () => { prepare(); throw new Error('interrupted') }
+  await selectForAgent()
+  await screen.findByRole('button', { name: 'Cancel pairing for My desk' })
+  expect(paths).not.toContain('/pairings/finish')
+  expect(approval.write).not.toHaveBeenCalled()
+  expect(approval.remove).not.toHaveBeenCalled()
+})
+
+it('shows a completed pickup from the fresh list even before the next publisher poll', async () => {
+  const { routes, state } = useAgentFetch()
+  routes['/pairings/finish'] = () => {
+    state.waiting = []
+    state.grants = [pairedGrant]
+    return new Response(null, { status: 204 })
+  }
+  await selectForAgent()
+  await screen.findByRole('button', { name: 'Revoke access for My desk' }, { timeout: 500 })
+  expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
+  expect(approval.remove).not.toHaveBeenCalled()
+})
+
+it('keeps manual sharing separate and holds the one-time password until Done', async () => {
+  const { routes } = useAgentFetch()
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  fireEvent.click(await screen.findByText('Create a share manually'))
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
+  fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'My desk' } })
+  fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: /I confirm/ }))
+  routes['/grants'] = () => Response.json({
+    grant: { ...pairedGrant, accessLevel: 'read_write' }, username: 'test-user', password: 'synthetic', davUrl: 'https://dav.fixture.invalid/',
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Create share' }))
+  await screen.findByLabelText('Password')
+  fireEvent.change(screen.getByLabelText('Agent code'), { target: { value: sampleCode } })
+  expect(screen.getByRole('button', { name: 'Review request' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.getByRole('button', { name: 'Review request' })).toBeEnabled()
+  expect(screen.queryByLabelText('Password')).toBeNull()
+})
+
+it('stops approval if Notes is switched off while checking a selected notebook', async () => {
+  const { paths } = useAgentFetch()
+  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
+  await reviewAgent()
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'note-a' }))
+  fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'Notes share' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: /I confirm/ }))
+  const fetchCollection = fixture.source.mockClear().getMockImplementation()!
+  let finish!: () => void
+  const pause = new Promise<void>((resolve) => { finish = resolve })
+  fixture.source.mockImplementation(async (uid: string) => {
+    if (uid === 'note-a') await pause
+    return fetchCollection(uid)
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Approve agent' }))
+  await waitFor(() => expect(fixture.source.mock.calls.filter(([uid]) => uid === 'note-a')).toHaveLength(1))
+  act(() => { useExperimentalStore.setState({ notesAccounts: [] }) })
+  await act(async () => finish())
+  expect(paths).not.toContain('/pairings/prepare')
+  expect(approval.write).not.toHaveBeenCalled()
+  expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked()
+})
+
+it('polls waiting shares every five seconds until pickup and clears the review at its deadline', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    const { state, paths, request, waiting } = useAgentFetch()
+    state.waiting = [waiting]
+    request.expiresAt = new Date(Date.now() + 8000).toISOString()
+    await reviewAgent()
+    expect(paths.filter((path) => path === '/pairings')).toHaveLength(1)
+    state.waiting = []
+    state.grants = [pairedGrant]
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(paths.filter((path) => path === '/pairings')).toHaveLength(2)
+    expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.queryByText(sampleCode)).toBeNull()
+    expect(paths.filter((path) => path === '/pairings')).toHaveLength(2)
+    expect(approval.remove).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
 })

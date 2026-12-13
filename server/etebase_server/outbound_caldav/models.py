@@ -102,3 +102,30 @@ class Intent(models.Model):
                 fields=("grant", "source_index", "href_digest"), condition=Q(status=102), name="outbound_one_pending_href"
             )
         ]
+
+
+class Pairing(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code_index = models.BinaryField(max_length=32, unique=True)
+    poll_index = models.BinaryField(max_length=32, unique=True)
+    salt = models.BinaryField(max_length=32)
+    code_verifier = models.BinaryField(max_length=32)
+    poll_verifier = models.BinaryField(max_length=32)
+    label = models.CharField(max_length=64)
+    access_level = models.CharField(max_length=10)
+    kinds = models.JSONField()
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    next_poll_at = models.DateTimeField()
+    state = models.CharField(max_length=9, default="pending")
+    # Only pickup removes this link without also deleting the grant.
+    grant = models.OneToOneField(Grant, null=True, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(state__in=("pending", "denied"), grant__isnull=True)
+                | Q(state__in=("preparing", "ready"), grant__isnull=False),
+                name="outbound_pairing_state",
+            )
+        ]

@@ -914,6 +914,13 @@ describe('owner approvals', () => {
     expect([...(await loadApprovals(native.context)).keys()].sort()).toEqual([grant.id, 'second-grant'].sort())
   })
 
+  it('refuses to reuse or overwrite an approval when pairing', async () => {
+    const { grant } = view(native.collection.uid, 'full')
+    await native.approve(grant)
+    await expect(writeGrantApproval({ ...grant, accessLevel: 'read_only' }, native.context, 'create')).rejects.toThrow()
+    expect((await loadApprovals(native.context)).get(grant.id)).toEqual([JSON.parse(approvalContent(grant))])
+  })
+
   it('ignores approvals in collections the account does not own or with a record for another grant', async () => {
     const { grant } = view(native.collection.uid, 'full')
     await native.approve(grant)

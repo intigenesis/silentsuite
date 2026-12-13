@@ -14,7 +14,7 @@ import type { SessionIdentity } from '@/app/lib/session-scope'
 import { fetchWhoami, serverBase } from '@/app/lib/sync-session-identity'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { mfaErrorFrom, mfaErrorFromSdk, type MfaError, type MfaFactor } from '@/app/lib/mfa'
+import { mfaErrorFrom, mfaErrorFromSdk, reauthFailure, type MfaError, type MfaFactor, type ReauthFailure } from '@/app/lib/mfa'
 
 /** Same canonical form as the rest of the web app's email handling. */
 export function normalizeLoginEmail(email: string): string {
@@ -144,6 +144,8 @@ export type LoginEmailRequestResult =
   | 'rate-limited' | 'try-again' | 'account-changed' | 'failed'
   /** A 2FA answer (code needed, wrong code, lockout with its wait, unavailable). */
   | { mfa: MfaError }
+  /** The password check was refused (429) or got no answer: nothing is known about the password. */
+  | { reauth: Extract<ReauthFailure, { kind: 'rate-limited' | 'unreachable' }> }
 
 function problemCode(body: unknown): string | null {
   if (!body || typeof body !== 'object') return null
@@ -189,10 +191,9 @@ export async function requestLoginEmailChange(newEmail: string, password: string
         signer = useEtebaseStore.getState().account as typeof signer
         if (!signer?.authToken) return 'failed'
       } else {
-        const message = err instanceof Error ? err.message.toLowerCase() : ''
-        return message.includes('401') || message.includes('unauthorized') || message.includes('wrong') || message.includes('password')
-          ? 'wrong-password'
-          : 'failed'
+        const failure = reauthFailure(err)
+        if (failure.kind === 'rate-limited' || failure.kind === 'unreachable') return { reauth: failure }
+        return failure.kind
       }
     }
     if (!current() || !signer) return 'account-changed'
