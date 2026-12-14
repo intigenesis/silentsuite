@@ -15,6 +15,7 @@ import {
   removeItemMutations,
   onCountChange,
   onEnqueue,
+  insertIfNoOutstanding,
   isOfflineError,
   isQueueFull,
   getStaleEntries,
@@ -825,6 +826,21 @@ describe('offline-queue', () => {
       await new Promise((r) => setTimeout(r, 10))
       expect(calls).toHaveLength(1) // still 1, not 2
 
+      unsub()
+    })
+
+    it('tells listeners the kind of change and the item, never its content', async () => {
+      const entries: unknown[] = []
+      const unsub = onEnqueue((entry) => entries.push(entry))
+
+      await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'cal-1', content: 'PRIVATE EVENT BODY', itemUid: 'event-1' })
+      await insertIfNoOutstanding({ type: 'sealed-update', collectionType: 'notes', collectionUid: 'notes-1', itemUid: 'note-1', sealed: { iv: [1], ct: [2] }, rev: 1 }, testGuard())
+      await new Promise((r) => setTimeout(r, 10))
+
+      expect(entries).toEqual([
+        { type: 'update', collectionType: 'calendar', itemUid: 'event-1' },
+        { type: 'sealed-update', collectionType: 'notes', itemUid: 'note-1' },
+      ])
       unsub()
     })
   })

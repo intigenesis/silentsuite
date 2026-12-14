@@ -12,10 +12,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from etebase_server.fastapi.dependencies import authenticate_token
+from etebase_server.fastapi.mfa_service import client_ip
 from etebase_server.fastapi.request_limits import bounded_request
 from etebase_server.fastapi.utils import PERMISSIONS_READ, PERMISSIONS_READWRITE
 
-from . import config, control
+from . import config, control, pairing, schema
 from .schema import BusyAdd, BusyPublication, Commit, CreateGrant, FullPublication, Reject, Unavailable
 from .service import ShareError, clean_database, invalid, missing, uid
 
@@ -23,21 +24,23 @@ TOKEN = re.compile(r"Token [A-Za-z0-9]{40}")
 NO_STORE = {"Cache-Control": "no-store"}
 
 
-def error_response(status, code):
-    return JSONResponse({"code": code}, status_code=status, headers=NO_STORE)
+def error_response(status, code, retry=None):
+    headers = NO_STORE if retry is None else {**NO_STORE, "Retry-After": str(retry)}
+    return JSONResponse({"code": code}, status_code=status, headers=headers)
 
 
 class OwnerRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
+        enabled = config.pairing_web_origin if "pairings" in self.path.split("/") else config.enabled_origin
 
         async def route(request):
             try:
-                if not config.enabled_origin():
+                if not enabled():
                     raise missing()
                 return await handler(request)
             except ShareError as error:
-                return error_response(error.status, error.code)
+                return error_response(error.status, error.code, error.retry)
             except (InputError, RequestValidationError, ValueError, RecursionError, ClientDisconnect):
                 return error_response(400, "invalid_request")
             except HTTPException as error:
@@ -128,7 +131,12 @@ def has_kinds(kinds: Literal["1"] | None = None):
 
 @router.get("/capability", dependencies=READ)
 def capability(kinds=Depends(has_kinds)):
-    return response({"enabled": True, **({"kinds": list(config.ITEM_BYTES)} if kinds else {})})
+    result = {"enabled": True}
+    if kinds:
+        result["kinds"] = list(config.ITEM_BYTES)
+        if config.pairing_web_origin():
+            result["agentPairing"] = True
+    return response(result)
 
 
 @router.get("/sources", dependencies=READ)
@@ -206,3 +214,78 @@ async def commit(
     if notification:
         tasks.add_task(control.notify, notification)
     return response(result)
+
+
+def agent_request(request):
+    if request.scope["query_string"] or "authorization" in request.headers or "cookie" in request.headers:
+        raise invalid()
+
+
+def pairing_owner(request: Request, owner=Depends(owner_user)):
+    if request.scope["query_string"] != b"kinds=1":
+        raise invalid()
+    return owner
+
+
+@clean_database
+def agent_action(raw, address, *, poll=False):
+    value = load_body(raw)
+    if poll:
+        body = schema.PairPoll.model_validate(value)
+        pairing.admit(pairing.POLL, address)
+        return pairing.poll(body, config.enabled_origin())
+    body = schema.PairStart.model_validate(value)
+    pairing.admit(pairing.START, address)
+    return response(pairing.start(body, config.pairing_web_origin()), status=201)
+
+
+@router.post("/pairings")
+async def start_pairing(request: Request):
+    agent_request(request)
+    return await run_in_threadpool(agent_action, await read_body(request, 4096), client_ip(request))
+
+
+@router.post("/pairings/poll")
+async def poll_pairing(request: Request):
+    agent_request(request)
+    return await run_in_threadpool(agent_action, await read_body(request, 4096), client_ip(request), poll=True)
+
+
+@clean_database
+def owner_action(operation, model, raw, address, owner):
+    body = model.model_validate(load_body(raw))
+    if operation != pairing.finish:
+        pairing.admit(pairing.REVIEW, address, owner)
+    return operation(owner, body)
+
+
+async def decision(request, owner, operation, model):
+    raw = await read_body(request, 4096)
+    return await run_in_threadpool(owner_action, operation, model, raw, client_ip(request), owner)
+
+
+@router.post("/pairings/lookup", dependencies=READ)
+async def lookup_pairing(request: Request, owner=Depends(pairing_owner)):
+    return response(await decision(request, owner, pairing.lookup, schema.PairLookup))
+
+
+@router.post("/pairings/deny", dependencies=WRITE)
+async def deny_pairing(request: Request, owner=Depends(pairing_owner)):
+    await decision(request, owner, pairing.deny, schema.PairDecision)
+    return Response(status_code=204, headers=NO_STORE)
+
+
+@router.post("/pairings/prepare", dependencies=WRITE)
+async def prepare_pairing(request: Request, owner=Depends(pairing_owner)):
+    return response(await decision(request, owner, pairing.prepare, schema.PairPrepare), status=201)
+
+
+@router.post("/pairings/finish", dependencies=WRITE)
+async def finish_pairing(request: Request, owner=Depends(pairing_owner)):
+    await decision(request, owner, pairing.finish, schema.PairFinish)
+    return Response(status_code=204, headers=NO_STORE)
+
+
+@router.get("/pairings", dependencies=READ)
+def list_pairings(owner=Depends(pairing_owner)):
+    return response(dispatch(pairing.waiting, owner.pk))

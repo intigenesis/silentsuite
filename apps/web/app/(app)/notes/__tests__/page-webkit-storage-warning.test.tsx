@@ -67,6 +67,9 @@ vi.mock('@/app/stores/use-note-store', () => ({
   // The store's own rule: only a refusal waits for an edit or a copy; an error is retried.
   isNoteRefusal: (failed?: string) => failed === 'changed' || failed === 'unproved' || failed === 'notebook-deleted',
   getHeldNoteDraft: () => storeMock.held,
+  // No save here was queued offline.
+  isQueuedNoteRecord: () => false,
+  watchQueuedNoteEdit: () => () => {},
   holdNoteDraft: () => {},
   releaseHeldNoteDraft: () => {},
   beginClosingNoteSave: () => {},
@@ -374,7 +377,7 @@ describe('the seven-day storage warning in a WebKit tab', () => {
       await act(async () => {
         resolveSave(true)
       })
-      expect(saveState()).toHaveTextContent('Saved')
+      expect(saveState().textContent).toBe('Saved')
       expect(screen.queryByText(WARNING)).not.toBeInTheDocument()
       expect(notice()).toBeEmptyDOMElement()
     })

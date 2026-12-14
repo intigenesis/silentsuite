@@ -1,13 +1,20 @@
 'use client'
 
 import { useLocale, useTranslations } from 'next-intl'
-import { mfaErrorMessage, normalizeTotp, type MfaError, type MfaFactor, type MfaMethod } from '@/app/lib/mfa'
+import { mfaErrorMessage, normalizeTotp, reauthFailureMessage, type MfaError, type MfaFactor, type MfaMethod, type ReauthFailure } from '@/app/lib/mfa'
 
 /** The text for a 2FA error; null when there is nothing to say. */
 export function useMfaErrorText(): (error: MfaError | null) => string | null {
   const t = useTranslations('TwoFactor')
   const locale = useLocale()
   return (error) => (error ? mfaErrorMessage(error, t, locale) : null)
+}
+
+/** Text for a refused (429) or unanswered password check; null for a wrong password or another failure. */
+export function useReauthFailureText(): (failure: ReauthFailure) => string | null {
+  const t = useTranslations('TwoFactor')
+  const locale = useLocale()
+  return (failure) => reauthFailureMessage(failure, t, locale)
 }
 
 /** A factor ready to send, or null while the field is incomplete. */

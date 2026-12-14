@@ -35,7 +35,7 @@ BASE = "/api/v1/outbound-caldav"
 ORIGIN = "https://calendar.test"
 EVENT_NAME = "synthetic-pencil.ics"
 EVENT_UID = "synthetic-pencil"
-LATEST = ("outbound_caldav", "0003_collection_kinds")
+LATEST = ("outbound_caldav", "0004_agent_pairing")
 User = get_typed_user_model()
 
 
@@ -1277,6 +1277,8 @@ def test_collection_kinds_migration_refuses_to_drop_scope(sharing, owner, _backe
             grant = add_kinds_grant(sharing, headers, sources, access=access)
             with pytest.raises(RuntimeError, match="grants requiring collection kinds or read-only access"):
                 MigrationExecutor(connection).migrate([previous])
+            # The reverse of 0004 committed before 0003 refused. Restore the cascade.
+            MigrationExecutor(connection).migrate([LATEST])
             assert Grant.objects.filter(pk=grant["id"]).exists()
             Grant.objects.filter(pk=grant["id"]).delete()
         MigrationExecutor(connection).migrate([previous])

@@ -276,3 +276,44 @@ hosted copy, credentials and receipts for that grant. Unexpired receipts keep
 opaque replay information for up to 48 hours after a successful write. Owner
 polling and new admissions remove expired rows as the grant is used. Already
 committed items remain in their native collections.
+
+### Optional agent pairing
+
+Pairing has a separate switch, off by default. It lets an agent request a DAV
+login that the owner approves in the web app. Ordinary shares work with pairing
+off. Pairing requires the sharing and safe-ingress settings above.
+
+Apply the database migrations and update **all** workers with pairing off
+first. Older workers don't recognise shares waiting for pickup. Route
+`/api/v1/outbound-caldav/pairings` and its subpaths to the same application
+with the same logging and cache exclusions. Check that the application sees
+the real client address through trusted proxies only. The start and poll
+endpoints accept anonymous requests and use that address for rate limits.
+
+**Set `ETEBASE_OUTBOUND_CALDAV_WEB_ORIGIN` whenever the web app is on a
+different host or port from the DAV origin.** Use the web app's HTTPS origin
+without a path, query or fragment. With no override, the server uses
+`ETEBASE_OUTBOUND_CALDAV_ORIGIN`. An invalid web origin disables pairing.
+Setting a web origin alone leaves pairing off.
+
+For example, with DAV on `calendar.example.com` and approval on
+`app.example.com`, enable pairing with these additional settings and restart
+all workers.
+
+```sh
+ETEBASE_OUTBOUND_CALDAV_WEB_ORIGIN=https://app.example.com
+ETEBASE_OUTBOUND_CALDAV_PAIRING_ENABLED=1
+```
+
+Check that the authenticated `GET /api/v1/outbound-caldav/capability?kinds=1`
+response includes `"agentPairing": true`. The verification address should be
+`https://app.example.com/settings/external-sharing`, with no code in the URL.
+The owner still has to enable External sharing in the web app.
+
+To stop pairing, set `ETEBASE_OUTBOUND_CALDAV_PAIRING_ENABLED=0`, restart
+all workers and drain in-flight requests. Pairing routes should return 404
+and the capability should omit `agentPairing`. Existing DAV logins continue
+to work until revoked. Cancel waiting shares or let their ten-minute deadline
+pass and verify cleanup before re-enabling pairing or downgrading. Expiry
+blocks pickup immediately, but database cleanup runs on subsequent requests.
+Never run older workers or reverse the migration while staged shares remain.

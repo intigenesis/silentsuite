@@ -15,7 +15,7 @@ from etebase_server.myauth.models import get_typed_user_model
 
 from . import config
 from .kinds import resource_kind
-from .models import Grant, Intent, Resource
+from .models import Grant, Intent, Pairing, Resource
 from .schema import BusyPublication, FullPublication, utc_instant, utc_string
 from .service import (
     COMMITTED,
@@ -64,10 +64,22 @@ def sources(owner_id):
 
 def create(owner_id, request, *, kinds=False):
     password = issue_secret()
-    salt = secrets.token_bytes(32)
     origin = config.enabled_origin()
     if origin is None:
         raise missing()
+    with native.stoken_write_transaction():
+        grant, tokens = create_locked(owner_id, request, kinds=kinds, password=password)
+        return {
+            "grant": grant_json(grant, tokens, timezone.now(), kinds=kinds),
+            "username": grant.username,
+            "password": password,
+            "davUrl": origin + config.DAV_BASE,
+        }
+
+
+def create_locked(owner_id, request, *, kinds, password=None):
+    """Caller holds the stoken lock and must bind a passwordless grant before commit."""
+    salt = secrets.token_bytes(32)
     extras = sorted(request.busySourceUids or [])
     if request.sources is not None:
         if not kinds or request.mode != "full" or request.sourceUid is not None or request.busySourceUids is not None:
@@ -86,49 +98,65 @@ def create(owner_id, request, *, kinds=False):
         or len(extras) + 1 > config.MAX_SCHEDULER_SOURCES
     ) or len(set(source_uids)) != len(source_uids):
         raise invalid()
-    with native.stoken_write_transaction():
-        if not User.objects.select_for_update().filter(pk=owner_id, is_active=True).exists():
-            raise missing()
-        rows = {
-            row.uid: row
-            for row in live_sources(owner_id)
-            .select_for_update(of=("self",))
-            .filter(uid__in=source_uids)
-            .order_by("pk")
-        }
-        if len(rows) != len(selected):
-            raise missing()
-        source = rows[source_uid]
-        tokens = [(value, current_token(rows[value])) for value in source_uids]
-        if not composite_token(tokens):
-            raise missing()
-        if Grant.objects.filter(owner_id=owner_id).count() >= config.MAX_GRANTS:
-            raise ShareError(409, CAPACITY)
-        grant = Grant.objects.create(
-            owner_id=owner_id,
-            source=source,
-            busy_source_uids=extras,
-            source_kind=source_kind,
-            extra_sources=[{"uid": value, "kind": kind} for value, kind in selected[1:]] if not extras else [],
-            access_level=request.accessLevel,
-            mode=request.mode,
-            label=request.label,
-            zone=request.zone,
-            username=issue_secret(),
-            salt=salt,
-            verifier=password_verifier(salt, password),
-        )
-        return {
-            "grant": grant_json(grant, tokens, timezone.now(), kinds=kinds),
-            "username": grant.username,
-            "password": password,
-            "davUrl": origin + config.DAV_BASE,
-        }
+    if not User.objects.select_for_update().filter(pk=owner_id, is_active=True).exists():
+        raise missing()
+    prune_reservations(owner_id)
+    rows = {
+        row.uid: row
+        for row in live_sources(owner_id)
+        .select_for_update(of=("self",))
+        .filter(uid__in=source_uids)
+        .order_by("pk")
+    }
+    if len(rows) != len(selected):
+        raise missing()
+    source = rows[source_uid]
+    tokens = [(value, current_token(rows[value])) for value in source_uids]
+    if not composite_token(tokens):
+        raise missing()
+    if Grant.objects.filter(owner_id=owner_id).count() >= config.MAX_GRANTS:
+        raise ShareError(409, CAPACITY)
+    grant = Grant.objects.create(
+        owner_id=owner_id,
+        source=source,
+        busy_source_uids=extras,
+        source_kind=source_kind,
+        extra_sources=[{"uid": value, "kind": kind} for value, kind in selected[1:]] if not extras else [],
+        access_level=request.accessLevel,
+        mode=request.mode,
+        label=request.label,
+        zone=request.zone,
+        username=issue_secret(),
+        salt=salt,
+        verifier=password_verifier(salt, password) if password is not None else secrets.token_bytes(32),
+    )
+    return grant, tokens
+
+
+def prune_reservations(owner_id=None):
+    # Recheck the relation *inside* the stoken transaction. A previous list
+    # of candidates may include a grant that has since been redeemed.
+    expired = Grant.objects.filter(pairing__expires_at__lte=timezone.now())
+    if owner_id is not None:
+        expired = expired.filter(owner_id=owner_id)
+    ids = list(expired.order_by("pairing__expires_at").values_list("pk", flat=True)[:64])
+    if ids:
+        expired.filter(pk__in=ids).delete()
+
+
+def maintain_reservations():
+    if Pairing.objects.filter(grant__isnull=False, expires_at__lte=timezone.now()).exists():
+        with native.stoken_write_transaction():
+            prune_reservations()
 
 
 def list_grants(owner_id, *, kinds=False):
     results = []
-    grants = Grant.objects.filter(owner_id=owner_id).select_related("source").defer("busy").order_by("id")
+    maintain_reservations()
+    grants = (
+        Grant.objects.filter(owner_id=owner_id, pairing__isnull=True)
+        .select_related("source").defer("busy").order_by("id")
+    )
     for grant in grants[: config.MAX_GRANTS]:
         if kinds or not needs_kinds(grant):
             results.append(grant_json(grant, grant_tokens(grant)[0], timezone.now(), kinds=kinds))
@@ -156,7 +184,7 @@ def revoke(owner_id, grant_id, *, kinds=False):
     # The stoken lock orders this after any copy commit that carries shares forward.
     with native.stoken_write_transaction():
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
-        require_kinds(grant, kinds)
+        require_kinds(grant, kinds, revoke=True)
         if (
             grant.mode == "scheduler"
             and Resource.objects.filter(

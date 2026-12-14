@@ -176,6 +176,42 @@ describe('#744 the note store saves through the captured editing base', () => {
     expect(await serverText(account, collection, item.uid)).toBe(SECOND_BODY)
   })
 
+  it('tells the editor a save was queued on this device only when the store queued it', async () => {
+    const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
+    server.seed(collection, [item])
+    installNoteAccount(account, collection, item)
+    showNote(collection, item.uid, BASE_TITLE, BASE_BODY, item.etag)
+    const calls: string[] = []
+    const capture = (base: { title: string; content: string; revision: string | null }) => ({
+      base,
+      onSaved: () => calls.push('saved'),
+      onRefused: () => calls.push('refused'),
+      onQueued: () => calls.push('queued'),
+    })
+
+    // Accepted by the server.
+    let savedEtag: string | null = null
+    const online = await useNoteStore.getState().updateNote(item.uid, { title: EDIT_TITLE, content: FIRST_BODY }, {
+      ...capture({ title: BASE_TITLE, content: BASE_BODY, revision: item.etag }),
+      onSaved: (etag: string) => { savedEtag = etag; calls.push('saved') },
+    })
+    expect([online, calls]).toEqual([true, ['saved']])
+
+    // Refused, typed on text the server no longer has: neither saved nor queued.
+    calls.length = 0
+    const refused = await useNoteStore.getState().updateNote(item.uid, { title: EDIT_TITLE, content: RETAINED_BODY }, capture({ title: BASE_TITLE, content: PEER_BODY, revision: null }))
+    expect([refused, calls]).toEqual([false, ['refused']])
+
+    // Queued on this device: the save resolves true, as before, and says so.
+    server.offline = true
+    calls.length = 0
+    const queued = await useNoteStore.getState().updateNote(item.uid, { title: EDIT_TITLE, content: SECOND_BODY }, capture({ title: EDIT_TITLE, content: FIRST_BODY, revision: savedEtag }))
+    expect((await readAllRecords('silentsuite-offline-queue', 'mutations')).map((record) => record.type)).toEqual(['sealed-update'])
+    expect([queued, calls]).toEqual([true, ['queued']])
+    server.offline = false
+    expect(await serverText(account, collection, item.uid)).toBe(FIRST_BODY)
+  })
+
   it('#744 keeps an offline note store edit and its base proof in sealed custody across a schema reset', async () => {
     const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
     server.seed(collection, [item])

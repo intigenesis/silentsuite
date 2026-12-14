@@ -15,7 +15,7 @@ const accessLevel = z.enum(['read_only', 'read_write'])
 const publishFailure = z.enum(PUBLISH_FAILURES)
 export const MAX_SCHEDULER_SOURCES = 8
 const source = z.object({ uid: opaque, token: opaque.nullable(), kind: kind.optional(), davPath: z.string().optional() })
-const grant = z.object({
+const grantFields = z.object({
   id: opaque, sourceUid: opaque, sourceToken: opaque.nullable(), mode,
   generation: z.number().int().nonnegative(), label: z.string().min(1).max(100), zone: z.string().min(1).max(100),
   phase: z.enum(['unpublished', 'fresh', 'stale', 'conflict']),
@@ -23,7 +23,8 @@ const grant = z.object({
   sources: z.array(source).min(1).max(MAX_SCHEDULER_SOURCES).optional(),
   pendingCopies: z.number().int().nonnegative().optional(),
   accessLevel: accessLevel.optional(), publishFailure: publishFailure.nullable().optional(),
-}).refine((g) => {
+})
+function validGrant(g: z.infer<typeof grantFields>) {
   const sources = g.sources ?? [{ uid: g.sourceUid, token: g.sourceToken }]
   if (sources[0]!.uid !== g.sourceUid || new Set(sources.map((s) => s.uid)).size !== sources.length
     || (sources.length === 1 && sources[0]!.token !== g.sourceToken)
@@ -39,7 +40,8 @@ const grant = z.object({
     const name = s.kind === 'events' && sources.length === 1 ? 'full' : `${s.kind}-${index + 1}`
     return s.davPath === `/outbound-caldav/${SOURCE_FORMAT[s.kind].home}/${g.id}/${name}/`
   })
-}).transform((g) => ({
+}
+const grant = grantFields.refine(validGrant).transform((g) => ({
   ...g,
   sources: (g.sources ?? [{ uid: g.sourceUid, token: g.sourceToken }]).map((s) => ({ ...s, kind: s.kind ?? 'events' as const })),
   pendingCopies: g.pendingCopies ?? 0,
@@ -98,6 +100,37 @@ const grantState = z.object({ grant, full: z.array(binding).max(2000), busy: z.a
     return { ...state, full, work }
   })
 const createResult = z.object({ grant, username: opaque, password: z.string().min(1).max(512), davUrl: z.url() })
+
+export function pairingCode(value: string) {
+  const trimmed = value.trim()
+  if (!/^[0-9A-HJKMNP-TV-Z]{5}-?[0-9A-HJKMNP-TV-Z]{5}$/i.test(trimmed)) return null
+  const code = trimmed.toUpperCase()
+  return code.slice(0, 5) + '-' + code.slice(-5)
+}
+
+const pairingId = z.uuidv4().lowercase()
+const pairingRequest = z.strictObject({
+  requestId: pairingId, label: z.string().regex(/^[^\p{C}\p{Zl}\p{Zp}]{1,64}$/u).refine((s) => s.trim() === s),
+  accessLevel, kinds: z.array(kind).min(1).max(SOURCE_KINDS.length).refine((values) => new Set(values).size === values.length),
+  expiresAt: timestamp,
+})
+const waitingPairing = z.strictObject({
+  grantId: pairingId, label: grantFields.shape.label, state: z.enum(['preparing', 'ready']), expiresAt: timestamp,
+})
+// Pairing has no legacy format. Require the complete wire shape before applying the ordinary DAV path checks.
+const preparedPairing = z.strictObject({
+  expiresAt: timestamp,
+  grant: grantFields.strict().extend({
+    id: pairingId, generation: z.literal(0), mode: z.literal('full'), accessLevel, sourceToken: opaque,
+    sources: z.array(source.strict().extend({ kind, token: opaque, davPath: z.string() })).min(1).max(MAX_SCHEDULER_SOURCES),
+    phase: z.literal('unpublished'), lastPublishedAt: z.null(), coverageStart: z.null(), coverageEnd: z.null(),
+    pendingCopies: z.literal(0), publishFailure: z.null(),
+  }).refine(validGrant),
+})
+
+export type PairingReview = z.infer<typeof pairingRequest> & { userCode: string }
+export type WaitingPairing = z.infer<typeof waitingPairing>
+export type PairingShare = Required<Extract<CreateGrant, { sources: unknown }>>
 
 export type Grant = z.infer<typeof grant>
 export type GrantState = z.infer<typeof grantState>
@@ -180,7 +213,7 @@ export function publishBody(g: Grant, snapshot: Snapshot) {
 export function createOwnerControl(scope: ControlScope, send: typeof fetch = (...args) => fetch(...args)) {
   const origin = verifiedNativeOrigin(scope.account.serverUrl)
 
-  async function request<T>(path: string, method: 'GET' | 'POST' | 'DELETE', schema?: z.ZodType<T>, body?: unknown): Promise<T> {
+  async function request<T>(path: string, method: 'GET' | 'POST' | 'DELETE', schema?: z.ZodType<T>, body?: unknown, expectedStatus?: number): Promise<T> {
     scope.assertCurrent()
     scope.signal.throwIfAborted()
     const token = scope.account.authToken
@@ -200,7 +233,7 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
       })
       scope.assertCurrent()
       request.signal.throwIfAborted()
-      if (!response.ok || (!schema && response.status !== 204)) {
+      if (!response.ok || (expectedStatus && response.status !== expectedStatus) || (!schema && response.status !== 204)) {
         if (method === 'POST' && path.endsWith('/publish') && [400, 413, 422].includes(response.status)) {
           const data = await boundedJSON(response, 1024).catch(() => undefined)
           const parsed = z.object({ code: publishFailure }).safeParse(data)
@@ -233,7 +266,39 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
 
   return {
     async capability() {
-      return request('/capability', 'GET', z.object({ enabled: z.literal(true), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
+      return request('/capability', 'GET', z.object({ enabled: z.literal(true), agentPairing: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
+    },
+    async lookupPairing(userCode: string) {
+      const code = pairingCode(userCode)
+      if (!code) throw new ControlError(0)
+      const result = await request('/pairings/lookup', 'POST', pairingRequest, { userCode: code }, 200)
+      if (Date.parse(result.expiresAt) <= Date.now()) throw new ControlError(0)
+      return result
+    },
+    async denyPairing({ userCode, requestId }: PairingReview) {
+      await request('/pairings/deny', 'POST', undefined, { userCode, requestId })
+    },
+    async pairings() {
+      const result = await request('/pairings', 'GET', z.strictObject({ pairings: z.array(waitingPairing).max(16) }), undefined, 200)
+      return result.pairings
+    },
+    async preparePairing(review: PairingReview, share: PairingShare) {
+      const { requestId, userCode } = review
+      if (Date.parse(review.expiresAt) <= Date.now() || share.mode !== 'full'
+        || (review.accessLevel === 'read_only' && share.accessLevel !== 'read_only')
+        || !share.sources.length || share.sources.length > MAX_SCHEDULER_SOURCES
+        || new Set(share.sources.map((s) => s.uid)).size !== share.sources.length
+        || share.sources.some((s) => !review.kinds.includes(s.kind))) throw new ControlError(0)
+      const { grant: g, expiresAt } = await request('/pairings/prepare', 'POST', preparedPairing, { requestId, userCode, share }, 201)
+      if (expiresAt !== review.expiresAt || g.id === requestId || g.label !== share.label || g.zone !== share.zone
+        || g.accessLevel !== share.accessLevel || g.sources.length !== share.sources.length
+        || share.sources.some(({ uid, kind }, i) => uid !== g.sources[i]!.uid || kind !== g.sources[i]!.kind)) {
+        throw new ControlError(0)
+      }
+      return g.id
+    },
+    async finishPairing(requestId: string, grantId: string) {
+      await request('/pairings/finish', 'POST', undefined, { requestId, grantId })
     },
     async sources() {
       return (await request('/sources', 'GET', z.object({ sourceUids: z.array(opaque).max(5000) }))).sourceUids

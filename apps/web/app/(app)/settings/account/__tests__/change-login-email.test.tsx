@@ -51,6 +51,22 @@ describe('Change email button', () => {
     expect(mocks.request).toHaveBeenCalledWith('new@example.test', 'pw', undefined)
   })
 
+  it.each([
+    [{ kind: 'rate-limited', retryAfterSeconds: 90 }, 'Too many attempts. Try again in 2 minutes.'],
+    [{ kind: 'rate-limited' }, 'Too many attempts. Wait a moment and try again.'],
+    [{ kind: 'unreachable' }, "Couldn't reach the server. Check your connection and try again."],
+  ])('a refused or unanswered password check (%o) does not blame the password', async (reauth, text) => {
+    mocks.request.mockResolvedValueOnce({ reauth })
+    render(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Change email' }))
+    fireEvent.change(screen.getByLabelText('New email'), { target: { value: 'new@example.test' } })
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'pw' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send confirmation link' }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.queryByText(/Current password is incorrect/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('2FA code')).not.toBeInTheDocument()
+  })
+
   it('Close clears an entered 2FA code and its method, so reopening starts at the app code', async () => {
     mocks.request.mockResolvedValue({ mfa: { kind: 'required' } })
     render(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)

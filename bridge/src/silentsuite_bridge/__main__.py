@@ -1221,11 +1221,17 @@ def _check_result_exit_code(result) -> int:
 def main():
     """Main entry point for the bridge CLI."""
     _restore_host_library_path()
+    if sys.argv[1:2] == ["agent"]:
+        from .agent_pair import main as agent_main
+
+        sys.exit(agent_main(sys.argv[2:]))
+
     # --help/-h before anything else (including update flags)
     if "--help" in sys.argv or "-h" in sys.argv:
         print(f"SilentSuite Bridge v{__version__}")
         print("E2EE CalDAV/CardDAV sync daemon\n")
         print("Usage: silentsuite-bridge [OPTIONS]\n")
+        print("  agent pair --help     Request access to shared collections without signing in\n")
         print("While the bridge runs, its dashboard (default http://localhost:37358/) shows")
         print("the status and DAV URLs and has Report a problem.\n")
         print("Options:")

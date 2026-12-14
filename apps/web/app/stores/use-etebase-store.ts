@@ -1472,6 +1472,25 @@ export async function hasOutstandingNoteCustody(itemUid: string): Promise<boolea
 }
 
 /**
+ * Whether the note has an edit queued on this device that replay will still send: custody that is
+ * pending, not held (the note's own refused text is always held) and not a legacy entry, which
+ * replay never sends. Unlike the check above, an unreadable queue answers false: this only lets a
+ * label say the edit waits, so unknown claims nothing.
+ */
+export async function hasWaitingNoteCustody(itemUid: string): Promise<boolean> {
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint })
+  if (!guard) return false
+  try {
+    const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+    assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+    return outstanding.some((entry) => entry.status === 'pending' && !entry.held && !isLegacyEntry(entry))
+  } catch {
+    return false
+  }
+}
+
+/**
  * Release proof (#744 §5): a fresh live copy of the note still equals `base`
  * (at its revision, when known) and the note has no outstanding custody,
  * before and after the read. Anything unproved resolves false.

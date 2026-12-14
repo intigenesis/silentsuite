@@ -1,10 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import type { ApprovalState } from './approval'
-import { ControlError, MAX_SCHEDULER_SOURCES, type CreateGrant, type Grant, type GrantCredentials, type GrantSource } from '@/app/lib/outbound-caldav/control'
+import {
+  ControlError, MAX_SCHEDULER_SOURCES, pairingCode,
+  type Grant, type GrantCredentials, type GrantSource, type PairingReview, type PairingShare, type WaitingPairing,
+} from '@/app/lib/outbound-caldav/control'
 import { SOURCE_FORMAT, SOURCE_KINDS, type SourceKind } from '@/app/lib/outbound-caldav/kinds'
 import { openOwnerScope, useCanShare, useExternalSharingEnabled, useOutboundSession, useOutboundStatus } from '@/app/lib/outbound-caldav/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -15,6 +18,7 @@ type Scope = ReturnType<typeof openOwnerScope>
 type Access = 'full' | 'read_only' | 'scheduler'
 type Collection = { uid: string; kind: SourceKind; name: string }
 const OUTLINE = 'rounded-md border border-[rgb(var(--border))] px-3 py-2 text-sm disabled:opacity-50'
+const PRIMARY = `${OUTLINE} bg-[rgb(var(--primary-strong))] text-white`
 const FIELD = `${OUTLINE} block w-full bg-[rgb(var(--background))]`
 const CARD = 'space-y-4 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4'
 const WARNING = 'rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-[rgb(var(--foreground))]'
@@ -81,8 +85,6 @@ export function ExternalSharingPage() {
   const enabled = useExternalSharingEnabled(session)
   const status = useOutboundStatus(session)
   const canShare = useCanShare(enabled)
-  // When this page created each share, so its approval is read again and an earlier refusal no longer counts.
-  const [created, setCreated] = useState<Record<string, number>>({})
   return (
     <section className="mx-auto max-w-2xl space-y-4">
       <h2 className="text-base font-semibold">External sharing</h2>
@@ -97,39 +99,162 @@ export function ExternalSharingPage() {
       {enabled && status?.availability === 'disabled' && <p role="status" className="text-sm">External sharing is disabled on this server.</p>}
       {enabled && status?.availability === 'unavailable' && <p role="status" className="text-sm">Could not check the current status of external sharing.</p>}
       {enabled && !canShare && <p role="status" className="text-sm">Creating shares requires an online connection and write access.</p>}
-      {session && <div key={`${session.epoch}:${session.fingerprint}:${session.userId}`} className="space-y-4">
-        {enabled && canShare && status?.availability === 'ready' && <CreateShare session={session} kinds={status.kinds}
-          onCreated={(id) => setCreated((current) => ({ ...current, [id]: Date.now() }))} />}
-        <ManageShares session={session} enabled={enabled} automatic={status?.grants} refused={status?.refused} live={status?.availability === 'ready'}
-          created={created} />
-      </div>}
+      {session && <SessionShares key={`${session.epoch}:${session.fingerprint}:${session.userId}`} session={session} enabled={enabled} canShare={canShare} status={status} />}
     </section>
   )
 }
 
-function CreateShare({ session, kinds, onCreated }: {
+function SessionShares({ session, enabled, canShare, status }: {
+  session: Session; enabled: boolean; canShare: boolean; status: ReturnType<typeof useOutboundStatus>
+}) {
+  // A new approval supersedes an earlier refusal. Keep refreshes within the account that created the share.
+  const [created, setCreated] = useState<Record<string, number>>({})
+  const [refresh, setRefresh] = useState<PairingRefresh>()
+  const onCreated = (id: string) => setCreated((current) => ({ ...current, [id]: Date.now() }))
+  const pairing = !!status?.agentPairing && !!status.kinds
+  return <div className="space-y-4">
+    {enabled && canShare && status?.availability === 'ready' && <ShareForms key={String(pairing)}
+      session={session} kinds={status.kinds} agentPairing={pairing} onCreated={onCreated} onPairing={(result) => {
+        if (result) onCreated(result.grantId)
+        setRefresh({ approved: result ?? undefined })
+      }} />}
+    <ManageShares session={session} enabled={enabled} automatic={status?.grants} refused={status?.refused}
+      live={status?.availability === 'ready'} created={created} pairing={pairing} refresh={refresh} />
+  </div>
+}
+
+type PairingOutcome = { grantId: string; finished: boolean; expiresAt: string } | null
+
+function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
+  session: Session; kinds?: readonly SourceKind[]; agentPairing: boolean
+  onCreated: (id: string) => void; onPairing: (outcome: PairingOutcome) => void
+}) {
+  const account = useAuthStore((s) => s.user?.email || session.userId)
+  const notesEnabled = useNotesEnabled()
+  const [code, setCode] = useState('')
+  const [review, setReview] = useState<PairingReview | null>(null)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [manual, setManual] = useState(!agentPairing)
+  const [creating, setCreating] = useState(false)
+  const active = useRef<Scope | null>(null)
+  const permitted = useMemo(() => review ? kinds?.filter((kind) => review.kinds.includes(kind)) : kinds, [kinds, review])
+  const reset = () => {
+    active.current?.close()
+    active.current = null
+    setBusy(false)
+    setCreating(false)
+    setReview(null)
+    setCode('')
+  }
+  useEffect(() => {
+    window.addEventListener('pagehide', reset)
+    return () => { window.removeEventListener('pagehide', reset); active.current?.close() }
+  }, [])
+  useEffect(() => {
+    if (!review && !code) return
+    const delay = review ? Math.max(0, Date.parse(review.expiresAt) - Date.now()) : 600_000
+    const timer = setTimeout(() => {
+      reset()
+      setMessage('This request expired. Ask your agent for a new code.')
+    }, delay)
+    return () => clearTimeout(timer)
+  }, [review, code])
+
+  const decide = async () => {
+    if (active.current || creating) return
+    const scope = openOwnerScope(session, 'write')
+    active.current = scope
+    setBusy(true)
+    setMessage('')
+    setCode('')
+    try {
+      if (review) {
+        await scope.control.denyPairing(review)
+        scope.assertCurrent()
+        setReview(null)
+        setMessage('Request denied.')
+      } else {
+        const userCode = pairingCode(code)
+        if (!userCode) return
+        const result = await scope.control.lookupPairing(userCode)
+        scope.assertCurrent()
+        setManual(false)
+        setReview({ ...result, userCode })
+      }
+    } catch {
+      if (!scope.signal.aborted) setMessage(review ? 'Could not deny this request. Try again.'
+        : 'Could not find a pending request. Check the code and try again.')
+    } finally {
+      scope.close()
+      if (active.current === scope) { active.current = null; setBusy(false) }
+    }
+  }
+
+  return <>
+    {agentPairing && <div className={CARD}>
+      <h3 className="font-medium">Approve an agent</h3>
+      <p className="text-sm">Only enter a code from an agent you just asked to connect. Anyone can choose this name. If someone sent you a code unexpectedly, don’t enter it. If you already entered it, deny the request.</p>
+      {review ? <>
+        <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-2 break-words text-sm [&>dt]:text-[rgb(var(--muted))]">
+          <dt>Agent code</dt><dd className="font-mono">{review.userCode}</dd>
+          <dt>Your account</dt><dd><bdi>{account}</bdi></dd>
+          <dt>Agent’s chosen name</dt><dd><bdi>{review.label}</bdi></dd>
+          <dt>Requested access</dt><dd>{review.accessLevel === 'read_write' ? 'Full access' : 'Read only'}</dd>
+          <dt>Requested collections</dt><dd>{review.kinds.map((kind) => KINDS[kind].group).join(', ')}</dd>
+          <dt>Expires</dt><dd>{new Date(review.expiresAt).toLocaleString()}</dd>
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={OUTLINE} disabled={busy || creating} onClick={() => void decide()}>Deny</button>
+          <button type="button" className={OUTLINE} disabled={busy || creating} onClick={() => { reset(); setMessage('') }}>Enter another code</button>
+        </div>
+      </> : <div className="flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-1 space-y-1 text-sm">Agent code
+          <input type="text" className={FIELD} value={code} disabled={busy} autoComplete="off" autoCorrect="off" spellCheck={false}
+            maxLength={32} placeholder="XXXXX-XXXXX" onChange={(e) => { setCode(e.target.value); setMessage('') }} />
+        </label>
+        <button type="button" className={PRIMARY} disabled={!pairingCode(code) || busy || creating}
+          onClick={() => void decide()}>Review request</button>
+      </div>}
+      {message && <p role="status" className="text-sm">{message}</p>}
+    </div>}
+    {!manual && !review ? (
+      <button type="button" className={OUTLINE} disabled={busy} onClick={() => setManual(true)}>Create a share manually</button>
+    ) : <CreateShare key={review ? review.requestId + String(notesEnabled) : 'manual'}
+      session={session} kinds={permitted} notesEnabled={notesEnabled} onCreated={onCreated}
+      review={review} disabled={busy} onBusy={setCreating} onPairing={(result) => {
+        reset()
+        setMessage(result?.finished ? '' : 'Could not confirm the approval. Check existing shares before trying again.')
+        onPairing(result)
+      }} />}
+  </>
+}
+
+function CreateShare({ session, kinds, notesEnabled, onCreated, review, disabled, onBusy, onPairing }: {
+  notesEnabled: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
   session: Session; kinds?: readonly SourceKind[]; onCreated: (grantId: string) => void
 }) {
   const calendarsInStore = useEtebaseStore((s) => s.collections.calendar)
   const tasksInStore = useEtebaseStore((s) => s.collections.tasks)
   const contactsInStore = useEtebaseStore((s) => s.collections.contacts)
   const notesInStore = useEtebaseStore((s) => s.collections.notes)
-  const notesEnabled = useNotesEnabled()
   const scopeRef = useRef<Scope | null>(null)
   const creating = useRef(false)
   const [collections, setCollections] = useState<Collection[] | null>(null)
   const [picked, setPicked] = useState<string[]>([])
   const [sourceUid, selectCalendar] = useState('')
   const [ticked, setTicked] = useState<string[] | null>(null)
-  const [access, setAccess] = useState<Access>('full')
+  const [access, setAccess] = useState<Access>(review ? 'read_only' : 'full')
   const [label, setLabel] = useState('')
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [consent, setConsent] = useState(false)
   const [credentials, setCredentials] = useState<GrantCredentials | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEffect(() => { onBusy(busy || !!credentials) }, [busy, credentials, onBusy])
   const legacy = !kinds
-  const accessChoices = legacy ? LEGACY_ACCESS : ACCESS
+  const accessChoices: Access[] = review ? (review.accessLevel === 'read_write' ? ['read_only', 'full'] : ['read_only'])
+    : legacy ? LEGACY_ACCESS : ACCESS
   const maxPicked = legacy ? 1 : MAX_SCHEDULER_SOURCES
 
   useEffect(() => {
@@ -140,6 +265,10 @@ function CreateShare({ session, kinds, onCreated }: {
 
   useEffect(() => {
     const scope = openOwnerScope(session, 'write')
+    if (review) {
+      setConsent(false)
+      setCollections(null)
+    }
     const listed: [SourceKind, { uid: string }[] | undefined][] = [
       ['events', calendarsInStore], ['tasks', tasksInStore], ['contacts', contactsInStore],
       ...(notesEnabled ? [['notes', notesInStore] as [SourceKind, { uid: string }[] | undefined]] : []),
@@ -170,7 +299,7 @@ function CreateShare({ session, kinds, onCreated }: {
       if (!scope.signal.aborted) setError('Could not load your collections. Reload the page to try again.')
     })
     return () => scope.close()
-  }, [session, kinds, calendarsInStore, tasksInStore, contactsInStore, notesInStore, notesEnabled])
+  }, [session, kinds, review, calendarsInStore, tasksInStore, contactsInStore, notesInStore, notesEnabled])
 
   const busyUids = ticked ?? []
   const scheduler = access === 'scheduler'
@@ -192,7 +321,7 @@ function CreateShare({ session, kinds, onCreated }: {
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault()
     const scope = scopeRef.current
-    if (!scope || !ready || !label.trim() || !consent || credentials || creating.current) return
+    if (disabled || !scope || !ready || !label.trim() || !consent || credentials || creating.current) return
     // Address books and notebooks carry no times; the server still records a zone for every share.
     let validZone = 'UTC'
     if (showZone) {
@@ -216,19 +345,25 @@ function CreateShare({ session, kinds, onCreated }: {
         const collection = item && await nativeSource(session.account, item.uid, item.kind, scope.assertCurrent)
         scope.assertCurrent()
         if (!item || !collection || (collection.getMeta().name || KINDS[item.kind].untitled) !== item.name) {
+          setConsent(false)
           setError('The selected collections changed. Reload the page and confirm the share again.')
           return
         }
       }
-      const input: CreateGrant = scheduler && selected
-        ? { sourceUid: selected.uid, mode: 'scheduler', label: label.trim(), zone: validZone, busySourceUids: busyUids.filter((uid) => uid !== selected.uid) }
-        : legacy
-          ? { mode: 'full', sourceUid: chosen[0]!.uid, label: label.trim(), zone: validZone }
-          : {
-            mode: 'full', label: label.trim(), zone: validZone, accessLevel: access === 'read_only' ? 'read_only' : 'read_write',
-            sources: chosen.map(({ uid, kind }) => ({ uid, kind })),
-          }
-      const result = await scope.control.create(input)
+      const base = { label: label.trim(), zone: validZone }
+      const full: PairingShare = {
+        ...base, mode: 'full', accessLevel: access === 'read_only' ? 'read_only' : 'read_write',
+        sources: chosen.map(({ uid, kind }) => ({ uid, kind })),
+      }
+      if (review) {
+        const result = await scope.control.approvePairing(review, full)
+        scope.assertCurrent()
+        onPairing({ ...result, expiresAt: review.expiresAt })
+        return
+      }
+      const result = await scope.control.create(scheduler && selected
+        ? { ...base, sourceUid: selected.uid, mode: 'scheduler', busySourceUids: busyUids.filter((uid) => uid !== selected.uid) }
+        : legacy ? { ...base, mode: 'full', sourceUid: chosen[0]!.uid } : full)
       scope.assertCurrent()
       onCreated(result.grant.id)
       setCredentials(result)
@@ -236,6 +371,7 @@ function CreateShare({ session, kinds, onCreated }: {
       setLabel('')
       setPicked([])
     } catch (error) {
+      if (review && !scope.signal.aborted) return onPairing(null)
       if (!scope.signal.aborted) setError(error instanceof ControlError && error.status === 404
         ? 'External sharing is disabled or a selected collection is unavailable.'
         : 'Could not confirm a new share. Check existing shares before trying again.')
@@ -247,18 +383,18 @@ function CreateShare({ session, kinds, onCreated }: {
 
   return (
     <div className={CARD}>
-      <h3 className="font-medium">Create a share</h3>
+      <h3 className="font-medium">{review ? 'Choose what to share' : 'Create a share'}</h3>
       {credentials ? <Credentials value={credentials} close={() => setCredentials(null)} /> : (
         <form onSubmit={handleCreate} className="space-y-4">
-          <fieldset disabled={busy || !collections?.length} className="space-y-4">
+          <fieldset disabled={disabled || busy || !collections?.length} className="space-y-4">
             <div className="space-y-1">
               <label className="block space-y-1 text-sm">Access
                 <select className={FIELD} value={access} onChange={(e) => {
                   setAccess(accessChoices.find((value) => value === e.target.value) ?? 'full'); selectCalendar(''); setConsent(false)
                 }}>
-                  <option value="full">Full access</option>
+                  {accessChoices.includes('full') && <option value="full">Full access</option>}
                   {!legacy && <option value="read_only">Read only</option>}
-                  <option value="scheduler">Scheduling access</option>
+                  {!review && <option value="scheduler">Scheduling access</option>}
                 </select>
               </label>
               {access === 'read_only' && <p className="text-sm text-[rgb(var(--muted))]">{READ_ONLY_HINT}</p>}
@@ -312,12 +448,13 @@ function CreateShare({ session, kinds, onCreated }: {
               <input className={FIELD} value={zone} maxLength={100} required onChange={(e) => { setZone(e.target.value); setConsent(false) }} />
             </label>}
             <Warnings scheduler={scheduler} calendars={busyUids.length} kinds={chosenKinds} readOnly={access === 'read_only'} />
+            {review && <p className={WARNING}>Your agent may send shared data to its AI provider. Malicious instructions in shared content could trick an agent with Full access into changing or deleting your data.</p>}
             {scheduler && <p className="text-sm">Use Busy to check availability and Bookings as the destination.</p>}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
               <span>{scheduler ? 'I confirm these calendars, recipient, access and timezone.' : 'I confirm these collections, recipient and access.'}</span>
             </label>
-            <button type="submit" className={OUTLINE} disabled={!ready || !consent || !label.trim()}>{busy ? 'Creating share…' : 'Create share'}</button>
+            <button type="submit" className={review ? PRIMARY : OUTLINE} disabled={!ready || !consent || !label.trim()}>{review ? (busy ? 'Approving…' : 'Approve agent') : busy ? 'Creating share…' : 'Create share'}</button>
           </fieldset>
         </form>
       )}
@@ -378,13 +515,69 @@ function Credentials({ value, close }: { value: GrantCredentials; close: () => v
   )
 }
 
-function ManageShares({ session, enabled, automatic, refused, live, created }: {
+type PairingRefresh = { approved?: Pick<WaitingPairing, 'grantId' | 'expiresAt'> }
+
+// Keep staged grants out of the publisher and the ordinary confirmation flow. Only this page polls for pickup.
+function useWaitingPairings(session: Session, supported: boolean, refresh: PairingRefresh | undefined, round: number,
+  setManual: (grants: Grant[]) => void) {
+  const [waiting, setWaiting] = useState<WaitingPairing[]>([])
+  const [failed, setFailed] = useState(false)
+  const known = useRef(new Map<string, number>())
+  useEffect(() => {
+    if (!supported && !known.current.size) return
+    const scope = openOwnerScope(session, 'manual')
+    const deadlines = known.current
+    if (refresh?.approved) deadlines.set(refresh.approved.grantId, Date.parse(refresh.approved.expiresAt))
+    let timer: ReturnType<typeof setTimeout>
+    let reconcile = !!refresh
+    const check = async () => {
+      const started = Date.now()
+      try {
+        const pending = await scope.control.pairings()
+        scope.assertCurrent()
+        for (const row of pending) deadlines.set(row.grantId, Date.parse(row.expiresAt))
+        const missing = [...deadlines].filter(([id]) => !pending.some((row) => row.grantId === id))
+        if (reconcile || missing.length) {
+          // Pickup can move a grant between lists. Never infer expiry from the publisher's cached list.
+          const grants = await scope.control.list()
+          scope.assertCurrent()
+          setManual(grants)
+          reconcile = false
+          for (const [id, deadline] of missing) {
+            if (deadline <= started && !grants.some((g) => g.id === id)) {
+              const { deleteGrantApproval } = await import('./approval')
+              scope.assertCurrent()
+              await deleteGrantApproval(id, scope).catch(() => undefined)
+              scope.assertCurrent()
+            }
+            deadlines.delete(id)
+          }
+        }
+        setWaiting(pending.filter((row) => Date.parse(row.expiresAt) > started))
+        setFailed(false)
+      } catch {
+        if (scope.signal.aborted) return
+        setFailed(true)
+      }
+      const next = [...deadlines.values()].filter((deadline) => deadline > started)
+      if (next.length) timer = setTimeout(check, Math.max(0, Math.min(5_000, Math.min(...next) - Date.now())))
+    }
+    void check()
+    return () => { clearTimeout(timer); scope.close() }
+  }, [session, supported, refresh, round, setManual])
+  return { waiting, failed }
+}
+
+function ManageShares({ session, enabled, automatic, refused, live, created, pairing, refresh }: {
+  pairing: boolean; refresh?: PairingRefresh
   session: Session; enabled: boolean; automatic?: Grant[]; refused?: Record<string, number>; live: boolean; created: Record<string, number>
 }) {
   const collections = useEtebaseStore((s) => s.collections)
-  const [lastKnown, setLastKnown] = useState<Grant[] | undefined>()
-  useEffect(() => { if (automatic && enabled) setLastKnown(automatic) }, [automatic, enabled])
-  const [manual, setManual] = useState<Grant[] | undefined>()
+  const [listed, setListed] = useState<Grant[] | undefined>(enabled ? automatic : undefined)
+  useEffect(() => { if (automatic && enabled) setListed(automatic) }, [automatic, enabled])
+  const [manualPairing, setManualPairing] = useState(false)
+  const [pairingRound, setPairingRound] = useState(0)
+  const { waiting, failed } = useWaitingPairings(session, pairing || manualPairing, refresh, pairingRound, setListed)
   const [revoked, setRevoked] = useState<string[]>([])
   const [confirm, setConfirm] = useState<Grant | null>(null)
   // Names come from the collections themselves; 'missing' when one of them cannot be identified.
@@ -442,7 +635,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created }: {
       setApprove((current) => current?.grant !== grant ? current : found ? { grant, names } : { grant, missing: true })
     })
   }
-  const grants = ((enabled ? automatic ?? lastKnown : undefined) ?? manual)?.filter((grant) => !revoked.includes(grant.id))
+  const grants = listed?.filter((grant) => !revoked.includes(grant.id))
   // Read approvals again only when the listed shares or their sources change, not on every status poll.
   const approvalKey = grants?.length ? JSON.stringify([approvalRound, created, ...grants.map((grant) => [
     grant.id, grant.mode, grant.accessLevel, ...grant.sources.map(({ uid, kind }) => `${kind}:${uid}`),
@@ -485,10 +678,34 @@ function ManageShares({ session, enabled, automatic, refused, live, created }: {
       <button type="button" className={OUTLINE} disabled={working} onClick={() => { setApprovalRound((round) => round + 1); void run(async (scope) => {
         const listed = await scope.control.list()
         scope.assertCurrent()
-        setManual(listed)
+        setListed(listed)
+        // Opted-out and read-only sessions have no publisher capability to consult.
+        if (!pairing) {
+          const capability = await scope.control.capability().catch(() => null)
+          scope.assertCurrent()
+          setManualPairing(!!capability?.agentPairing && !!capability.kinds)
+        }
+        setPairingRound((round) => round + 1)
       }) }}>List shares</button>
+      {failed && <p role="alert" className="text-sm">Could not check agent requests. List shares again before trying to pair.</p>}
+      {waiting.filter((row) => !revoked.includes(row.grantId)).map((row) => (
+        <div key={row.grantId} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="min-w-0 break-words">
+            <p className="font-medium"><bdi>{row.label}</bdi></p>
+            <p>{row.state === 'ready' ? 'Waiting for your agent to collect access' : 'Approval incomplete. Cancel this request and pair again.'}</p>
+            <p>Expires {new Date(row.expiresAt).toLocaleString()}</p>
+          </div>
+          <button type="button" className={OUTLINE} disabled={working} aria-label={`Cancel pairing for ${row.label}`}
+            onClick={() => void run(async (scope) => {
+              await scope.control.revoke(row.grantId)
+              scope.assertCurrent()
+              setRevoked((ids) => [...ids, row.grantId])
+              setPairingRound((round) => round + 1)
+            })}>Cancel pairing</button>
+        </div>
+      ))}
       {grants && (!enabled || !live || !automatic) && <p className="text-sm text-[rgb(var(--muted))]">Status at the last successful check.</p>}
-      {grants?.length === 0 && <p className="text-sm">No shares.</p>}
+      {grants?.length === 0 && !waiting.length && <p className="text-sm">No shares.</p>}
       {grants && grants.length > 0 && <ul className="divide-y divide-[rgb(var(--border))]">
         {grants.map((grant) => {
           const approval = approvalState(grant)
@@ -545,7 +762,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created }: {
             // The approval is saved; a failed refresh only leaves the last listed status in place.
             const listed = await scope.control.list().catch(() => null)
             scope.assertCurrent()
-            if (listed) setManual(listed)
+            if (listed) setListed(listed)
           }) }}>Confirm</button>}
           {/* Cancel stays open while names are looked up; once they are shown, work in progress is the save, which it cannot stop. */}
           <button type="button" className={OUTLINE} disabled={working && !!approve.names} onClick={() => setApprove(null)}>Cancel</button>

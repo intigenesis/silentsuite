@@ -6,6 +6,7 @@ import {
   MAX_NOTE_COPY_REVISIONS,
   deleteHeldNoteRecord,
   hasOutstandingNoteCustody,
+  hasWaitingNoteCustody,
   isNotebookKnownDeleted,
   isOwnNoteCopyItem,
   loadNoteCopyItem,
@@ -36,6 +37,7 @@ import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-n
 import { androidDomainCanWrite, androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { noteTextInPageChanged } from '@/app/lib/note-text-in-other-tabs'
+import { onCountChange } from '@/app/lib/offline-queue'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canWriteNotebook, newNoteNotebook, useNotebookStore } from '@/app/stores/use-notebook-store'
 
@@ -64,6 +66,8 @@ export interface NoteSaveCapture {
    * and 'notebook-deleted' when its notebook was deleted elsewhere.
    */
   onRefused?: (reason?: NoteSaveRefusal) => void
+  /** Called when the save was queued on this device for offline replay instead of reaching the server. */
+  onQueued?: () => void
 }
 
 /** A mounted note editor's registration (#744 §2): read-only views of its own lineage state. */
@@ -221,6 +225,9 @@ function noteWriteAccepted(id: string, committed: string | null, older: (string 
   return new Set(superseded)
 }
 
+/** How many replayed writes of each note the server accepted in this tab; only compared with an earlier count. */
+const replayedNoteWrites = new Map<string, number>()
+
 /**
  * Offline replay wrote the note at `committed` (null for its delete) over `older`, and records
  * it as a live save or delete does. Not a replayed edit of a note this page does not list (its
@@ -228,7 +235,44 @@ function noteWriteAccepted(id: string, committed: string | null, older: (string 
  */
 export function noteReplayAccepted(id: string, committed: string | null, older: (string | null | undefined)[]): void {
   if (committed !== null && !useNoteStore.getState().notes.some((n) => n.id === id)) return
+  if (committed !== null) replayedNoteWrites.set(id, (replayedNoteWrites.get(id) ?? 0) + 1)
   noteWriteAccepted(id, committed, older)
+}
+
+/**
+ * Watches an edit of the note that the store queued on this device. Calls `onNotWaiting` once
+ * the queue no longer has a record of the note that replay will send (held, discarded, or an
+ * unreadable queue), unless replay in this tab had the server accept a write of the note meanwhile:
+ * the server row that follows says so. Checks on each queue change in this tab and whenever the
+ * tab is shown again. Returns the function that stops watching.
+ */
+export function watchQueuedNoteEdit(id: string, onNotWaiting: () => void): () => void {
+  const accountEpoch = getAccountEpoch()
+  const replayed = replayedNoteWrites.get(id) ?? 0
+  let watching = true
+  const check = async () => {
+    const waiting = await hasWaitingNoteCustody(id)
+    if (!watching || waiting || !isCurrentAccountEpoch(accountEpoch)) return
+    if ((replayedNoteWrites.get(id) ?? 0) !== replayed) return
+    watching = false
+    stop()
+    onNotWaiting()
+  }
+  // Replay in another tab changes the queue without telling this one: check again when this tab is shown.
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') void check()
+  }
+  const unsubscribe = onCountChange(() => { void check() })
+  document.addEventListener('visibilitychange', onVisible)
+  const stop = () => {
+    unsubscribe()
+    document.removeEventListener('visibilitychange', onVisible)
+  }
+  void check()
+  return () => {
+    watching = false
+    stop()
+  }
 }
 
 /**
@@ -237,6 +281,17 @@ export function noteReplayAccepted(id: string, committed: string | null, older: 
  * only as long as the record itself.
  */
 const optimisticNoteRecords = new WeakMap<StoredNote, StoredNote>()
+
+/** Records of saves made here that the store queued on this device, until a server row replaces them. */
+const queuedNoteRecords = new WeakSet<StoredNote>()
+
+/**
+ * Whether the note's row is the record of a save made here that was queued on this device and
+ * not yet replaced by a server row. In memory only, so a reload or another tab never shows it.
+ */
+export function isQueuedNoteRecord(row: StoredNote): boolean {
+  return queuedNoteRecords.has(row)
+}
 
 /** For the record of a save made here, the row the first such save started from; any other row as it is. */
 function rowBeforeRunningSaves(row: StoredNote): StoredNote {
@@ -1431,6 +1486,10 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           if (outcome === false) {
             rollback()
             return false
+          }
+          if (outcome === 'queued') {
+            queuedNoteRecords.add(pending)
+            capture.onQueued?.()
           }
           // Proved acceptance releases only the obligation this save owed, if the map still holds it.
           if (obligated && owed) releaseNoteObligation(id, owed)

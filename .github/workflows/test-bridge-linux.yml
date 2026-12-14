@@ -80,6 +80,8 @@ jobs:
         run: |
           dist/silentsuite-bridge --version
           dist/silentsuite-bridge --help
+          SILENTSUITE_PACKAGED_BINARY="$PWD/dist/silentsuite-bridge" \
+            python -m pytest tests/test_agent_pair.py::test_pair_entrypoint -v --tb=short
           SILENTSUITE_DATA_DIR="$(mktemp -d)" dist/silentsuite-bridge --list-accounts | grep -F "No accounts configured."
           python scripts/check_frozen_etebase.py dist/silentsuite-bridge
 

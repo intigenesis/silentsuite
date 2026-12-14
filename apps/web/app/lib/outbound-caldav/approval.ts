@@ -146,14 +146,18 @@ function byManager(entries: readonly Entry[]) {
   return groups
 }
 
+export class ExistingApprovalError extends Error {}
+
 /** Approve the grant's current sources, mode and access, creating the approvals collection when needed. */
-export async function writeGrantApproval(grant: ApprovalGrant, context: ApprovalContext): Promise<void> {
+export async function writeGrantApproval(grant: ApprovalGrant, context: ApprovalContext, mode: 'create' | 'replace' = 'replace'): Promise<void> {
   const { account, assertCurrent } = context
   const content = approvalContent(grant)
   const collections = await ownedCollections(context)
   const existing = (await readEntries(context, collections)).filter((entry) => entry.grantId === grant.id)
   const mtime = Date.now()
   if (existing.length) {
+    // Pairing can only add a new grant. Even a malformed existing item reserves its ID.
+    if (mode === 'create') throw new ExistingApprovalError()
     if (existing.every((entry) => entry.content === content)) return
     // Rewrite every record for this grant so none keeps an older, wider approval.
     for (const entry of existing) {

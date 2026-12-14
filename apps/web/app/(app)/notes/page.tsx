@@ -10,8 +10,9 @@ import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { NoteContactLinks } from './NoteContactLinks'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
-import { useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
+import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
 import { ArrowLeft, Eye, Folder, Plus, Search, StickyNote, Trash2, WifiOff } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { DateFormat, Note, TimeFormat } from '@silentsuite/core'
@@ -24,6 +25,7 @@ import {
   getNoteObligation,
   holdNoteDraft,
   isNoteRefusal,
+  isQueuedNoteRecord,
   observeNoteCustody,
   proveNoteBase,
   readNewerNoteVersion,
@@ -33,6 +35,7 @@ import {
   releaseHeldNoteDraft,
   releaseNoteObligation,
   useNoteStore,
+  watchQueuedNoteEdit,
   type NoteCopyFailure,
   type NoteCopyResult,
   type NoteRefusal,
@@ -99,8 +102,11 @@ const PREVIEW_CLASS = [
 
 type Draft = { title: string; content: string }
 
-/** Autosave progress shown next to the editor. 'clean' renders nothing. */
-type SaveState = 'clean' | 'pending' | 'saving' | 'saved' | 'failed' | 'copied'
+/**
+ * Autosave progress shown next to the editor. 'clean' renders nothing. 'queued': the store kept
+ * the text on this device for the offline queue, and the server does not have it yet.
+ */
+type SaveState = 'clean' | 'pending' | 'saving' | 'saved' | 'queued' | 'failed' | 'copied'
 
 /** The message for each reason a new note was not added to the list. */
 const NOT_CREATED_KEY = {
@@ -369,6 +375,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   const [saveState, setSaveState] = useState<SaveState>(
     held ? (held.failed || held.copy ? 'failed' : 'pending') : copied ? 'copied' : 'clean',
   )
+  // Opened on the record of a save this tab queued: the label says so once the queue confirms it still waits.
+  const [openedOnQueued] = useState(() => !held && !copied && isQueuedNoteRecord(note))
   const [moving, setMoving] = useState(false)
   const [moveFailed, setMoveFailed] = useState(false)
   // The notebook chosen in the picker; nothing moves until Move is pressed, because the arrow
@@ -378,9 +386,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   const editorHintId = useId()
   // A move pressed from Move that did not happen returns focus to the picker once it is enabled again.
   const [refocusPicker, setRefocusPicker] = useState(false)
-  // Whether "Saved" is worth announcing: only for a save that ends a failed state.
+  // The state ("saved" or "queued") whose save ended a failed state: only that one is announced.
   const failedBeforeRef = useRef(false)
-  const [announceSaved, setAnnounceSaved] = useState(false)
+  const [announceSaved, setAnnounceSaved] = useState<SaveState | null>(null)
   // Announcements start empty, so text the editor opens with is read out once it fills in.
   const [announcing, setAnnouncing] = useState(false)
   // Why the server refused this text, while it is unsaved (#1113 D1).
@@ -463,7 +471,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     queuedRef.current = draft
     inFlightRef.current += 1
     setSaveState('saving')
-    const settle = (saved: boolean) => {
+    const settle = (saved: boolean, queued = false) => {
       inFlightRef.current -= 1
       if (inFlightRef.current > 0) return
       queuedRef.current = null
@@ -491,7 +499,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       if (unmountedRef.current) return
       // A draft typed back to the saved text while this save ran leaves nothing unsaved or refused.
       const clean = !isDirty()
-      setSaveState(saved ? (clean ? 'saved' : 'pending') : clean ? 'clean' : 'failed')
+      setSaveState(saved ? (clean ? (queued ? 'queued' : 'saved') : 'pending') : clean ? 'clean' : 'failed')
       if (saved) {
         setRefusal(null)
         setCopy((state) => (state === 'running' ? state : 'idle'))
@@ -510,20 +518,22 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       .then(async () => {
         if (!isCurrentAccountEpoch(accountEpoch)) return false
         let savedRevision: string | null = null
+        let queued = false
         const saved = await updateNote(note.id, draft, {
           base: lineage.base,
           obligation,
           onSaved: (etag) => { savedRevision = etag },
           onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
+          onQueued: () => { queued = true },
         })
         if (saved && isCurrentAccountEpoch(accountEpoch)) {
           // An accepted save advances only its own lineage; a queued one has no known revision.
           lineage.base = { ...draft, revision: savedRevision }
           if (lineageRef.current === lineage) savedRef.current = draft
         }
-        return saved
+        return saved ? (queued ? 'queued' : 'saved') : false
       })
-      .then(settle)
+      .then((outcome) => settle(outcome !== false, outcome === 'queued'))
       .catch(() => settle(false))
   }, [accountEpoch, note.id, updateNote])
 
@@ -590,6 +600,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     draftRef.current = { title: note.title, content: note.content }
     savedRef.current = draftRef.current
     setRefusal(null)
+    // A server row with the queued text means the server has it; other text means this text is not what it has.
+    // A blank title comes back as "Untitled" (noteFromEtebaseItem in packages/core).
+    const sameTitle = note.title === base.title || (!base.title.trim() && note.title === 'Untitled')
+    const serverHasQueued = note.revision !== null && sameTitle && note.content === base.content
+    setSaveState((state) => (state === 'queued' ? (serverHasQueued ? 'saved' : 'clean') : state))
     void releaseIfProved()
   }, [note.title, note.content, note.revision, releaseIfProved, cleanGen])
 
@@ -723,6 +738,31 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     },
   }), [flush, note.id])
 
+  // While open, this editor says itself when a save of its note is queued on this device, so the
+  // shared toast skips those edits. The claim ends when the editor closes; the save the closing
+  // starts queues only after an await, so it gets the toast again.
+  useEffect(() => quietOfflineToastFor('notes', note.id), [note.id])
+
+  // A note opened again on its queued record (this tab only) says the edit waits once the queue
+  // confirms it; until then, and when it no longer waits, the label claims nothing.
+  useEffect(() => {
+    if (!openedOnQueued) return
+    let current = true
+    void hasWaitingNoteCustody(note.id).then((waiting) => {
+      const row = useNoteStore.getState().notes.find((n) => n.id === note.id)
+      if (!current || !waiting || !row || !isQueuedNoteRecord(row) || isDirty() || inFlightRef.current > 0) return
+      setSaveState((state) => (state === 'clean' ? 'queued' : state))
+    })
+    return () => { current = false }
+  }, [openedOnQueued, note.id])
+
+  // A queued edit that replay holds, or that is discarded, no longer waits to sync: the label then
+  // claims nothing. One the server accepts turns Saved when its row comes in (the adoption above).
+  useEffect(() => {
+    if (saveState !== 'queued') return
+    return watchQueuedNoteEdit(note.id, () => setSaveState((state) => (state === 'queued' ? 'clean' : state)))
+  }, [saveState, note.id])
+
   // A new note arrives with a default title; select it so typing replaces it.
   useEffect(() => {
     if (!autoFocusTitle) return
@@ -753,18 +793,20 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     else pickerRef.current?.focus()
   }, [refocusPicker, moving, moveRunning, pickerDisabled])
 
-  // Only failure, a copy and the save that ends a failure are announced; typing, saving and
-  // an ordinary save are shown but not read out (WCAG 4.1.3 without the noise).
+  // Only failure, a copy and the save that ends a failure (saved, or queued on this device) are
+  // announced; typing, saving and an ordinary save are shown but not read out (WCAG 4.1.3 without the noise).
   useEffect(() => {
     if (saveState === 'failed') {
       failedBeforeRef.current = true
-      setAnnounceSaved(false)
-    } else if (saveState === 'saved') {
-      if (failedBeforeRef.current) setAnnounceSaved(true)
+      setAnnounceSaved(null)
+    } else if (saveState === 'saved' || saveState === 'queued') {
+      // Read out only when this ends a failure, not when a queued save later turns Saved: the
+      // announcement below is bound to the state it was set for, so not even one render says Saved.
+      setAnnounceSaved(failedBeforeRef.current ? saveState : null)
       failedBeforeRef.current = false
     } else {
       if (saveState === 'clean') failedBeforeRef.current = false
-      setAnnounceSaved(false)
+      setAnnounceSaved(null)
     }
   }, [saveState])
 
@@ -803,6 +845,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     void handleMove(pendingTarget)
   }
 
+  // Where a queued save's text is and why it waits; a label for it never says a bare Saved.
+  const queuedLabel = isOnline ? t('saveStateQueuedOnline') : t('saveStateQueuedOffline')
+
   const saveAnnouncement = !announcing
     ? ''
     : moveFailed
@@ -811,9 +856,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
         ? t('saveStateFailed')
         : saveState === 'copied'
           ? t('saveStateCopied')
-          : saveState === 'saved' && announceSaved
+          : saveState === 'saved' && announceSaved === 'saved'
             ? t('saveStateSaved')
-            : ''
+            : saveState === 'queued' && announceSaved === 'queued'
+              ? queuedLabel
+              : ''
 
   const currentNotebook = notebooks.find((notebook) => notebook.id === note.notebookId)
   // Text that could not be saved because the note's notebook left this account's list: the
@@ -850,7 +897,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       {/* Wraps when the column is narrow, so the buttons drop below the picker instead of overlapping it. */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <div
-          className="flex min-w-0 flex-1 basis-56 items-center gap-2"
+          // The longer queued label goes under the picker when the row has no room beside it.
+          className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 gap-y-1 ${saveState === 'queued' ? 'flex-wrap' : ''}`}
           // Focus leaving the picker and Move drops the choice. A blur with no new focus
           // (a click on a button that takes no focus, as in Safari) keeps it, so Move still works.
           onBlur={(event) => {
@@ -901,7 +949,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
             data-testid="note-save-state"
             className={`min-w-0 break-words text-xs ${moveFailed || saveState === 'failed' ? 'text-[rgb(var(--danger-text))]' : 'text-[rgb(var(--muted))]'}`}
           >
-            {moveFailed ? t('moveFailed') : saveState === 'clean' ? '' : t(SAVE_STATE_KEY[saveState])}
+            {moveFailed ? t('moveFailed') : saveState === 'queued' ? queuedLabel : saveState === 'clean' ? '' : t(SAVE_STATE_KEY[saveState])}
           </span>
           {/* A refused save (changed elsewhere, or its notebook is gone) has its own notice. */}
           {saveState === 'failed' && !moveFailed && refusal === null && !notebookGone && (

@@ -413,7 +413,7 @@ async function enqueueInternal(
     queueCommitGuard(store, tx, guard)
     tx.oncomplete = () => {
       notifyListeners(guard)
-      notifyEnqueueListeners()
+      notifyEnqueueListeners(record)
       resolve(record.id)
     }
   })
@@ -490,7 +490,7 @@ async function insertIfNoOutstandingNow(
     tx.oncomplete = () => {
       if (inserted) {
         notifyListeners(guard)
-        notifyEnqueueListeners()
+        notifyEnqueueListeners(record)
       }
       resolve(inserted)
     }
@@ -1317,7 +1317,10 @@ export async function getStaleEntries(guard: OfflineQueueAccountGuard, threshold
   return entries.filter((e) => e.status === 'pending' && e.createdAt < cutoff)
 }
 
-type EnqueueListener = () => void
+/** What enqueue listeners learn of a new entry: the kind of change and its item, never its content. */
+export type EnqueuedEntry = Pick<QueueEntry, 'type' | 'collectionType' | 'itemUid'>
+
+type EnqueueListener = (entry: EnqueuedEntry) => void
 const enqueueListeners = new Set<EnqueueListener>()
 
 /** Subscribe to enqueue events (fired each time a new entry is added) */
@@ -1326,9 +1329,10 @@ export function onEnqueue(fn: EnqueueListener): () => void {
   return () => { enqueueListeners.delete(fn) }
 }
 
-function notifyEnqueueListeners(): void {
+function notifyEnqueueListeners(record: QueueEntry): void {
+  const entry: EnqueuedEntry = { type: record.type, collectionType: record.collectionType, itemUid: record.itemUid }
   for (const fn of enqueueListeners) {
-    try { fn() } catch (err) { logger.warn('OfflineQueue', 'Enqueue listener failed', err) }
+    try { fn({ ...entry }) } catch (err) { logger.warn('OfflineQueue', 'Enqueue listener failed', err) }
   }
 }
 

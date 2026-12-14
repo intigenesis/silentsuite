@@ -16,6 +16,7 @@ export interface PublisherStatus {
   refused?: Record<string, number>
   /** Kinds the server can share; absent when it shares single calendars only. */
   kinds?: readonly SourceKind[]
+  agentPairing?: boolean
 }
 
 // What the owner's approval covers; a share is checked again when this changes.
@@ -45,6 +46,7 @@ export function startPolling(
   const checked = new Map<string, string>()
   const latestCheck = new Map<string, number>()
   let kinds: readonly SourceKind[] | undefined
+  let agentPairing: boolean | undefined
   let listing = false
   let enabled = passive
   let stopped = false
@@ -114,13 +116,15 @@ export function startPolling(
     try {
       assertCurrent()
       if (!enabled) {
-        kinds = (await control.capability()).kinds
+        const capability = await control.capability()
+        kinds = capability.kinds
+        agentPairing = capability.agentPairing
         enabled = true
       }
       const listed = await control.list()
       assertCurrent()
       grants = listed
-      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds })
+      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing })
       const current = new Set(grants.map((grant) => grant.id))
       for (const known of [latestAttempt, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
       const kept = passive ? grants.filter((grant) => grant.mode === 'scheduler') : grants
@@ -138,7 +142,7 @@ export function startPolling(
         stop()
       } else {
         // Keep known refusals with the cached grants, so a refused share never reads as published.
-        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds })
+        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing })
       }
     } finally {
       listing = false

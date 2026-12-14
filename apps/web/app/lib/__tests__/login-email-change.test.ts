@@ -233,9 +233,15 @@ describe('requestLoginEmailChange', () => {
     expect(core.logout).toHaveBeenCalledTimes(2)
   })
 
-  it('reports a wrong password without any further request', async () => {
-    core.logIn.mockRejectedValueOnce(new Error('Wrong password for user.'))
-    expect(await requestLoginEmailChange('new@example.test', 'bad')).toBe('wrong-password')
+  it.each([
+    ['the server rejects the password (401)', { name: 'UnauthorizedError' }, 'wrong-password'],
+    ['429 with Retry-After', { name: 'HTTPError', status: 429, retryAfter: '90' }, { reauth: { kind: 'rate-limited', retryAfterSeconds: 90 } }],
+    ['429 without Retry-After', { name: 'HTTPError', status: 429, retryAfter: null }, { reauth: { kind: 'rate-limited', retryAfterSeconds: undefined } }],
+    ['no answer (network failure or a blocked response)', { name: 'NetworkError' }, { reauth: { kind: 'unreachable' } }],
+    ['another server error', { name: 'HTTPError', status: 400 }, 'failed'],
+  ])('password check: %s, without any further request', async (_label, fields, expected) => {
+    core.logIn.mockRejectedValueOnce(Object.assign(new Error('x'), fields))
+    expect(await requestLoginEmailChange('new@example.test', 'bad')).toEqual(expected)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(core.logout).not.toHaveBeenCalled()
   })

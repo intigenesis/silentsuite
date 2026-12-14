@@ -53,6 +53,9 @@ vi.mock('@/app/stores/use-note-store', () => ({
   noteEditorStateChanged: () => {},
   releaseNoteObligation: () => {},
   getHeldNoteDraft: () => undefined,
+  // No save here was queued offline.
+  isQueuedNoteRecord: () => false,
+  watchQueuedNoteEdit: () => () => {},
   holdNoteDraft: () => {},
   releaseHeldNoteDraft: () => {},
   beginClosingNoteSave: () => {},

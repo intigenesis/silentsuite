@@ -45,7 +45,10 @@ def authenticate(username, password):
         return None
     if len(username) != 43 or len(password) != 43 or not username.isascii() or not password.isascii():
         return None
-    grant = Grant.objects.filter(username=username).only("salt", "verifier", "owner_id", "source_id").first()
+    grant = (
+        Grant.objects.filter(username=username, pairing__isnull=True)
+        .only("salt", "verifier", "owner_id", "source_id").first()
+    )
     # Do the same digest and comparison even for a missing principal.
     salt = bytes(grant.salt) if grant else bytes(32)
     verifier = bytes(grant.verifier) if grant else bytes(32)

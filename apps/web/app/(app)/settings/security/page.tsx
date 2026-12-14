@@ -15,8 +15,8 @@ import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
 import { TwoFactorSection, useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
-import { MfaCodeField, mfaFactor, useMfaErrorText } from '@/app/components/mfa-code-field'
-import { mfaErrorFromSdk, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
+import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
+import { mfaErrorFromSdk, reauthFailure, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
 import { captureAccountOwner, classifyAccountMode, isAccountOwner, readStoredServerUrl, type AccountMode } from './account-mode'
 import {
   buildRestoreDiagnosticsCopyText,
@@ -200,6 +200,7 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
   // The factors the server listed with mfa_required; kept across retries, whose errors list none.
   const [listedMethods, setListedMethods] = useState<MfaMethod[] | undefined>(undefined)
   const mfaErrorText = useMfaErrorText()
+  const reauthFailureText = useReauthFailureText()
   const recoveryOffered = recoveryAvailable(mfaStatus, listedMethods)
   useEffect(() => {
     // No recovery codes left (one was just used up): back to the app code.
@@ -275,7 +276,9 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
             showMfaError(mfa)
             return
           }
-          throw new Error('Current password is incorrect')
+          const failure = reauthFailure(err)
+          if (failure.kind === 'wrong-password') throw new Error('Current password is incorrect')
+          throw new Error(reauthFailureText(failure) ?? 'Failed to change password. Please try again.')
         }
       }
 
