@@ -11,6 +11,7 @@ import android.os.Build
 import android.view.View
 import android.widget.ListView
 import android.widget.TextView
+import androidx.appcompat.app.ActionBar
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.view.menu.MenuBuilder
 import androidx.lifecycle.Lifecycle
@@ -636,6 +637,7 @@ class NotesRuntimeTest {
                     assertEquals("item one", fragment.renderedNotes.first().preview)
                     assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.note_list_read_only).visibility)
                     assertEquals("Team notes", activity.title.toString())
+                    assertTrue("the notes list shows its notebook in the bar", barShowsTitle(activity))
                     val unreadable = activity.findViewById<TextView>(R.id.notes_unreadable)
                     assertEquals(View.VISIBLE, unreadable.visibility)
                     assertEquals("1 item in this notebook could not be read", unreadable.text.toString())
@@ -650,6 +652,8 @@ class NotesRuntimeTest {
                     assertEquals(listOf(listOf(NoteMarkdownRows.Slot.BULLET), listOf(NoteMarkdownRows.Slot.BULLET)),
                         noteViewFragment(scenario)!!.renderedRows.map { it.slots })
                     assertEquals("Newer note", activity.title.toString())
+                    assertFalse("the note screen shows the title once, below the bar", barShowsTitle(activity))
+                    assertTrue("Up stays", activity.supportActionBar!!.displayOptions and ActionBar.DISPLAY_HOME_AS_UP != 0)
                 }
                 scenario.recreate()
                 waitUntil("note rendered after recreation") {
@@ -657,13 +661,35 @@ class NotesRuntimeTest {
                 }
                 assertEquals("Newer note", header(scenario, R.id.note_title))
                 assertFalse(header(scenario, R.id.note_meta)!!.contains("Not synced yet"))
+                scenario.onActivity { activity ->
+                    assertFalse("still hidden after a recreation", barShowsTitle(activity))
+                    assertEquals("Newer note", activity.title.toString())
+                }
 
                 // Back to the notebooks, through a recreation while they were on the back stack: the
                 // list comes back where the user left it.
-                scenario.onActivity { it.onSupportNavigateUp() }
+                scenario.onActivity { activity ->
+                    activity.onSupportNavigateUp()
+                    // The list has not read its notebook again yet, so the window still has the note's title.
+                    assertEquals("Newer note", activity.title.toString())
+                    assertFalse("the note's title does not show in the bar over the list", barShowsTitle(activity))
+                }
                 waitUntil("notes rendered after going back") { noteListFragment(scenario)?.renderedNotes?.size == 2 }
-                scenario.onActivity { it.onSupportNavigateUp() }
+                // The list names its notebook once it has read it again.
+                waitUntil("the notebook's name back after Up") {
+                    var named = false
+                    scenario.onActivity { named = it.title.toString() == "Team notes" }
+                    named
+                }
+                scenario.onActivity { activity ->
+                    assertTrue("the notes list shows its title in the bar again", barShowsTitle(activity))
+                    activity.onSupportNavigateUp()
+                }
                 waitUntil("notebooks rendered after going back") { notebookFragment(scenario)?.renderedNotebooks?.size == 62 }
+                scenario.onActivity { activity ->
+                    assertTrue("the notebook list shows its title in the bar", barShowsTitle(activity))
+                    assertEquals(activity.getString(R.string.notes_title), activity.title.toString())
+                }
                 waitUntil("notebook list position restored") { notebookListPosition(scenario) == 20 }
 
                 // A writable notebook with local changes: each row says so, and so does the viewer.
@@ -1002,6 +1028,10 @@ class NotesRuntimeTest {
         val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content) as AppSettingsActivity.CategoryFragment
         return fragment.findPreference<ListPreference>(key)!!
     }
+
+    /** Whether the action bar shows the screen's title. On the main thread. */
+    private fun barShowsTitle(activity: NotesActivity) =
+        activity.supportActionBar!!.displayOptions and ActionBar.DISPLAY_SHOW_TITLE != 0
 
     private fun notebookListPosition(scenario: ActivityScenario<NotesActivity>): Int {
         var position = -1

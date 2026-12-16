@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
+import androidx.appcompat.app.ActionBar
 import androidx.appcompat.view.menu.MenuBuilder
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -2023,6 +2024,7 @@ class NotesSyncBoundaryRuntimeTest {
             }
             scenario.onActivity { activity ->
                 assertEquals("Work", activity.title.toString())
+                assertTrue("the notes list shows its notebook in the bar", barShowsTitle(activity))
                 val list = activity.findViewById<ListView>(R.id.notes_list)
                 list.performItemClick(list.adapter.getView(0, null, list), 0, 0)
             }
@@ -2031,6 +2033,10 @@ class NotesSyncBoundaryRuntimeTest {
             assertEquals(NoteContent(agenda.uid, "Agenda", agendaBody, 2_000L, writable = true), noteView(scenario)!!.renderedNote)
             assertTrue(noteView(scenario)!!.editing)
             scenario.onActivity { activity ->
+                assertFalse("the editor shows the title once, below the bar", barShowsTitle(activity))
+                assertTrue("the bar has no title text", actionBar(activity).title.isNullOrEmpty())
+                assertTrue("Up stays", activity.supportActionBar!!.displayOptions and ActionBar.DISPLAY_HOME_AS_UP != 0)
+                assertEquals("Agenda", activity.title.toString())
                 assertEquals("Agenda", activity.findViewById<TextView>(R.id.note_title_edit).text.toString())
                 assertEquals(agendaBody, activity.findViewById<TextView>(R.id.note_body_edit).text.toString())
             }
@@ -2054,6 +2060,7 @@ class NotesSyncBoundaryRuntimeTest {
             assertNull("no empty state", noteList(scenario)!!.renderedEmptyState)
             scenario.onActivity { activity ->
                 assertEquals("Home", activity.title.toString())
+                assertTrue("the notes list shows its notebook in the bar", barShowsTitle(activity))
                 assertEquals(View.GONE, activity.findViewById<View>(R.id.notes_empty).visibility)
                 assertEquals("1 item in this notebook could not be read",
                     activity.findViewById<TextView>(R.id.notes_unreadable).text.toString())
@@ -4561,6 +4568,7 @@ class NotesSyncBoundaryRuntimeTest {
                     "Plan held", "Held on this device", digest = PendingNotesStore.digestOf(heldEntry.blob)), shown)
                 scenario.onActivity { activity ->
                     assertEquals(activity.getString(R.string.notes_held_title), activity.title.toString())
+                    assertTrue("Unsynced text keeps its title in the bar", barShowsTitle(activity))
                     assertEquals("Plan held", activity.findViewById<TextView>(R.id.held_title).text.toString())
                     assertEquals("Held on this device", activity.findViewById<TextView>(R.id.held_body).text.toString())
                     assertEquals("Its notebook is read-only for you. In Work.", activity.findViewById<TextView>(R.id.held_reason).text.toString())
@@ -5182,7 +5190,8 @@ class NotesSyncBoundaryRuntimeTest {
                 waitUntil("Unsynced text to show the typed text") {
                     heldText(scenario)?.renderedRows?.singleOrNull()?.body == "Typed before access changed, and typed after"
                 }
-                scenario.onActivity { _ ->
+                scenario.onActivity { activity ->
+                    assertTrue("Unsynced text opened from a note shows its title in the bar", barShowsTitle(activity))
                     assertFalse("the screen under Unsynced text keeps no reading view or its rows", viewer!!.holdsRenderedViews)
                 }
                 val row = heldText(scenario)!!.renderedRows!!.single()
@@ -7766,6 +7775,10 @@ class NotesSyncBoundaryRuntimeTest {
             return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
         }
     }
+
+    /** Whether the action bar shows the screen's title. On the main thread. */
+    private fun barShowsTitle(activity: NotesActivity) =
+        activity.supportActionBar!!.displayOptions and ActionBar.DISPLAY_SHOW_TITLE != 0
 
     /** The action bar's toolbar, which holds the editor's Undo and Redo. On the main thread. */
     private fun actionBar(activity: NotesActivity): androidx.appcompat.widget.Toolbar {

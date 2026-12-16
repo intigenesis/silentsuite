@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.MenuItem
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
@@ -56,6 +58,13 @@ class NotesActivity : BaseActivity() {
         setContentView(R.layout.etebase_fragment_activity)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         title = getString(R.string.notes_title)
+        // The note screen shows the title below the bar, so the bar shows no text there; Activity.title is still set,
+        // as the window's title. [onTitleChanged] shows the bar's text again once another screen sets its own.
+        supportFragmentManager.registerFragmentLifecycleCallbacks(object : FragmentManager.FragmentLifecycleCallbacks() {
+            override fun onFragmentResumed(manager: FragmentManager, fragment: Fragment) {
+                if (fragment is NoteViewFragment) supportActionBar?.setDisplayShowTitleEnabled(false)
+            }
+        }, false)
         if (savedInstanceState == null) {
             supportFragmentManager.commit {
                 replace(R.id.fragment_container, NotebookListFragment.newInstance(resolved, expectedCreationId))
@@ -71,6 +80,17 @@ class NotesActivity : BaseActivity() {
             // user sync gesture, so the run is automatic: it needs the automatic Notes network
             // setting and the account's own Wi-Fi rule.
             NotesSyncCoordinator.request(applicationContext, resolved, expectedCreationId, NotesSyncPolicy.Trigger.SCREEN_OPEN)
+        }
+    }
+
+    /**
+     * The note list names its notebook only once it has loaded it. The bar stays without text until then, so the
+     * note's title never shows over the list.
+     */
+    override fun onTitleChanged(title: CharSequence?, color: Int) {
+        super.onTitleChanged(title, color)
+        if (supportFragmentManager.findFragmentById(R.id.fragment_container) !is NoteViewFragment) {
+            supportActionBar?.setDisplayShowTitleEnabled(true)
         }
     }
 
