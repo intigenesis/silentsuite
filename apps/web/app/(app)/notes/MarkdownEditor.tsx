@@ -18,7 +18,9 @@ import {
   keymap,
   placeholder as placeholderExtension,
   runScopeHandlers,
+  ViewPlugin,
   type KeyBinding,
+  type ViewUpdate,
 } from '@codemirror/view'
 import {
   defaultKeymap,
@@ -132,11 +134,15 @@ const liftAboveNav = {
     const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
     if (!caret) return nothing
     const page = view.dom.closest('main')
+    // A bar pinned to the top of the page (NoteBar) covers that much of it.
+    const bar = view.dom.ownerDocument.querySelector<HTMLElement>('[data-pinned-bar]')
+    const barHeight = bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0
     return {
       // 5px clear of the nav, the margin CodeMirror itself leaves.
       covered: caret.bottom + 5 - nav.top,
-      // The page moves no further than the editor's top, so the find panel there stays on screen.
-      pageRoom: page ? Math.max(0, view.dom.getBoundingClientRect().top - page.getBoundingClientRect().top) : 0,
+      // The page moves no further than the editor's top, so the find panel there stays on screen,
+      // and no further than the bottom of the pinned bar, so the panel is not under it.
+      pageRoom: page ? Math.max(0, view.dom.getBoundingClientRect().top - page.getBoundingClientRect().top - barHeight) : 0,
     }
   },
   write({ covered, pageRoom }: { covered: number; pageRoom: number }, view: EditorView) {
@@ -165,6 +171,65 @@ const liftAboveNav = {
 const caretAboveNav = EditorView.scrollHandler.of((view) => {
   view.requestMeasure(liftAboveNav)
   return false
+})
+
+/**
+ * With the on-screen keyboard up, brings the caret into the part of the screen left above it, and
+ * below a bar pinned at the top (see NoteBar). Chrome for Android does this itself only while the
+ * page has room to scroll, so on a small phone a caret in the middle of a note stayed behind the
+ * keyboard for several lines. Scrolling an element into view is what pans the visual viewport; a
+ * scroll of the window does not. Nothing happens without a keyboard, while zoomed, or with the
+ * caret already in view.
+ */
+export function revealCaretAboveKeyboard(view: EditorView) {
+  const viewport = window.visualViewport
+  if (!viewport || view.contentDOM !== view.dom.ownerDocument.activeElement || Math.abs(viewport.scale - 1) >= 0.01) return
+  // innerHeight counts a horizontal scrollbar, which the visual viewport does not, so a desktop page that
+  // scrolls sideways would read as a keyboard. clientHeight leaves the scrollbar out.
+  const layoutHeight = view.dom.ownerDocument.documentElement.clientHeight || window.innerHeight
+  if (layoutHeight - viewport.height <= 1) return
+  const { head, assoc } = view.state.selection.main
+  const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
+  // A selector list returns the first match in document order, which can be a secondary cursor.
+  const cursor = view.dom.querySelector<HTMLElement>('.cm-cursor-primary') ?? view.dom.querySelector<HTMLElement>('.cm-cursor')
+  if (!caret || !cursor) return
+  // The pinned bar covers the top of what can be seen; Back and the title must not hide the caret.
+  const bar = view.dom.ownerDocument.querySelector<HTMLElement>('[data-pinned-bar]')
+  const pinned = bar && getComputedStyle(bar).position === 'sticky' ? bar : null
+  const barHeight = pinned ? pinned.offsetHeight : 0
+  // Where the bar really ends: below the app's header when the page is not panned up to it.
+  const coveredTo = pinned ? Math.max(viewport.offsetTop, pinned.getBoundingClientRect().bottom) : viewport.offsetTop
+  const clearTop = coveredTo + 4
+  const clearBottom = viewport.offsetTop + viewport.height - 8
+  if (caret.top >= clearTop && caret.bottom <= clearBottom) return
+  cursor.style.scrollMarginTop = `${barHeight + 8}px`
+  cursor.style.scrollMarginBottom = '12px'
+  cursor.scrollIntoView({ block: 'nearest' })
+}
+
+const caretAboveKeyboard = ViewPlugin.fromClass(class {
+  private frame = 0
+  private readonly onViewportResize = () => this.schedule()
+
+  constructor(private readonly view: EditorView) {
+    // The keyboard opening resizes the visual viewport with the caret already placed.
+    window.visualViewport?.addEventListener('resize', this.onViewportResize)
+  }
+
+  update(update: ViewUpdate) {
+    if (update.selectionSet || update.docChanged || update.focusChanged) this.schedule()
+  }
+
+  private schedule() {
+    cancelAnimationFrame(this.frame)
+    // After CodeMirror has measured and moved its cursor layer in this frame.
+    this.frame = requestAnimationFrame(() => revealCaretAboveKeyboard(this.view))
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.frame)
+    window.visualViewport?.removeEventListener('resize', this.onViewportResize)
+  }
 })
 
 const markdownHighlight = HighlightStyle.define([
@@ -834,6 +899,7 @@ export function MarkdownEditor({
           syntaxHighlighting(markdownHighlight),
           editorTheme,
           caretAboveNav,
+          caretAboveKeyboard,
           compartments.label.of(EditorView.contentAttributes.of({ 'aria-label': initial.ariaLabel })),
           compartments.placeholder.of(placeholderFor(initial.placeholder)),
           compartments.readOnly.of(readOnlyExtension(initial.readOnly)),

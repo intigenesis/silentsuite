@@ -128,7 +128,7 @@ async function openEditor(): Promise<EditorView> {
   return view
 }
 
-const titleField = () => screen.getByRole('textbox', { name: 'Note title' }) as HTMLInputElement
+const titleField = () => screen.getByRole('textbox', { name: 'Note title' }) as HTMLTextAreaElement
 const baseRevision = () => holder.editor!.base().revision
 
 const flushMicrotasks = async () => {
@@ -173,7 +173,7 @@ function deleteLastInEditor(view: EditorView) {
 
 function setTitleValue(value: string) {
   const input = titleField()
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 

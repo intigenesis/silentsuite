@@ -29,7 +29,7 @@ function scrollable(element: Element, room: number, from: number) {
 }
 
 /** The editor in the page's scroll box beside the app's own bottom nav, which starts at 506 as on a 320 x 568 phone. */
-function mount({ nav = true, navHeight = 62, caretBottom = 543 as number | null, editorTop = 300, pageRoom = 200, noteRoom = 200, pageAt = 0, noteAt = 0 } = {}) {
+function mount({ nav = true, navHeight = 62, caretBottom = 543 as number | null, editorTop = 300, pageRoom = 200, noteRoom = 200, pageAt = 0, noteAt = 0, barHeight = 0 } = {}) {
   const { container } = renderWithIntl(
     <>
       <main>
@@ -41,6 +41,13 @@ function mount({ nav = true, navHeight = 62, caretBottom = 543 as number | null,
   const view = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)
   if (!view) throw new Error('editor did not mount')
   const page = container.querySelector('main') as HTMLElement
+  if (barHeight) {
+    const bar = document.createElement('div')
+    bar.setAttribute('data-pinned-bar', '')
+    bar.style.position = 'sticky'
+    Object.defineProperty(bar, 'offsetHeight', { value: barHeight })
+    page.prepend(bar)
+  }
   const navElement = container.querySelector('nav')
   if (navElement) place(navElement, navHeight ? { top: 506, height: navHeight } : {})
   place(page, { top: 48 })
@@ -77,6 +84,15 @@ describe('MarkdownEditor above the bottom nav', () => {
 
   it('keeps the top of the editor on screen, and takes the rest from the note', () => {
     expect(mount({ editorTop: 70 }).scrollToCaret()).toEqual({ page: 22, note: 20 })
+  })
+
+  it('keeps the top of the editor below a bar pinned at the top of the page', () => {
+    // 72px of room above the editor's top; a 49px bar covers all but 23 of it.
+    expect(mount({ editorTop: 120, barHeight: 49, caretBottom: 560 }).scrollToCaret()).toEqual({ page: 23, note: 36 })
+  })
+
+  it('moves the page the whole way without a pinned bar', () => {
+    expect(mount({ editorTop: 120, caretBottom: 560 }).scrollToCaret()).toEqual({ page: 59, note: 0 })
   })
 
   it('leaves a scrolled page alone once it is past the editor top', () => {

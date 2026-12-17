@@ -142,7 +142,8 @@ const picker = () => screen.getByRole('button', { name: /^Show notes from: / })
 const noPicker = () => expect(screen.queryByRole('button', { name: /^Show notes from: / })).not.toBeInTheDocument()
 const clearButton = () => within(label()).getByRole('button', { name: 'Show all notebooks' })
 const announcement = () => screen.getByTestId('notebook-filter-status')
-const main = () => within(screen.getByRole('group', { name: 'New note' })).getByRole<HTMLButtonElement>('button', { name: 'New note' })
+// With a note open on a phone the page draws a second New note beside Link contacts, after the heading row's; this is the heading row's.
+const main = () => within(screen.getAllByRole('group', { name: 'New note' })[0]!).getByRole<HTMLButtonElement>('button', { name: 'New note' })
 const heading = () => screen.getByRole('heading', { name: /Notes/ })
 
 beforeEach(() => {

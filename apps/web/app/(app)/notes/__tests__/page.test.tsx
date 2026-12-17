@@ -105,7 +105,9 @@ vi.mock('@/app/components/PullToRefresh', () => ({
 }))
 
 vi.mock('@/app/components/MobileCollectionSheet', () => ({
-  MobileCollectionSheet: ({ open }: { open: boolean }) => (open ? <div data-testid="collection-sheet" /> : null),
+  MobileCollectionSheet: ({ open, onClose }: { open: boolean; onClose: () => void }) => (
+    open ? <div data-testid="collection-sheet"><button type="button" data-testid="collection-sheet-close" onClick={onClose}>Close sheet</button></div> : null
+  ),
 }))
 
 // The real renderer and editor are covered by their own test files.
@@ -646,16 +648,18 @@ describe('NotesPage', () => {
   })
 
   // jsdom has no layout, so the classes stand for what a browser draws: padding spaces the focus
-  // ring around the title, and equal negative margins keep the text and its underline in place.
+  // ring around the title, and equal offsets keep the text and the bar's underline in place.
   it('pads the title inside its focus ring without moving the text or the underline', () => {
     loaded([note('existing', { title: 'Existing' })])
     renderWithIntl(<NotesPage />)
     fireEvent.click(screen.getByRole('button', { name: /Existing/ }), { detail: 1 })
 
     const title = screen.getByRole('textbox', { name: 'Note title' })
-    expect(title).toHaveClass('block', 'p-1.5', '-m-1.5', 'w-[calc(100%+0.75rem)]')
+    expect(title).toHaveClass('block', 'p-1.5', '-left-1.5', '-top-1.5', 'w-[calc(100%+0.75rem)]')
     expect(title).not.toHaveClass('border-b')
-    expect(title.parentElement).toHaveClass('border-b', 'pb-2')
+    expect(screen.getByTestId('note-bar')).toHaveClass('border-b', 'pb-2')
+    // The row keeps one line of height, whatever the field does.
+    expect(title.parentElement).toHaveClass('relative', 'h-7')
   })
 
   it('labels each note with the time when edited today, otherwise the date', () => {
@@ -1259,6 +1263,512 @@ describe('NotesPage', () => {
     expect(screen.getAllByRole('button', { name: 'Manage notebooks' })).toHaveLength(1)
   })
 
+  describe('the one bar at the top of an open note', () => {
+    // jsdom has no layout, so these pin the structure and the classes a browser draws from.
+    const onePane = (matches: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width') ? matches : !matches,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const open = () => {
+      loaded([note('n1', { title: 'Weekend plan' })])
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+    }
+    const heading = () => screen.getByRole('heading', { name: /Notes/ })
+
+    it('puts Back and the title in one bar that stays at the top', () => {
+      onePane(true)
+      open()
+      const bar = screen.getByTestId('note-bar')
+      expect(within(bar).getByRole('button', { name: 'Back to notes' })).toBeInTheDocument()
+      expect(within(bar).getByRole('textbox', { name: 'Note title' })).toHaveValue('Weekend plan')
+      expect(bar).toHaveClass('max-md:sticky', 'max-md:pl-[3.25rem]')
+      // The scroll area's 12px of padding above a stuck bar would show the note scrolling through it: the bar sticks that far up and pads itself by as much.
+      expect(bar).toHaveClass('max-md:-top-3', 'max-md:-mt-3', 'max-md:pt-3')
+      expect(bar).toHaveClass('border-b', 'pb-2')
+      // Back is centered on the title's line: its slot starts below the bar's top padding (the strip it reaches up into) and ends above its 8px of bottom padding.
+      const slot = within(bar).getByRole('button', { name: 'Back to notes' }).parentElement!
+      expect(slot).toHaveClass('max-md:top-3', 'bottom-2', 'items-center')
+      expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+    })
+
+    it('hides the heading row below the breakpoint but keeps the heading for screen readers', () => {
+      onePane(true)
+      open()
+      const row = heading().parentElement!.parentElement!
+      expect(row).toHaveClass('max-md:sr-only')
+      expect(heading()).toBeInTheDocument()
+      // Everything with a button in the row goes: the folder button and the header's New note.
+      const buttons = row.lastElementChild!
+      expect(buttons).toHaveClass('max-md:hidden')
+      expect(within(buttons as HTMLElement).getByRole('button', { name: 'New note' })).toBeInTheDocument()
+    })
+
+    it('keeps the heading row, with its New note, while the closing save replaces the editor', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })])
+      storeMock.noteState.closingNoteIds = ['n1']
+      useSidebarStore.setState({ isExpanded: false })
+      const view = renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      expect(screen.getByRole('status')).toHaveTextContent('Saving your last changes to this note')
+      const row = heading().parentElement!.parentElement!
+      expect(row).not.toHaveClass('max-md:sr-only')
+      expect(row.lastElementChild).not.toHaveClass('max-md:hidden')
+      // The bar is still the page's, so Back stays where it was.
+      expect(screen.getByRole('button', { name: 'Back to notes' })).toBeInTheDocument()
+      storeMock.noteState.closingNoteIds = []
+      view.rerender(<NotesPage />)
+      expect(heading().parentElement!.parentElement!).toHaveClass('max-md:sr-only')
+    })
+
+    it('hands focus from a heading button to Back when the closing save ends and the row hides', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })])
+      storeMock.noteState.closingNoteIds = ['n1']
+      useSidebarStore.setState({ isExpanded: false })
+      const view = renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const buttons = heading().parentElement!.parentElement!.lastElementChild as HTMLElement
+      const newNote = within(buttons).getByRole('button', { name: 'New note' })
+      act(() => newNote.focus())
+      expect(newNote).toHaveFocus()
+      storeMock.noteState.closingNoteIds = []
+      view.rerender(<NotesPage />)
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Back to notes' })).toHaveFocus()
+    })
+
+    it('still moves a focus request that waited on the heading to the title when the save ends', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })])
+      storeMock.noteState.closingNoteIds = ['n1']
+      useSidebarStore.setState({ isExpanded: false })
+      const view = renderWithIntl(<NotesPage />)
+      const row = screen.getByRole('button', { name: /Weekend plan/ })
+      act(() => row.focus())
+      fireEvent.keyDown(row, { key: 'Enter' })
+      fireEvent.click(row, { detail: 0 })
+      // The request waits on the heading while the save runs.
+      expect(screen.getByRole('status')).toHaveTextContent('Saving your last changes to this note')
+      expect(screen.queryByRole('textbox', { name: 'Note title' })).toBeNull()
+      expect(heading()).toHaveFocus()
+      storeMock.noteState.closingNoteIds = []
+      view.rerender(<NotesPage />)
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveFocus()
+    })
+
+    it('puts focus on Back when the notebook sheet closes and its opener has hidden meanwhile', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })])
+      storeMock.noteState.closingNoteIds = ['n1']
+      useSidebarStore.setState({ isExpanded: false })
+      const view = renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const folder = screen.getAllByRole('button', { name: 'Manage notebooks' })[0]!
+      act(() => folder.focus())
+      fireEvent.click(folder)
+      expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
+      storeMock.noteState.closingNoteIds = []
+      view.rerender(<NotesPage />)
+      // The real sheet then tries to focus its opener, which is hidden now, and focus stays on the page.
+      act(() => (document.activeElement as HTMLElement | null)?.blur())
+      expect(document.body).toHaveFocus()
+      fireEvent.click(screen.getByTestId('collection-sheet-close'))
+      expect(screen.queryByTestId('collection-sheet')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back to notes' })).toHaveFocus()
+    })
+
+    it('shows the list with its full heading row while no note is open', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })])
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      expect(heading().parentElement!.parentElement!).not.toHaveClass('max-md:sr-only')
+      expect(screen.queryByTestId('note-bar')).not.toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
+    })
+
+    it('moves New note beside Link contacts while a note is open on a phone', () => {
+      onePane(true)
+      open()
+      const bar = screen.getByTestId('note-bar')
+      const buttons = screen.getAllByRole('button', { name: 'New note' })
+      expect(buttons).toHaveLength(2)
+      const slot = buttons[1]!.closest('.md\\:hidden')!
+      expect(slot).not.toBeNull()
+      expect(slot.parentElement).toContainElement(screen.getByRole('button', { name: 'Link contacts' }))
+      expect(bar.contains(buttons[1]!)).toBe(false)
+    })
+
+    it('hands focus to Back, not the hidden heading, when the New note beside Link contacts loses it', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })], [
+        { id: 'a', name: 'Home', color: '#111', visible: true, accessLevel: 2 },
+        { id: 'b', name: 'Work', color: '#222', visible: true, accessLevel: 2 },
+      ])
+      useSidebarStore.setState({ isExpanded: false })
+      const view = renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const openers = screen.getAllByRole('button', { name: /^Choose the notebook for a new note/ })
+      fireEvent.click(openers[1]!)
+      storeMock.syncState.isOnline = false
+      view.rerender(<NotesPage />)
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      expect(screen.getByRole('button', { name: 'Back to notes' })).toHaveFocus()
+      storeMock.syncState.isOnline = true
+    })
+
+    it('has one New note on a wide screen, in the header', () => {
+      onePane(false)
+      open()
+      expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
+      expect(screen.queryByTestId('note-bar')).toBeInTheDocument()
+    })
+
+    it('follows the sidebar: the bar and the slot use the lg breakpoint while it is open', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })])
+      useSidebarStore.setState({ isExpanded: true })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      expect(screen.getByTestId('note-bar')).toHaveClass('max-lg:sticky', 'max-lg:pl-[3.25rem]')
+      expect(screen.getByTestId('note-bar')).toHaveClass('max-md:-top-3', 'max-md:-mt-3', 'max-md:pt-3', 'md:max-lg:-top-4', 'md:max-lg:-mt-3', 'md:max-lg:pt-4')
+      // Back's slot starts below the bar's top padding at each width (12px below 768px, 16px from there) and ends above its bottom padding.
+      const slot = within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Back to notes' }).parentElement!
+      expect(slot).toHaveClass('max-md:top-3', 'md:max-lg:top-4', 'bottom-2')
+      expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+      expect(heading().parentElement!.parentElement!).toHaveClass('max-lg:sr-only')
+    })
+
+    it('stops the picker row from wrapping and caps the notebook menu below the breakpoint', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })], [NOTEBOOK, { ...NOTEBOOK, id: 'nb-2', name: 'Second' }])
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const picker = screen.getByRole('combobox', { name: 'Notebook' })
+      expect(picker).toHaveClass('max-md:max-w-[8.5rem]')
+      expect(picker.closest('.flex-wrap')).toHaveClass('max-md:flex-nowrap')
+    })
+
+    it('keeps Back focused when the closing view gives way to the editor', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })])
+      storeMock.noteState.closingNoteIds = ['n1']
+      useSidebarStore.setState({ isExpanded: false })
+      const view = renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      expect(screen.getByRole('status')).toHaveTextContent('Saving your last changes to this note')
+      expect(screen.queryByRole('textbox', { name: 'Note title' })).toBeNull()
+      const back = screen.getByRole('button', { name: 'Back to notes' })
+      back.focus()
+      storeMock.noteState.closingNoteIds = []
+      view.rerender(<NotesPage />)
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Back to notes' })).toBe(back)
+      expect(back).toHaveFocus()
+    })
+
+    it('dims a read-only note\'s title and not Back', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan', notebookId: 'shared' })], [{ id: 'shared', name: 'Shared', color: '#111', visible: true, accessLevel: 0 }])
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const back = screen.getByRole('button', { name: 'Back to notes' })
+      expect(back.closest('.opacity-60')).toBeNull()
+      // At rest the title is dimmed; the open field is drawn in full, so what is under it cannot show through.
+      const field = screen.getByRole('textbox', { name: 'Note title' })
+      expect(field).toHaveClass('opacity-60')
+      expect(field.parentElement!.querySelector('span[aria-hidden]')).toHaveClass('opacity-60')
+      act(() => field.focus())
+      expect(field).not.toHaveClass('opacity-60')
+      expect(field.closest('.opacity-60')).toBeNull()
+    })
+
+    it('keeps the title out of browser page translation, at rest and in the closing view', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Secret title' })])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Secret title/ }), { detail: 1 })
+      // The portals draw the title in the bar, outside the wrappers that carry translate="no".
+      const field = screen.getByRole('textbox', { name: 'Note title' })
+      expect(field.closest('[translate="no"]')).not.toBeNull()
+      expect(field.closest('[data-testid="note-bar"]')).not.toBeNull()
+    })
+
+    it('keeps the closing view\'s title out of page translation too', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Secret title' })])
+      storeMock.noteState.closingNoteIds = ['n1']
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Secret title/ }), { detail: 1 })
+      // The closing view is what is on screen: its status line is there and the editable field is not.
+      expect(screen.getByRole('status')).toHaveTextContent('Saving your last changes to this note')
+      expect(screen.queryByRole('textbox', { name: 'Note title' })).toBeNull()
+      const shown = screen.getAllByText('Secret title').find((element) => element.closest('[data-testid="note-bar"]'))!
+      expect(shown.closest('[translate="no"]')).not.toBeNull()
+    })
+  })
+
+  describe('the note title', () => {
+    const titleBox = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note title' })
+    const openNote = (title: string) => {
+      loaded([note('n1', { title })])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(title.slice(0, 8)) }), { detail: 1 })
+    }
+    const LONG = 'A long title that wraps over several lines on a phone because it keeps going and going'
+
+    it('is one textarea at rest and open, named Note title', () => {
+      openNote(LONG)
+      const field = titleBox()
+      expect(field.tagName).toBe('TEXTAREA')
+      expect(field).toHaveAttribute('rows', '1')
+      // At rest the mirror draws the title, cut by an ellipsis, over the transparent field.
+      const mirror = field.parentElement!.querySelector('span[aria-hidden="true"]')!
+      expect(mirror).toHaveClass('truncate')
+      expect(mirror).toHaveTextContent(LONG)
+      expect(field).toHaveClass('h-10', 'text-transparent')
+      fireEvent.focus(field)
+      expect(titleBox()).toBe(field)
+      expect(field.parentElement!.querySelector('span[aria-hidden="true"]')).toBeNull()
+      expect(field).toHaveClass('z-30', 'shadow-lg', 'bg-[rgb(var(--surface))]')
+      // Open, it hides what is under it: one background class, since two would leave the later rule in the sheet to win.
+      expect(field).not.toHaveClass('bg-transparent')
+      expect(field).not.toHaveClass('text-transparent')
+      // The row keeps its height: the open field floats over what is below it.
+      expect(field).toHaveClass('absolute')
+      expect(field.parentElement).toHaveClass('h-7')
+    })
+
+    it('closes on blur, on Escape and on a press anywhere else', () => {
+      openNote(LONG)
+      const field = titleBox()
+      act(() => field.focus())
+      expect(field).toHaveClass('z-30')
+      act(() => field.blur())
+      expect(field).not.toHaveClass('z-30')
+
+      act(() => field.focus())
+      expect(field).toHaveClass('z-30')
+      fireEvent.keyDown(field, { key: 'Escape' })
+      expect(field).not.toHaveClass('z-30')
+      // Escape folds it and leaves the person where they were; typing or a tap opens it again.
+      expect(field).toHaveFocus()
+      // With a ring to show where focus is and no caret to sit on a line that is not shown.
+      expect(field).toHaveClass('ring-2', 'caret-transparent')
+      fireEvent.click(field)
+      expect(field).toHaveClass('z-30')
+      fireEvent.keyDown(field, { key: 'Escape' })
+      fireEvent.change(field, { target: { value: LONG + '!' } })
+      expect(field).toHaveClass('z-30')
+      act(() => field.blur())
+
+      act(() => field.focus())
+      fireEvent.pointerDown(document.body)
+      expect(field).not.toHaveClass('z-30')
+      expect(field).not.toHaveFocus()
+    })
+
+    it('stays open for a press inside the field', () => {
+      openNote(LONG)
+      const field = titleBox()
+      act(() => field.focus())
+      fireEvent.pointerDown(field)
+      expect(field).toHaveClass('z-30')
+      expect(field).toHaveFocus()
+    })
+
+    it('opens for a read-only note too', () => {
+      loaded([note('n1', { title: LONG, notebookId: 'shared' })], [{ id: 'shared', name: 'Shared', color: '#111', visible: true, accessLevel: 0 }])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /A long ti/ }), { detail: 1 })
+      const field = titleBox()
+      expect(field).toHaveAttribute('readonly')
+      act(() => field.focus())
+      expect(field).toHaveClass('z-30')
+    })
+
+    it('closes an open title on Enter, the keyboard\'s Done key, and keeps focus on it', () => {
+      openNote(LONG)
+      const field = titleBox()
+      act(() => field.focus())
+      expect(field).toHaveClass('z-30')
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      act(() => { field.dispatchEvent(enter) })
+      expect(enter.defaultPrevented).toBe(true)
+      expect(field).not.toHaveClass('z-30')
+      expect(field).toHaveFocus()
+      expect(titleBox()).toHaveValue(LONG)
+    })
+
+    it('leaves Enter and Escape to an input method that is composing', () => {
+      openNote(LONG)
+      const field = titleBox()
+      act(() => field.focus())
+      expect(field).toHaveClass('z-30')
+      for (const key of ['Enter', 'Escape']) {
+        const composing = new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true })
+        act(() => { field.dispatchEvent(composing) })
+        expect(field).toHaveClass('z-30')
+        expect(composing.defaultPrevented).toBe(false)
+        // Some browsers report a composition key only as keyCode 229.
+        const legacy = new KeyboardEvent('keydown', { key, keyCode: 229, bubbles: true, cancelable: true })
+        act(() => { field.dispatchEvent(legacy) })
+        expect(field).toHaveClass('z-30')
+      }
+    })
+
+    describe('open, with the visual viewport stubbed', () => {
+      let viewport: { offsetTop: number; height: number }
+      let listeners: Map<string, Set<() => void>>
+      beforeEach(() => {
+        viewport = { offsetTop: 100, height: 180 }
+        listeners = new Map()
+        Object.defineProperty(window, 'visualViewport', {
+          configurable: true,
+          value: {
+            get offsetTop() { return viewport.offsetTop },
+            get height() { return viewport.height },
+            addEventListener: (name: string, listener: () => void) => {
+              if (!listeners.has(name)) listeners.set(name, new Set())
+              listeners.get(name)!.add(listener)
+            },
+            removeEventListener: (name: string, listener: () => void) => { listeners.get(name)?.delete(listener) },
+          },
+        })
+      })
+      afterEach(() => Reflect.deleteProperty(window, 'visualViewport'))
+      const count = () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0)
+
+      it('stops at the bottom of what can be seen, follows the viewport and lets go on close', () => {
+        openNote(LONG)
+        const field = titleBox()
+        field.getBoundingClientRect = () => ({ top: 150, bottom: 190, left: 0, right: 0, width: 0, height: 40, x: 0, y: 150, toJSON: () => ({}) } as DOMRect)
+        // The page's own listeners are there before the title opens.
+        const before = count()
+        act(() => field.focus())
+        // Bottom of the viewport is 100 + 180 = 280; the field starts at 150; 12 px stay free.
+        expect(field.style.maxHeight).toBe('118px')
+        expect(count()).toBeGreaterThan(before)
+
+        // The keyboard closes a little: the limit follows.
+        viewport.height = 120
+        act(() => listeners.get('resize')?.forEach((listener) => listener()))
+        expect(field.style.maxHeight).toBe('88px')
+
+        viewport.offsetTop = 160
+        viewport.height = 300
+        act(() => listeners.get('scroll')?.forEach((listener) => listener()))
+        expect(field.style.maxHeight).toBe('298px')
+
+        field.scrollTop = 40
+        act(() => field.blur())
+        expect(field.style.maxHeight).toBe('')
+        expect(field.style.height).toBe('')
+        expect(field.scrollTop).toBe(0)
+        expect(count()).toBe(before)
+      })
+    })
+
+    it('never takes a line break: Enter adds none, and typed or pasted breaks become spaces', () => {
+      openNote('Plan')
+      const field = titleBox()
+      act(() => field.focus())
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      field.dispatchEvent(enter)
+      expect(enter.defaultPrevented).toBe(true)
+
+      fireEvent.change(field, { target: { value: 'Line one\nLine two\r\nThree' } })
+      expect(titleBox()).toHaveValue('Line one Line two Three')
+      expect(titleBox().value).not.toMatch(/[\r\n]/)
+    })
+
+    it('keeps the caret after a pasted line break in the middle of the title', () => {
+      openNote('Weekend plan')
+      const field = titleBox()
+      act(() => field.focus())
+      // "Week" then a pasted "a\nb" then "end plan": the caret follows what was pasted. A textarea reports its value with plain \n breaks.
+      const typed = 'Weeka\nbend plan'
+      const caret = typed.indexOf('end')
+      fireEvent.change(field, { target: { value: typed, selectionStart: caret, selectionEnd: caret } })
+      expect(titleBox()).toHaveValue('Weeka bend plan')
+      expect(field.selectionStart).toBe('Weeka b'.length)
+      expect(field.selectionEnd).toBe('Weeka b'.length)
+    })
+
+    it('keeps a pasted break that cleans to the same title from moving the next keystroke', async () => {
+      openNote('Call Anna')
+      const field = titleBox()
+      act(() => field.focus())
+      // All of "Call Anna" replaced by "Call", a line break and "Anna": the cleaned title is the one already shown.
+      fireEvent.change(field, { target: { value: 'Call\nAnna', selectionStart: 9, selectionEnd: 9 } })
+      await act(async () => { await Promise.resolve() })
+      expect(titleBox()).toHaveValue('Call Anna')
+      // Then two characters at the end.
+      fireEvent.change(field, { target: { value: 'Call Annaxy', selectionStart: 11, selectionEnd: 11 } })
+      expect(titleBox()).toHaveValue('Call Annaxy')
+      expect(field.selectionStart).toBe(11)
+      expect(field.selectionEnd).toBe(11)
+    })
+
+    it('does not apply the caret of an unrendered paste to a later render', async () => {
+      openNote('Call Anna')
+      const field = titleBox()
+      act(() => field.focus())
+      fireEvent.change(field, { target: { value: 'Call\nAnna', selectionStart: 9, selectionEnd: 9 } })
+      await act(async () => { await Promise.resolve() })
+      // The caret moves elsewhere, then Escape folds the title, which renders it again.
+      field.setSelectionRange(2, 2)
+      fireEvent.keyDown(field, { key: 'Escape' })
+      expect(field.selectionStart).toBe(2)
+      expect(field.selectionEnd).toBe(2)
+    })
+
+    it('puts the caret after pasted text whose cleaned title is the one already shown', async () => {
+      openNote('a b c')
+      const field = titleBox()
+      act(() => field.focus())
+      // " b " replaced by " b" and a line break: "a b" + "\n" + "c" cleans to "a b c".
+      fireEvent.change(field, { target: { value: 'a b\nc', selectionStart: 4, selectionEnd: 4 } })
+      await act(async () => { await Promise.resolve() })
+      expect(titleBox()).toHaveValue('a b c')
+      expect(field.selectionStart).toBe(4)
+      expect(field.selectionEnd).toBe(4)
+    })
+
+    it('refuses a line break a keyboard reports only through beforeinput', () => {
+      openNote('Plan')
+      const field = titleBox()
+      // Some Android keyboards send Enter with no key name, so keydown cannot stop it.
+      for (const inputType of ['insertLineBreak', 'insertParagraph']) {
+        const event = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
+        field.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(true)
+      }
+      const typing = new InputEvent('beforeinput', { inputType: 'insertText', data: 'a', bubbles: true, cancelable: true })
+      field.dispatchEvent(typing)
+      expect(typing.defaultPrevented).toBe(false)
+      expect(field).toHaveAttribute('enterkeyhint', 'done')
+    })
+
+    it('saves the typed title', async () => {
+      vi.useFakeTimers()
+      openNote('Plan')
+      fireEvent.change(titleBox(), { target: { value: 'Plan B' } })
+      expect(titleBox()).toHaveValue('Plan B')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(storeMock.noteState.updateNote).toHaveBeenCalledWith('n1', { title: 'Plan B', content: '' }, expect.anything())
+    })
+  })
+
   it('keeps a single pane on tablet widths while the sidebar is open, so the editor is not squeezed', () => {
     loaded([note('n1', { title: 'Wide' })])
     useSidebarStore.setState({ isExpanded: true })
@@ -1266,13 +1776,14 @@ describe('NotesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Wide/ }))
     const listColumn = () => screen.getByRole('searchbox', { name: 'Search notes' }).closest('.flex-col')!
 
-    expect(screen.getByRole('button', { name: 'Back to notes' }).className).toContain('lg:hidden')
+    const backSlot = () => screen.getByRole('button', { name: 'Back to notes' }).parentElement!
+    expect(backSlot().className).toContain('lg:hidden')
     expect(listColumn().className).toContain('hidden lg:flex')
 
     act(() => {
       useSidebarStore.setState({ isExpanded: false })
     })
-    expect(screen.getByRole('button', { name: 'Back to notes' }).className).toContain('md:hidden')
+    expect(backSlot().className).toContain('md:hidden')
     expect(listColumn().className).toContain('hidden md:flex')
   })
 

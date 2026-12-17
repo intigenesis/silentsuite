@@ -1,0 +1,162 @@
+import { act, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NoteBar, type OnePaneBar } from '../NoteBar'
+
+// jsdom lays nothing out, so the test says where the bar would sit without a shift and how the
+// visual viewport has been panned, as Chrome for Android reports it with the keyboard open.
+const NATURAL_TOP = 60
+
+type Listener = () => void
+
+function stubViewport(state: { offsetTop: number; scale: number }) {
+  const listeners = new Map<string, Set<Listener>>()
+  const viewport = {
+    get offsetTop() { return state.offsetTop },
+    get scale() { return state.scale },
+    addEventListener: (name: string, listener: Listener) => {
+      if (!listeners.has(name)) listeners.set(name, new Set())
+      listeners.get(name)!.add(listener)
+    },
+    removeEventListener: (name: string, listener: Listener) => { listeners.get(name)?.delete(listener) },
+  }
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  return { fire: (name: string) => act(() => listeners.get(name)?.forEach((listener) => listener())), listeners }
+}
+
+const onePane = (bar: string): OnePaneBar => ({
+  back: <button type="button">Back</button>,
+  backSlot: 'md:hidden',
+  backTop: 'top-3',
+  bar,
+  inset: 'pl-12',
+  pickerRow: '',
+  picker: '',
+  newNoteSlot: '',
+  newNote: null,
+})
+
+function mount(bar = 'pinned-sticky') {
+  const host = document.createElement('div')
+  const view = render(<NoteBar onePane={onePane(bar)} titleHost={host} />)
+  const element = view.getByTestId('note-bar')
+  // Where a browser would draw it: the sticky position, moved by whatever shift it carries.
+  element.getBoundingClientRect = () => {
+    const shift = Number(/translateY\((\d+)px\)/.exec(element.style.transform)?.[1] ?? 0)
+    return { top: NATURAL_TOP + shift, bottom: NATURAL_TOP + shift + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: NATURAL_TOP + shift, toJSON: () => ({}) } as DOMRect
+  }
+  return { ...view, element, host }
+}
+
+let style: HTMLStyleElement
+
+beforeEach(() => {
+  style = document.createElement('style')
+  style.textContent = '.pinned-sticky { position: sticky; } .plain { position: relative; }'
+  document.head.append(style)
+})
+
+afterEach(() => {
+  style.remove()
+  Reflect.deleteProperty(window, 'visualViewport')
+})
+
+describe('NoteBar with the on-screen keyboard open', () => {
+  it('moves a sticky bar down to the top of the visible part of the page', () => {
+    const state = { offsetTop: 160, scale: 1 }
+    const { fire } = stubViewport(state)
+    const { element } = mount()
+    fire('scroll')
+    expect(element.style.transform).toBe('translateY(100px)')
+  })
+
+  it('follows the visual viewport as it is panned, and settles instead of drifting', () => {
+    const state = { offsetTop: 160, scale: 1 }
+    const { fire } = stubViewport(state)
+    const { element } = mount()
+    fire('scroll')
+    fire('scroll')
+    fire('resize')
+    expect(element.style.transform).toBe('translateY(100px)')
+    state.offsetTop = 259
+    fire('scroll')
+    expect(element.style.transform).toBe('translateY(199px)')
+    state.offsetTop = 40
+    fire('scroll')
+    // Above where the sticky bar already is: nothing to add.
+    expect(element.style.transform).toBe('')
+    state.offsetTop = 0
+    fire('scroll')
+    expect(element.style.transform).toBe('')
+  })
+
+  it('also follows a scroll of the page or of the scroll area', () => {
+    const state = { offsetTop: 0, scale: 1 }
+    stubViewport(state)
+    const { element } = mount()
+    expect(element.style.transform).toBe('')
+    // A scroll event does not bubble, so the bar listens for it in the capture phase, from any scroll area.
+    const inner = document.createElement('div')
+    document.body.append(inner)
+    state.offsetTop = 160
+    act(() => { inner.dispatchEvent(new Event('scroll')) })
+    expect(element.style.transform).toBe('translateY(100px)')
+    inner.remove()
+  })
+
+  it('leaves a bar alone that is not sticky, as from md up', () => {
+    const state = { offsetTop: 160, scale: 1 }
+    const { fire } = stubViewport(state)
+    const { element } = mount('plain')
+    fire('scroll')
+    expect(element.style.transform).toBe('')
+  })
+
+  it('leaves the bar alone while the page is pinch zoomed', () => {
+    const state = { offsetTop: 160, scale: 2 }
+    const { fire } = stubViewport(state)
+    const { element } = mount()
+    fire('scroll')
+    expect(element.style.transform).toBe('')
+  })
+
+  it('clears the shift when the keyboard goes', () => {
+    const state = { offsetTop: 160, scale: 1 }
+    const { fire } = stubViewport(state)
+    const { element } = mount()
+    fire('scroll')
+    expect(element.style.transform).not.toBe('')
+    state.offsetTop = 0
+    fire('resize')
+    expect(element.style.transform).toBe('')
+  })
+
+  it('does nothing in a browser without a visual viewport', () => {
+    const { element } = mount()
+    expect(element.style.transform).toBe('')
+  })
+
+  it('lets go of its listeners and its shift when it unmounts', () => {
+    const state = { offsetTop: 160, scale: 1 }
+    const { listeners, fire } = stubViewport(state)
+    const { element, unmount } = mount()
+    fire('scroll')
+    expect(listeners.get('scroll')!.size).toBe(1)
+    unmount()
+    expect(listeners.get('scroll')!.size).toBe(0)
+    expect(listeners.get('resize')!.size).toBe(0)
+    expect(element.style.transform).toBe('')
+  })
+
+  it('spans Back over the title\'s line, between the bar\'s top and bottom padding', () => {
+    const { getByRole } = mount()
+    const slot = getByRole('button', { name: 'Back' }).parentElement!
+    expect(slot).toHaveClass('top-3', 'bottom-2', 'items-center')
+    expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+  })
+
+  it('draws the title into the host it is given, beside Back', () => {
+    const { host, element, getByRole } = mount()
+    expect(element).toContainElement(host)
+    expect(getByRole('button', { name: 'Back' })).toBeInTheDocument()
+  })
+})

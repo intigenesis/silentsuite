@@ -160,7 +160,8 @@ beforeEach(() => {
   wide = true
   vi.stubGlobal('Worker', OkWorker)
   vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: wide,
+    // A max-width query is the one-pane layout: it matches on a phone, not on a wide screen.
+    matches: query.includes('max-width') ? !wide : wide,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
