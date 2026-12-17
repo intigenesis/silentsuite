@@ -39,7 +39,8 @@ import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-n
 import { androidDomainCanWrite, androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { listenForHeldRecordChanges, noteTextInPageChanged, postHeldRecordDiscarded, postHeldRecordWritten } from '@/app/lib/note-text-in-other-tabs'
-import { onCountChange } from '@/app/lib/offline-queue'
+import { getAll, onCountChange, queueCounts } from '@/app/lib/offline-queue'
+import { captureOfflineQueueAccountGuard } from '@/app/lib/offline-queue-account'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canWriteNotebook, newNoteNotebook, useNotebookStore } from '@/app/stores/use-notebook-store'
 
@@ -122,6 +123,11 @@ export type NewerNoteVersion = LiveNoteRead
 
 const UNTITLED = 'Untitled'
 const CONFLICTED_COPY = '(conflicted copy)'
+
+/** A title as a listing shows it: a blank one comes back as "Untitled" (noteFromEtebaseItem in packages/core). */
+function listedTitle(title: string): string {
+  return title.trim() ? title : UNTITLED
+}
 
 /**
  * Android's conflicted copy title (NotePushPolicy.conflictCopyTitle): the title as
@@ -309,8 +315,125 @@ export function watchQueuedNoteEdit(id: string, draft: { title: string; content:
  */
 const optimisticNoteRecords = new WeakMap<StoredNote, StoredNote>()
 
-/** Records of saves made here that the store queued on this device, until a server row replaces them. */
+/**
+ * Records of saves made here that the store queued on this device, until a server row replaces
+ * them or the queue no longer holds an edit of the note that replay will send.
+ */
 const queuedNoteRecords = new WeakSet<StoredNote>()
+
+/** The last listed row a queued record was kept over, applied once the record no longer counts as queued. */
+const deferredListings = new WeakMap<StoredNote, StoredNote>()
+/**
+ * Records of saves queued over a row they were not typed on: another device's edit came in while
+ * the user kept typing, and the save joined the waiting edit. That row is not what the waiting
+ * edit was typed on, so a listing of it is never kept out.
+ */
+const queuedOverOtherText = new WeakSet<StoredNote>()
+/** The one watch of each note's queued records, by note id; the note's newest queued record takes it over. */
+const queuedNoteWatches = new Map<string, { check: () => void; stop: () => void }>()
+/** How many watches are running (tests only read it). */
+let runningQueuedNoteWatches = 0
+
+/**
+ * What the queue holds of an edit of the note: one replay will send ('waiting'), one it holds
+ * ('held'), neither ('none': sent or discarded), or nothing known ('unknown': no account, or
+ * the queue cannot be read).
+ */
+async function queuedNoteEdit(id: string): Promise<'waiting' | 'held' | 'none' | 'unknown'> {
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint })
+  if (!guard) return 'unknown'
+  try {
+    const counts = queueCounts((await getAll(guard)).filter((entry) => entry.collectionType === 'notes' && entry.itemUid === id))
+    return counts.pendingQueueCount > 0 ? 'waiting' : counts.heldQueueCount > 0 ? 'held' : 'none'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
+ * A queued record counts as queued only while the queue holds an edit of the note that replay
+ * will send. Once replay sends or holds it, or it is discarded, the record and the queued records
+ * it was typed over no longer count, and the next listing replaces them. A held edit did not
+ * reach the server, so the listed row the record was kept over takes its place at once, as that
+ * listing would have done. A queue that cannot be read changes nothing. Checks on each queue
+ * change in this tab, when the tab is shown again (another tab may have changed the queue), and
+ * whenever a listing keeps the record. One watch per note: a newer queued record replaces it.
+ */
+function watchQueuedRecord(id: string, record: StoredNote): void {
+  queuedNoteWatches.get(id)?.stop()
+  const accountEpoch = getAccountEpoch()
+  let stopped = false
+  let running = false
+  let again = false
+  const check = async () => {
+    if (stopped) return
+    if (running) {
+      again = true
+      return
+    }
+    running = true
+    try {
+      // Runs again only for a change seen while the queue was read, so it ends.
+      for (;;) {
+        again = false
+        if (!isCurrentAccountEpoch(accountEpoch) || !queuedNoteRecords.has(record)) return stop()
+        const edit = await queuedNoteEdit(id)
+        if (stopped) return
+        if (edit === 'held' || edit === 'none') {
+          if (isCurrentAccountEpoch(accountEpoch)) {
+            for (let typed: StoredNote | undefined = record; typed; typed = optimisticNoteRecords.get(typed)) queuedNoteRecords.delete(typed)
+            if (edit === 'held') applyDeferredListing(record)
+          }
+          return stop()
+        }
+        if (!again) return
+      }
+    } finally {
+      running = false
+    }
+  }
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') void check()
+  }
+  const unsubscribe = onCountChange(() => { void check() })
+  // Not where no real document exists (the Etebase SDK installs a stand-in outside a browser).
+  const visibility = typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null
+  visibility?.addEventListener('visibilitychange', onVisible)
+  runningQueuedNoteWatches += 1
+  const watch = {
+    check: () => { void check() },
+    stop: () => {
+      if (stopped) return
+      stopped = true
+      runningQueuedNoteWatches -= 1
+      if (queuedNoteWatches.get(id) === watch) queuedNoteWatches.delete(id)
+      unsubscribe()
+      visibility?.removeEventListener('visibilitychange', onVisible)
+    },
+  }
+  const stop = watch.stop
+  queuedNoteWatches.set(id, watch)
+}
+
+/** How many watches of queued records are running (tests only). */
+export function _queuedNoteWatchCountForTests(): number {
+  return runningQueuedNoteWatches
+}
+
+/**
+ * Shows the listed row a record that no longer counts as queued was kept over, while the store
+ * still shows that record. Not over a row of this page's own write that the server accepted.
+ */
+function applyDeferredListing(record: StoredNote): void {
+  // The listing may have been kept over a record this one was typed over.
+  let listed: StoredNote | undefined
+  for (let typed: StoredNote | undefined = record; typed && !listed; typed = optimisticNoteRecords.get(typed)) listed = deferredListings.get(typed)
+  if (!listed || !androidDomainVisible('notes')) return
+  const shown = useNoteStore.getState().notes.find((note) => note.id === record.id)
+  if (shown !== record || readBeforeOwnWrite(listed, shown) || listedBeforeQueuedSave(listed, shown)) return
+  useNoteStore.setState((state) => ({ notes: state.notes.map((note) => (note === record ? listed : note)) }))
+}
 
 /**
  * Whether the note's row is the record of a save made here that was queued on this device and
@@ -326,6 +449,47 @@ function rowBeforeRunningSaves(row: StoredNote): StoredNote {
   // Each record maps to a row that existed before it, so the walk ends.
   for (let earlier = optimisticNoteRecords.get(current); earlier; earlier = optimisticNoteRecords.get(current)) current = earlier
   return current
+}
+
+/**
+ * Whether a listed row is the server's copy that a save queued on this page was typed on: the
+ * row the first of the running saves started from, by its revision, or by its title and body
+ * when that revision is unknown. The record of a save still running over a queued one counts as
+ * queued, since its rollback brings the queued record back. Such a row says only that the edit
+ * has not reached the server yet, so the queued record stays shown until replay sends it.
+ */
+function listedBeforeQueuedSave(row: StoredNote, shown: StoredNote | undefined): boolean {
+  if (!shown) return false
+  let queued = false
+  let base = shown
+  // Each record maps to a row that existed before it, so the walk ends.
+  for (let earlier = optimisticNoteRecords.get(base); earlier; earlier = optimisticNoteRecords.get(base)) {
+    if (queuedNoteRecords.has(base)) {
+      if (queuedOverOtherText.has(base)) return false
+      queued = true
+    }
+    base = earlier
+  }
+  if (!queued) return false
+  if (base.revision !== null) return row.revision === base.revision
+  return row.title === base.title && row.content === base.content
+}
+
+/** A listing kept `shown`: its note's watch checks the queue again, as another tab may have changed it. */
+function askQueuedRecordsAgain(shown: StoredNote): void {
+  queuedNoteWatches.get(shown.id)?.check()
+}
+
+/**
+ * The server listed a note whose edit waits here, so it answers again: the replay a note save that
+ * failed online is owed may run now (one of its automatic sends, use-sync-store), not only at the
+ * next poll that reads every collection.
+ */
+function serverListedWaitingNote(): void {
+  const accountEpoch = getAccountEpoch()
+  void import('@/app/stores/use-sync-store')
+    .then(({ replayAfterServerAnswered }) => replayAfterServerAnswered(accountEpoch))
+    .catch(() => {})
 }
 
 /** Whether a sync read the row before one of this page's own writes of the note landed. */
@@ -1131,6 +1295,7 @@ export function resetNoteLifecycle(): void {
   ownNoteWrites.clear()
   replayProofs.clear()
   replayedNoteWrites.clear()
+  for (const watch of [...queuedNoteWatches.values()]) watch.stop()
   heldTextReopen = null
   // The preview keeps the last body it parsed in time, the last body the reader chose
   // to format anyway and the last one whose forced parse failed: all decrypted text.
@@ -1681,6 +1846,12 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           }
           if (outcome === 'queued') {
             queuedNoteRecords.add(pending)
+            // Typed on the row it replaced, or on text another device's row has since replaced.
+            const typedOnShown = capture.base.revision !== null
+              ? capture.base.revision === existing.revision
+              : !capture.base.digestOnly && listedTitle(capture.base.title) === listedTitle(existing.title) && capture.base.content === existing.content
+            if (!typedOnShown) queuedOverOtherText.add(pending)
+            watchQueuedRecord(id, pending)
             capture.onQueued?.()
           }
           // Proved acceptance releases only the obligation this save owed, if the map still holds it.
@@ -1891,15 +2062,25 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const shown = new Map(get().notes.map((n) => [n.id, n]))
       const rows: StoredNote[] = []
       const saved: StoredNote[] = []
+      let keptWaiting = false
       for (const row of remoteNotes) {
-        if (!readBeforeOwnWrite(row, shown.get(row.id))) {
-          rows.push(row)
+        const own = shown.get(row.id)
+        if (!readBeforeOwnWrite(row, own)) {
+          // A queued edit that has not reached the server stays shown; the display cache gets
+          // the server's text, as for any listed row.
+          if (own && listedBeforeQueuedSave(row, own)) {
+            rows.push(own)
+            deferredListings.set(own, row)
+            askQueuedRecordsAgain(own)
+            keptWaiting = true
+          } else {
+            rows.push(row)
+          }
           saved.push(row)
           continue
         }
         // A row read before this page's own write of the note landed gives way to the row
         // this page holds, and a note this page deleted stays away.
-        const own = shown.get(row.id)
         if (!own) continue
         rows.push(own)
         if (row.revision !== null && own.revision !== null) {
@@ -1932,6 +2113,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         next = merged.concat(Array.from(incoming.values()))
       }
       set({ notes: next, syncStatus: 'synced' })
+      if (keptWaiting) serverListedWaitingNote()
       return saved
     },
   }),

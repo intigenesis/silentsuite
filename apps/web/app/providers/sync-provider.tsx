@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react'
 import { recordActivity, recordSyncOutcome, recordWebHistoryFailure } from '@/app/lib/sync-activity'
 import * as Sentry from '@sentry/nextjs'
 import type { SyncStatus } from '@silentsuite/core'
-import { isFullRefreshPending, replayAfterEngineRecovery, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
+import { isFullRefreshPending, replayAfterEngineRecovery, replayAfterServerAnswered, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
 import { logger } from '@/app/lib/logger'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
 import { androidDomainVisible, captureAndroidNotesAccess } from '@/app/lib/android-presentation'
@@ -228,7 +228,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             updatePartialLoadFlag()
             return applied
           },
-          onSuccessfulPoll: recoverFailedReads,
+          onSuccessfulPoll: () => {
+            recoverFailedReads()
+            void replayAfterServerAnswered(accountEpoch, () => !wiring.disposed)
+          },
         })
         assertCurrentAccountEpoch(accountEpoch)
         recordActivity(accountEpoch) // Prune the previous session's entries after the cache owner is bound.

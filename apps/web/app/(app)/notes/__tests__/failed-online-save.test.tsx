@@ -1,0 +1,476 @@
+// @vitest-environment node
+import { act, fireEvent, within } from '@testing-library/react'
+import { NextIntlClientProvider } from 'next-intl'
+import type { ReactNode } from 'react'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import messages from '@/messages/en.json'
+
+/**
+ * Node's realm for bytes, encoders and crypto, as the pinned SDK and libsodium
+ * require; a real jsdom supplies only the DOM names Node lacks. The shared setup
+ * file loads react-dom before this file runs, and react-dom decides at load
+ * whether a DOM exists, so a fresh react-dom client is loaded once the DOM is up.
+ * The same harness as web744-note-editor.test.tsx.
+ */
+const harness = vi.hoisted(() => {
+  const nodeProcess = (globalThis as any).process
+  const { createRequire } = nodeProcess.getBuiltinModule('node:module')
+  const path = nodeProcess.getBuiltinModule('node:path')
+  const requireWeb = createRequire(path.resolve(__dirname, '../../../../package.json'))
+  // IndexedDB belongs to Node's global, as in the node-environment store tests; with a
+  // window present the auto installer would put it on the window instead.
+  requireWeb('fake-indexeddb/auto')
+  const { JSDOM } = requireWeb('jsdom')
+  const jsdom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const window = jsdom.window
+  const replaced: [string, PropertyDescriptor | undefined][] = []
+  const install = (name: string, value: unknown) => {
+    replaced.push([name, Object.getOwnPropertyDescriptor(globalThis, name)])
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  install('window', window)
+  for (const name of Object.getOwnPropertyNames(window)) {
+    // DOM names only: never anything Node already provides.
+    if (name in globalThis) continue
+    const value = window[name]
+    install(name, typeof value === 'function' && !/^[A-Z]/.test(name) ? value.bind(window) : value)
+  }
+  // The browser says it is online throughout: only the server cannot be reached.
+  const navigatorOnLine = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine')
+  Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
+  for (const id of Object.keys(requireWeb.cache)) {
+    if (/[\\/]react-dom[\\/](client\.js|cjs[\\/]react-dom-client\.)/.test(id)) delete requireWeb.cache[id]
+  }
+  const client = requireWeb('react-dom/client')
+  return {
+    window,
+    createRoot: client.createRoot as (container: Element) => { render: (node: ReactNode) => void; unmount: () => void },
+    restore() {
+      for (const [name, descriptor] of replaced.reverse()) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else delete (globalThis as any)[name]
+      }
+      if (navigatorOnLine) Object.defineProperty(globalThis.navigator, 'onLine', navigatorOnLine)
+      else delete (globalThis.navigator as any).onLine
+      window.close()
+    },
+  }
+})
+
+const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
+vi.mock('@/app/stores/use-toast-store', () => toastMock)
+vi.mock('@/app/stores/use-label-suggestions-store', () => ({
+  useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn(), reset: vi.fn() }) },
+}))
+// Only external UI widgets are replaced; the editor, stores, core and SDK are real.
+vi.mock('@/app/components/PullToRefresh', () => ({
+  PullToRefresh: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}))
+vi.mock('@/app/components/MobileCollectionSheet', () => ({
+  MobileCollectionSheet: () => null,
+}))
+vi.mock('react-markdown', () => ({
+  default: ({ children }: { children: string }) => <div>{children}</div>,
+}))
+vi.mock('../MarkdownEditor', () => ({
+  MarkdownEditor: ({ value, onChange, ariaLabel, readOnly }: { value: string; onChange: (value: string) => void; ariaLabel: string; readOnly?: boolean }) => (
+    <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} />
+  ),
+}))
+
+import NotesPage from '../page'
+import { PendingSyncBanner } from '@/app/components/PendingSyncBanner'
+import { _resetOwedReplayForTests, replayAfterServerAnswered, useSyncStore } from '@/app/stores/use-sync-store'
+import { _resetForTests as resetOfflineQueue, getAll } from '@/app/lib/offline-queue'
+import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { _resetDeletedNotebooksForTests, useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { isQueuedNoteRecord, resetNoteLifecycle, useNoteStore } from '@/app/stores/use-note-store'
+import { useNotebookStore } from '@/app/stores/use-notebook-store'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useSidebarStore } from '@/app/stores/use-sidebar-store'
+import { useExperimentalStore } from '@/app/stores/use-experimental-store'
+import {
+  EtebaseRequest,
+  FINGERPRINT,
+  ReferenceServer,
+  deleteDatabase,
+  installNoteAccount,
+  makeSavedNote,
+  queueGuard,
+  respond,
+  serverText,
+} from '@/app/stores/__tests__/web744-sdk-fixture'
+
+vi.setConfig({ testTimeout: 20_000 })
+
+const BASE_TITLE = 'Base title 265'
+const BASE_BODY = 'BASE BODY R0 265'
+const TYPED_TITLE = 'Typed title while the server was down 265'
+const TYPED_BODY = 'TYPED WHILE THE SERVER WAS DOWN 265'
+const MORE_BODY = 'TYPED WHILE THE SERVER WAS DOWN 265, AND MORE AFTER A LISTING'
+const PEER_BODY = 'ANOTHER DEVICE WROTE THIS 265'
+const AFTER_BODY = 'TYPED AFTER THE HELD EDIT WAS DISCARDED 265'
+const ONLINE_LABEL = 'Saved on this device. Waiting to sync.'
+const HELD_TEXT = messages.SharedSync.heldBaseChanged
+const RETRIES_TEXT = messages.SharedSync.heldRetryExhausted
+
+const mounted: { unmount: () => void }[] = []
+
+function ui() {
+  return within(document.body)
+}
+
+function renderNotesPage({ withBanner = false } = {}) {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = harness.createRoot(container)
+  act(() => {
+    root.render(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        {/* The shared banner, as the app shell mounts it above every page. */}
+        {withBanner && <PendingSyncBanner />}
+        <NotesPage />
+      </NextIntlClientProvider>,
+    )
+  })
+  let unmounted = false
+  const view = {
+    unmount: () => {
+      if (unmounted) return
+      unmounted = true
+      act(() => root.unmount())
+      container.remove()
+    },
+  }
+  mounted.push(view)
+  return view
+}
+
+/** Lets the real editor chain, SDK crypto and IndexedDB work finish. */
+async function settle() {
+  await act(async () => {
+    for (let i = 0; i < 30; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  })
+}
+
+function hideTab() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+  document.dispatchEvent(new harness.window.Event('visibilitychange'))
+}
+
+const titleBox = () => ui().getByRole('textbox', { name: 'Note title' }) as HTMLInputElement
+const bodyBox = () => ui().getByRole('textbox', { name: 'Note body' }) as HTMLTextAreaElement
+const label = () => ui().getByTestId('note-save-state').textContent
+const shown = () => ({ title: titleBox().value, body: bodyBox().value, label: label() })
+
+function showTab() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+  document.dispatchEvent(new harness.window.Event('visibilitychange'))
+}
+
+/** Removes the note's queue records straight in IndexedDB, as another tab does: this tab is not told. */
+async function removeInAnotherTab(itemUid: string) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('silentsuite-offline-queue')
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('mutations', 'readwrite')
+      const store = tx.objectStore('mutations')
+      const all = store.getAll()
+      all.onsuccess = () => {
+        for (const record of all.result) if (record.itemUid === itemUid) store.delete(record.id)
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
+function storedNote(uid: string): any {
+  return useNoteStore.getState().notes.find((note) => note.id === uid)
+}
+
+async function queuedEntries() {
+  return (await getAll(queueGuard())).map((entry) => `${entry.type}:${entry.itemUid}${entry.held ? `:held ${entry.held}` : ''}`)
+}
+
+describe('a note save that fails while the browser stays online', () => {
+  const originalRequest = EtebaseRequest.default
+  let server: ReferenceServer
+  let stopSync: () => void
+
+  beforeEach(async () => {
+    await resetOfflineQueue()
+    await resetDataCache()
+    await deleteDatabase('silentsuite-offline-queue')
+    await deleteDatabase('silentsuite-data-cache')
+    resetNoteLifecycle()
+    _resetOwedReplayForTests()
+    server = new ReferenceServer()
+    EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    useAuthStore.setState({ canWrite: () => true } as any)
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: [FINGERPRINT] } as any)
+    useSidebarStore.setState({ isExpanded: true } as any)
+    useSyncStore.setState({ isOnline: true })
+    // The sync store's listeners, as the sync provider starts them for the app.
+    stopSync = useSyncStore.getState().initializeSync()
+  })
+
+  afterEach(async () => {
+    while (mounted.length > 0) mounted.pop()!.unmount()
+    stopSync()
+    // Unmount flushes finish against this case's reference server, never the real transport.
+    await settle()
+    await _resetDeletedNotebooksForTests()
+    EtebaseRequest.default = originalRequest
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    useNoteStore.setState({ notes: [] })
+    _resetOwedReplayForTests()
+  })
+
+  afterAll(() => {
+    harness.restore()
+  })
+
+  async function openSavedNote({ withBanner = false, revisionKnown = true } = {}) {
+    const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
+    server.seed(collection, [item])
+    installNoteAccount(account, collection, item)
+    useNotebookStore.setState({
+      lists: [{ id: collection.uid, name: 'Notebook 265', color: '#fff', visible: true, accessLevel: 2 }],
+      activeListId: 'all',
+    } as any)
+    const at = new Date(1000)
+    useNoteStore.setState({
+      notes: [{ id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: revisionKnown ? item.etag : null }],
+    } as any)
+    renderNotesPage({ withBanner })
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
+    await settle()
+    // The note is open before a case starts, also on a busy machine.
+    await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(BASE_BODY), { timeout: 10_000 }))
+    return { account, collection, item }
+  }
+
+  /** As the sync handler does: lists the notebook from the server and hands the rows to the note store. */
+  async function syncNotes(collection: any) {
+    const core = await import('@silentsuite/core')
+    await useEtebaseStore.getState().refreshCollection('notes', collection.uid)
+    const items = await useEtebaseStore.getState().fetchAllItems('notes')
+    const rows = items.map((item) => ({ ...core.noteFromEtebaseItem(item.uid, item.content, item.meta, item.collectionUid), revision: item.revision }))
+    act(() => useNoteStore.getState().syncFromRemote(rows))
+    await settle()
+    return rows
+  }
+
+  /** The server cannot be reached while the browser says it is online; the typed edit is queued. */
+  async function saveFailsOnline(item: any, edit: { title?: string; body?: string }) {
+    expect(navigator.onLine).toBe(true)
+    expect(useSyncStore.getState().isOnline).toBe(true)
+    server.offline = true
+    if (edit.title !== undefined) fireEvent.change(titleBox(), { target: { value: edit.title } })
+    if (edit.body !== undefined) fireEvent.change(bodyBox(), { target: { value: edit.body } })
+    hideTab()
+    await settle()
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(label()).toBe(ONLINE_LABEL)
+  }
+
+  /**
+   * The server lists notes again but every write of a note fails as if the connection dropped, so
+   * the sends a listing starts keep the edit waiting. Returns the function that lets writes through.
+   */
+  function writesFailOnNetwork() {
+    const transport = EtebaseRequest.default
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const method = String(options?.method ?? 'get').toLowerCase()
+      const path = new URL(url).pathname.split('/').filter(Boolean).join('/')
+      if (method === 'post' && path.endsWith('item/transaction')) throw new TypeError('Network request failed')
+      return transport(url, options)
+    }
+    return () => { EtebaseRequest.default = transport }
+  }
+
+  /** As the sync provider does after a successful poll. */
+  async function successfulPoll() {
+    let replayed = 0
+    await act(async () => { replayed = await replayAfterServerAnswered(getAccountEpoch()) })
+    await settle()
+    return replayed
+  }
+
+  it('keeps the typed text and the waiting label through listings of the server row it was typed on', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { title: TYPED_TITLE, body: TYPED_BODY })
+
+    // The server is back but writes still fail, and syncs list the note at the edit's base.
+    server.offline = false
+    writesFailOnNetwork()
+    for (let listing = 0; listing < 2; listing++) {
+      const rows = await syncNotes(collection)
+      expect(rows.find((row) => row.id === item.uid)).toMatchObject({ revision: item.etag, title: BASE_TITLE, content: BASE_BODY })
+      expect(shown()).toEqual({ title: TYPED_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+      // The note's row in the list keeps the typed title.
+      expect(ui().getByRole('button', { name: new RegExp(TYPED_TITLE) })).toBeTruthy()
+      expect(isQueuedNoteRecord(storedNote(item.uid))).toBe(true)
+    }
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+  })
+
+  it('with the base revision unknown, keeps the typed text through a listing with the text it was typed on', async () => {
+    const { collection, item } = await openSavedNote({ revisionKnown: false })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+
+    server.offline = false
+    writesFailOnNetwork()
+    const rows = await syncNotes(collection)
+    expect(rows.find((row) => row.id === item.uid)).toMatchObject({ revision: item.etag, content: BASE_BODY })
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+  })
+
+  it('shows the newer version another device wrote and clears the label; the automatic send then holds the edit with Retry and Discard', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+
+    server.offline = false
+    const peerItem = item._clone()
+    await peerItem.setContent(PEER_BODY)
+    await account.getCollectionManager().getItemManager(collection).transaction([peerItem])
+    const rows = await syncNotes(collection)
+    expect(rows.find((row) => row.id === item.uid)?.revision).not.toBe(item.etag)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: PEER_BODY, label: '' })
+
+    // The next successful poll sends the edit, which replay holds: it was typed on an older version.
+    expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
+    expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+    const notice = ui().getByText(HELD_TEXT).closest('div')!.parentElement!
+    expect(within(notice).getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(within(notice).getByRole('button', { name: 'Discard' })).toBeTruthy()
+    expect(shown()).toEqual({ title: BASE_TITLE, body: PEER_BODY, label: '' })
+  })
+
+  it('sends the waiting edit once a listing shows the server answers, with no Sync now and no reload, and then says Saved', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { title: TYPED_TITLE, body: TYPED_BODY })
+
+    server.offline = false
+    const rows = await syncNotes(collection)
+    expect(rows.find((row) => row.id === item.uid)).toMatchObject({ revision: item.etag, content: BASE_BODY })
+    expect([titleBox().value, bodyBox().value]).toEqual([TYPED_TITLE, TYPED_BODY])
+
+    await act(() => vi.waitFor(async () => expect(await serverText(account, collection, item.uid)).toBe(TYPED_BODY), { timeout: 10_000 }))
+    expect(await queuedEntries()).toEqual([])
+    // A listing with the sent text: Saved.
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: TYPED_TITLE, body: TYPED_BODY, label: 'Saved' })
+    expect(storedNote(item.uid)).toMatchObject({ title: TYPED_TITLE, content: TYPED_BODY })
+  })
+
+  it('sends the waiting edit at the next successful poll when no listing shows the note, and then says Saved', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { title: TYPED_TITLE, body: TYPED_BODY })
+
+    server.offline = false
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(await successfulPoll()).toBe(1)
+    expect(await serverText(account, collection, item.uid)).toBe(TYPED_BODY)
+    expect(await queuedEntries()).toEqual([])
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: TYPED_TITLE, body: TYPED_BODY, label: 'Saved' })
+  })
+
+  it('shows the server copy once failed sends hold the edit, and after Discard the note saves as usual', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+
+    // The server answers again, but every write gets a server error.
+    server.offline = false
+    const transport = EtebaseRequest.default
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const method = String(options?.method ?? 'get').toLowerCase()
+      const path = new URL(url).pathname.split('/').filter(Boolean).join('/')
+      if (method === 'post' && path.endsWith('item/transaction')) return respond(500, { detail: 'Server error' })
+      return transport(url, options)
+    }
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    // The three automatic sends each fail; the queue then holds the edit, and a fourth poll sends nothing.
+    for (let n = 0; n < 4; n++) expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    // The held edit is no longer shown as if it waited: the page shows the server's copy, as the listing said.
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+    const notice = ui().getByText(RETRIES_TEXT).closest('div')!.parentElement!
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Discard' }))
+    await settle()
+    expect(await queuedEntries()).toEqual([])
+
+    // The next edit is typed on the server's copy and saves.
+    EtebaseRequest.default = transport
+    fireEvent.change(bodyBox(), { target: { value: AFTER_BODY } })
+    hideTab()
+    await settle()
+    expect(await serverText(account, collection, item.uid)).toBe(AFTER_BODY)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: AFTER_BODY, label: 'Saved' })
+  })
+
+  it('takes the server copy at the next listing once the tab is shown again after another tab discarded the edit', async () => {
+    const { collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    writesFailOnNetwork()
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    await removeInAnotherTab(item.uid)
+    expect(await queuedEntries()).toEqual([])
+    // Nothing in this tab heard of it yet.
+    await settle()
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    act(() => showTab())
+    await settle()
+    // The label no longer claims the edit waits; the next listing shows what the server has.
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: '' })
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+  })
+
+  it('typing more while the edit waits joins the waiting edit, also after a listing of the unchanged row', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { body: TYPED_BODY })
+
+    server.offline = false
+    const letWritesThrough = writesFailOnNetwork()
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+    hideTab()
+    await settle()
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+
+    // The two listings each started one automatic send; the third is left for a poll (one that
+    // comes while an earlier send still runs sends nothing and spends nothing).
+    letWritesThrough()
+    let sent = 0
+    for (let n = 0; n < 3 && sent === 0; n++) sent = await successfulPoll()
+    expect(sent).toBe(1)
+    expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+  })
+})
