@@ -345,15 +345,14 @@ describe('the notebook list of the split button', () => {
     expect(title()).toHaveFocus()
   })
 
-  it('leaves the narrowed list as it was', async () => {
+  it('adds the picked notebook to a narrowed list', async () => {
     renderApp()
-    const chips = () => within(screen.getByRole('group', { name: 'Show notes from' }))
-    fireEvent.click(chips().getByRole('button', { name: 'Personal' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Personal' })) })
     fireEvent.click(opener())
 
     await act(async () => { fireEvent.click(option(/Work/)) })
 
-    expect(chips().getByRole('button', { name: 'Personal' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useNotebookStore.getState().narrowedListIds).toEqual(['personal', 'work'])
     expect(main()).toHaveAccessibleDescription('in Personal')
   })
 
@@ -780,13 +779,13 @@ describe('the sheet with an on-screen keyboard up', () => {
   const stopWatchingScrolls = () => { delete (Element.prototype as Partial<Element>).scrollIntoView }
 
   // A keyboard raised elsewhere, such as by the note editor, goes once an option takes focus.
-  it('opens on the selected notebook over a keyboard that is already up', () => {
+  it('opens on the selected notebook over a keyboard that is already up', async () => {
     const scrolled = watchScrolls()
     try {
       viewport.height = 181
       renderApp()
       // Narrowed to Work, which is not the first in the list: the default is.
-      fireEvent.click(within(screen.getByRole('group', { name: 'Show notes from' })).getByRole('button', { name: 'Work' }))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Work' })) })
       fireEvent.click(opener())
 
       expect(focused()).toBe(option(/Work/))

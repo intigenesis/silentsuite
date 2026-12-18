@@ -1005,7 +1005,7 @@ export default function PaymentChoicePanel({
 
       {currentFlowLoaded && !blocking && btcpayAnnualOption && btcpayAvailable && annualOffer && (
         <div className="space-y-2">
-          <Button onClick={startBtcpay} disabled={loading !== null} className="w-full" aria-label={`Pay ${annualOfferAnnualLabel(annualOffer.offer)} with Bitcoin, Lightning and Monero for ${annualOfferPlanLabel(annualOffer.offer)}`}>
+          <Button onClick={startBtcpay} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Pay ${annualOfferAnnualLabel(annualOffer.offer)} with Bitcoin, Lightning and Monero for ${annualOfferPlanLabel(annualOffer.offer)}`}>
             {loading === 'btcpay' ? 'Opening cryptocurrency checkout...' : 'Bitcoin, Lightning and Monero'}
           </Button>
           {accountDisclosures?.btcpay && <p className="text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(accountDisclosures.btcpay)}</p>}
@@ -1027,7 +1027,7 @@ export default function PaymentChoicePanel({
         </Button>
       ) : stripeOption && stripeAvailable && annualOffer && !blocking ? (
         <div className="space-y-2">
-          <Button onClick={startStripe} disabled={loading !== null} className="w-full" aria-label={`Continue to card payment for ${annualOfferPlanLabel(annualOffer.offer)}, ${annualOfferRenewalCopy(annualOffer.offer)}`}>
+          <Button onClick={startStripe} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Continue to card payment for ${annualOfferPlanLabel(annualOffer.offer)}, ${annualOfferRenewalCopy(annualOffer.offer)}`}>
             {loading === 'stripe' ? 'Setting up...' : 'Continue to card payment'}
           </Button>
           {accountDisclosures?.stripe && <p className="text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(accountDisclosures.stripe)}</p>}

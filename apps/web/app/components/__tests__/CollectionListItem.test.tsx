@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { NextIntlClientProvider } from 'next-intl'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -268,6 +268,210 @@ describe('CollectionListItem new item button', () => {
     expect(onClick).not.toHaveBeenCalled()
   })
 })
+
+describe('CollectionListItem with a selection', () => {
+  function renderRow({ selected = false, visible = true, isDefault = false } = {}) {
+    const onSelect = vi.fn()
+    const onToggleVisibility = vi.fn()
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible={visible}
+        isDefault={isDefault}
+        canDelete
+        itemLabel="notebook"
+        defaultLabel="Default notebook"
+        deleteLabel="Delete notebook"
+        selection={{
+          selected,
+          onSelect,
+          addLabel: 'Add to selection',
+          removeLabel: 'Remove from selection',
+          hideLabel: 'Hide notebook',
+          showLabel: 'Show notebook',
+        }}
+        onToggleVisibility={onToggleVisibility}
+        onRename={vi.fn()}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    const name = screen.getByRole('button', { name: 'Personal' })
+    return { name, onSelect, onToggleVisibility }
+  }
+
+  it('selects on a click of the name, adding with Ctrl or Cmd, and never hides', () => {
+    const { name, onSelect, onToggleVisibility } = renderRow()
+    fireEvent.click(name)
+    expect(onSelect).toHaveBeenLastCalledWith(false)
+    fireEvent.click(name, { ctrlKey: true })
+    expect(onSelect).toHaveBeenLastCalledWith(true)
+    fireEvent.click(name, { metaKey: true })
+    expect(onSelect).toHaveBeenLastCalledWith(true)
+    expect(onSelect).toHaveBeenCalledTimes(3)
+    expect(onToggleVisibility).not.toHaveBeenCalled()
+  })
+
+  // A double-click on a name would otherwise select it and clear it again.
+  it('ignores the second click of a double-click on a plain choice, and takes a keyboard press', () => {
+    const { name, onSelect } = renderRow()
+    fireEvent.click(name, { detail: 1 })
+    fireEvent.click(name, { detail: 2 })
+    expect(onSelect.mock.calls).toEqual([[false]])
+    fireEvent.click(name, { detail: 0 })
+    expect(onSelect.mock.calls).toEqual([[false], [false]])
+  })
+
+  it('does not take a tap that follows a tap on another row for a double-click', () => {
+    // Touch screens count taps close together, whichever row they land on.
+    const { name, onSelect } = renderRow()
+    fireEvent.click(name, { detail: 2 })
+    expect(onSelect.mock.calls).toEqual([[false]])
+  })
+
+  it('does not repeat a plain Enter while the key is held', () => {
+    const { name, onSelect } = renderRow()
+    // The first press is left to the button, which clicks; the repeats are canceled.
+    expect(fireEvent.keyDown(name, { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(name, { key: 'Enter', repeat: true })).toBe(false)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  // main's contrast test no longer allows amber-500 on the selection tint, so every row's star darkens.
+  it('draws the default star dark enough on the selection tint, with or without a selection', () => {
+    renderRow({ selected: true, isDefault: true })
+    expect(screen.getByLabelText('Default notebook')).toHaveClass('text-amber-800', 'dark:text-amber-400')
+    cleanup()
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault
+        canDelete
+        itemLabel="calendar"
+        defaultLabel="Default calendar"
+        deleteLabel="Delete calendar"
+        onToggleVisibility={vi.fn()}
+        onRename={vi.fn()}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('Default calendar')).toHaveClass('text-amber-800', 'dark:text-amber-400')
+  })
+
+  it('adds with Ctrl or Cmd and Enter, once, and leaves a plain Enter to the button', () => {
+    const { name, onSelect } = renderRow()
+    // false: the default action, the click a browser makes of Enter, is canceled.
+    expect(fireEvent.keyDown(name, { key: 'Enter', ctrlKey: true })).toBe(false)
+    expect(fireEvent.keyDown(name, { key: 'Enter', metaKey: true })).toBe(false)
+    expect(onSelect.mock.calls).toEqual([[true], [true]])
+    expect(fireEvent.keyDown(name, { key: 'Enter' })).toBe(true)
+    // A held key must not add and remove over and over.
+    fireEvent.keyDown(name, { key: 'Enter', ctrlKey: true, repeat: true })
+    expect(onSelect).toHaveBeenCalledTimes(2)
+  })
+
+  it('makes the name the Tab stop, with its pressed state, and takes the square out of it', () => {
+    const { name, onToggleVisibility } = renderRow()
+    expect(name).not.toHaveAttribute('tabindex')
+    expect(name).toHaveAttribute('aria-pressed', 'false')
+    const square = screen.getByRole('button', { name: 'Hide Personal' })
+    expect(square).toHaveAttribute('tabindex', '-1')
+    fireEvent.click(square)
+    expect(onToggleVisibility).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks the selected row by more than color, with a 44px name on phones', () => {
+    const { name } = renderRow({ selected: true })
+    expect(name).toHaveAttribute('aria-pressed', 'true')
+    const row = name.closest('.relative') as HTMLElement
+    expect(row.className).toContain('bg-[rgb(var(--primary))]/10')
+    expect(row.className).toContain('border-l-[3px]')
+    // --primary is under 3:1 on a light page. The text color of the accent is not.
+    expect(row.className).toContain('border-[rgb(var(--primary-text))]')
+    const text = screen.getByText('Personal')
+    expect(text.className).toContain('text-[rgb(var(--primary-text))]')
+    expect(text.className).toContain('font-medium')
+    expect(name.className).toContain('max-md:min-h-[44px]')
+  })
+
+  it('offers adding or removing, and hiding or showing, in the menu', () => {
+    const { onSelect, onToggleVisibility } = renderRow()
+    const actions = screen.getByRole('button', { name: 'Open Personal actions' })
+    fireEvent.click(actions)
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Rename', 'Add to selection', 'Hide notebook', 'Set as default', 'Change color', 'Delete notebook',
+    ])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add to selection' }))
+    expect(onSelect).toHaveBeenCalledWith(true)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(actions).toHaveFocus()
+
+    fireEvent.click(actions)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide notebook' }))
+    expect(onToggleVisibility).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(actions).toHaveFocus()
+  })
+
+  it('says on the name, the Tab stop, that a hidden collection is hidden', () => {
+    const shown = renderRow()
+    expect(shown.name).not.toHaveAccessibleDescription()
+    cleanup()
+    const hidden = renderRow({ visible: false })
+    expect(hidden.name).toHaveAccessibleDescription('Show Personal')
+  })
+
+  it('names the menu items for a selected and a hidden notebook', () => {
+    renderRow({ selected: true, visible: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Remove from selection' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Show notebook' })).toBeInTheDocument()
+  })
+
+  it('leaves a row without it exactly as it was', () => {
+    const onToggleVisibility = vi.fn()
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault={false}
+        canDelete
+        itemLabel="calendar"
+        defaultLabel="Default calendar"
+        deleteLabel="Delete calendar"
+        onToggleVisibility={onToggleVisibility}
+        onRename={vi.fn()}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    const name = screen.getByRole('button', { name: 'Personal' })
+    expect(name).toHaveAttribute('tabindex', '-1')
+    expect(name).not.toHaveAttribute('aria-pressed')
+    expect(name.className).not.toContain('max-md:min-h-[44px]')
+    fireEvent.click(name, { ctrlKey: true })
+    expect(onToggleVisibility).toHaveBeenCalledTimes(1)
+    expect(fireEvent.keyDown(name, { key: 'Enter', ctrlKey: true })).toBe(true)
+    expect(screen.getByRole('button', { name: 'Hide Personal' })).not.toHaveAttribute('tabindex')
+    expect(screen.getByRole('button', { name: 'Hide Personal' })).not.toHaveAttribute('id')
+    expect(name).not.toHaveAttribute('aria-describedby')
+    const row = name.closest('.relative') as HTMLElement
+    expect(row.className).not.toContain('border-l')
+    fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Rename', 'Set as default', 'Change color', 'Delete calendar',
+    ])
+  })
+})
+
 
 describe('CollectionListItem desktop row buttons', () => {
   // WCAG 2.2 criterion 2.5.8 (Target Size, Minimum): 24 x 24 CSS px, or spacing that keeps a 24 px circle

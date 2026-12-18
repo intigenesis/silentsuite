@@ -522,7 +522,8 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     const dialog = await screen.findByRole('dialog', { name: /choose how to pay/i })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(dialog).toHaveAttribute('aria-describedby')
-    expect(dialog.parentElement?.previousElementSibling).toHaveAttribute('aria-hidden', 'true')
+    expect(opener.closest('[inert]')).toHaveAttribute('aria-hidden', 'true')
+    expect(dialog.closest('[inert]')).toBeNull()
     await screen.findByRole('button', { name: /continue to card payment/i })
     await waitFor(() => expect(document.activeElement).toHaveTextContent(/continue to card payment/i))
 

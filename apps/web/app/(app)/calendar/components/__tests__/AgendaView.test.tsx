@@ -2,7 +2,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgendaView } from '../AgendaView'
-import type { CalendarEvent } from '@silentsuite/core'
+import { parseICalDateValue, type CalendarEvent } from '@silentsuite/core'
 import type { CalendarList } from '@/app/stores/use-calendar-list-store'
 
 const auth = vi.hoisted(() => ({ canWrite: true }))
@@ -177,6 +177,39 @@ describe('AgendaView floating events in another display zone (review fix: WEB-05
     expect(screen.getByText('12:10 AM – 12:20 AM')).toBeInTheDocument()
     expect(screen.queryByText('Late floating')).not.toBeInTheDocument()
   })
+})
+
+describe('AgendaView upcoming dates of all-day events in any browser zone', () => {
+  const originalTz = process.env.TZ
+  afterEach(() => {
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+    prefs.defaultTimezone = 'UTC'
+  })
+
+  // An all-day event is a local calendar date: the browser's own midnight, whatever the calendar's zone is.
+  it.each(['UTC', 'America/Los_Angeles', 'Pacific/Honolulu', 'Asia/Kolkata', 'Pacific/Kiritimati'])(
+    'labels a 6 December all-day event Sun, Dec 6 in a %s browser with a Los Angeles calendar',
+    (browserZone) => {
+      process.env.TZ = browserZone
+      prefs.defaultTimezone = 'America/Los_Angeles'
+      renderWithIntl(
+        <AgendaView
+          mode="upcoming"
+          currentDate={new Date(2026, 10, 30)}
+          events={[
+            makeEvent('all-day', 'All-day event', parseICalDateValue('20261206').date, parseICalDateValue('20261207').date, { allDay: true }),
+            // 18:00 UTC is 10:00 on 8 December in Los Angeles, the calendar's zone, in every browser zone.
+            makeEvent('timed', 'Timed event', new Date('2026-12-08T18:00:00Z'), new Date('2026-12-08T19:00:00Z')),
+          ]}
+        />,
+      )
+
+      expect(screen.getByText('Sun, Dec 6')).toBeInTheDocument()
+      expect(screen.getByText('Tue, Dec 8')).toBeInTheDocument()
+      expect(screen.getByText('10:00 AM – 11:00 AM')).toBeInTheDocument()
+    },
+  )
 })
 
 describe('AgendaView empty state', () => {

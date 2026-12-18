@@ -44,6 +44,7 @@ function formatAgendaDate(
   date: Date,
   currentDate: Date,
   tz: string,
+  allDay: boolean,
   locale: string,
   labels: { today: string; tomorrow: string },
 ): string {
@@ -57,7 +58,8 @@ function formatAgendaDate(
     weekday: 'short',
     month: 'short',
     day: 'numeric',
-    timeZone: tz,
+    // An all-day date is the browser's own local midnight, so read it in local time.
+    timeZone: allDay ? undefined : tz,
   })
 }
 
@@ -183,7 +185,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
                   )}
                   {mode === 'upcoming' && (
                     <span className="shrink-0 text-xs text-[rgb(var(--muted))]">
-                      {formatAgendaDate(event.startDate, currentDate, userTz, locale, { today: t('today'), tomorrow: t('tomorrow') })}
+                      {formatAgendaDate(event.startDate, currentDate, userTz, event.allDay, locale, { today: t('today'), tomorrow: t('tomorrow') })}
                     </span>
                   )}
                 </div>
