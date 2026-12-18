@@ -47,6 +47,12 @@ interface MarkdownEditorProps {
   ariaDescribedBy?: string
   /** A paste brought no text, or a dropped image or file did not go in; the note and the selection stayed as they were. */
   onRefusedInput?: (refused: RefusedInput) => void
+  /**
+   * A counter. When it grows, or when the editor mounts with it above zero (the editor's code
+   * loads after the page, so a request can come first), the editor takes focus with the caret at
+   * the start of the text.
+   */
+  focusRequest?: number
 }
 
 /**
@@ -915,6 +921,7 @@ export function MarkdownEditor({
   className,
   ariaDescribedBy,
   onRefusedInput,
+  focusRequest = 0,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -986,6 +993,33 @@ export function MarkdownEditor({
       viewRef.current = null
     }
   }, [compartments])
+
+  // After the layout effect that builds the view, so a request present at mount finds it.
+  // Kept per view: a view built again (Strict Mode in development) has not taken the request yet.
+  const handledFocusRequest = useRef<{ view: EditorView | null; request: number }>({ view: null, request: 0 })
+  // The request the editor refused because focus had moved on; a view built again does not take it either.
+  const refusedFocusRequest = useRef(0)
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const handled = handledFocusRequest.current
+    const before = handled.view === view ? handled.request : 0
+    handledFocusRequest.current = { view, request: focusRequest }
+    if (focusRequest === 0) refusedFocusRequest.current = 0
+    if (focusRequest <= before) return
+    // A view just built: the request may come from before the editor loaded (its code is split off). Such a
+    // request takes focus only if the person has not moved on: focus is still on the title that asked, or nowhere.
+    if (handled.view !== view) {
+      if (refusedFocusRequest.current === focusRequest) return
+      const active = document.activeElement
+      if (handled.view === null && active && active !== document.body && !active.hasAttribute('data-note-title')) {
+        refusedFocusRequest.current = focusRequest
+        return
+      }
+    }
+    view.focus()
+    view.dispatch({ selection: { anchor: 0 }, scrollIntoView: true })
+  }, [focusRequest])
 
   // A value that differs from the document came from outside (a sync refresh
   // the parent adopted); replace the document without reporting it as an edit.

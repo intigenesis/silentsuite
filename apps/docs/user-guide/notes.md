@@ -88,7 +88,12 @@ On a phone, an open note takes the whole screen, with these parts:
 - **Back, the title, Preview and the note's menu share one bar** at the top, with **Preview** as an eye icon and **Note actions** ("...") at the right. The bar stays there while you scroll the note, also with the on-screen keyboard open, so you can switch to the preview or open the menu from any line. The first row, with the **Notes** heading, the notebooks button and **New note**, is hidden until you go back.
 - **New note** sits at the right end of the row with the notebook menu, as a "+" and the button for its notebook, while a note is open. Its name is still **New note** for a screen reader.
 
-The title shows one line, ending in "..." when it is longer. Select it to show the whole title over the rows below it. Select anywhere else, or press Escape or Enter, to close it again; typing in it opens it again. This also works for a read-only note and on a computer. Enter adds no line break to a title, and a line break you paste becomes a space.
+The title shows one line, ending in "..." when it is longer. Select it to show the whole title over the rows below it. Select anywhere else, or press Escape, to close it again; typing in it opens it again. This also works for a read-only note and on a computer. A title never contains a line break: Enter, also with Shift, closes it and moves to the start of the text, and a line break you paste becomes a space. Enter that ends an input method composition, as with Japanese on Android, only ends the composition. On a read-only note, and while the preview is shown, Enter only closes the title.
+
+Where the row with the notebook menu sits decides what Tab does after the title:
+
+- **On a computer**, with the list and the note side by side, the row with the notebook menu, **Move** (when you have chosen another notebook), the save state, **Preview** and **Note actions** ("...") is above the title. Tab from the title goes to the text. In between it stops at any buttons that follow the title, such as those of each linked contact the note has or of a notice about an unsaved edit.
+- **On a phone**, or in a window too narrow for the list and the note side by side, the bar holds the title, **Preview** and **Note actions** ("..."), and the row with the notebook menu is under it. Tab from the title goes to **Preview**.
 
 The editor highlights Markdown as you type and continues lists and quotes when you press Enter. Tab and Shift+Tab indent and outdent the current line or the selected lines. The undo history survives switching to the preview and back. It starts again when the editor takes in a newer version of the note's text saved somewhere else, so undo cannot bring back the text that version replaced. Press Ctrl+F (Cmd+F on macOS) to find or replace text inside the note.
 
@@ -114,7 +119,7 @@ Notes in a read-only notebook open read-only and have no **Delete note** item in
 
 ## Move a Note
 
-In the web app, the notebook menu below the note's title shows which notebook the note is in. Choose another notebook there, then select **Move** to move the note. Choosing a notebook alone moves nothing, so you can go through the menu with the arrow keys first; Escape puts the menu back to the note's notebook. The menu lists the notebooks you can write to that are not hidden, and it is turned off for a read-only note or when there is no other such notebook. The note keeps its text and its last-edited time. Moving needs a connection.
+In the web app, the notebook menu in the row above the title on a computer, and under the title on a phone, shows which notebook the note is in. Choose another notebook there, then select **Move** to move the note. Choosing a notebook alone moves nothing, so you can go through the menu with the arrow keys first; Escape puts the menu back to the note's notebook. The menu lists the notebooks you can write to that are not hidden, and it is turned off for a read-only note or when there is no other such notebook. The note keeps its text and its last-edited time. Moving needs a connection.
 
 In the Android app, open the note, open the menu in the top bar, and choose **Move to notebook**. A move there works offline and is sent at the next sync. [Notes on Android](./apps/android.md#move-a-note) says what happens when something gets in the way, such as a change on another device.
 
@@ -124,7 +129,7 @@ A note cannot change notebooks on the server, so a move creates the note again i
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.
 
-A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
+A label in the row with the notebook menu (above the title on a computer, under it on a phone) shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
 
 ### Text That Was Not Saved
 

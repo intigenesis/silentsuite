@@ -117,6 +117,26 @@ function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
 }
 
 /**
+ * Where the notebook row of an open note is drawn on a computer: just above the bar, so Tab
+ * reaches the notebook, Preview and the note's menu before the title and the title is followed
+ * by the text. The editor draws the row into host by a portal; the host is empty, and takes no
+ * space, while no editor is showing (the closing view) and on a phone, where the row follows the
+ * bar. It stays in the page on a phone too, so a row that moves in at the breakpoint is drawn
+ * into a host that is already there. The wrapper is no box of its own, so the host is a child of
+ * the page column.
+ */
+export function NoteRowSlot({ host }: { host: HTMLElement | null }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const slot = ref.current
+    if (!slot || !host) return
+    slot.appendChild(host)
+    return () => host.remove()
+  }, [host])
+  return <div ref={ref} className="contents" data-testid="note-row-slot" />
+}
+
+/**
  * The line under the top of a note: its title, and Back beside it on a phone. The title is drawn
  * into titleHost by whichever of the editor or the closing view is showing, so the bar and Back
  * outlive both.

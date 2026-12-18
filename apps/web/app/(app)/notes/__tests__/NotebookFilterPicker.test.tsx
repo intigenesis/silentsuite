@@ -250,8 +250,8 @@ describe('the sheet', () => {
       open()
       // Rounded up, so a row never starts under a fraction of a pixel of the heading.
       expect(padding()).toBe('53px')
-      // It watches the heading row itself.
-      expect(watched).toEqual([within(dialog()).getByRole('heading', { name: 'Show notes from' }).parentElement])
+      // It watches the heading row itself. The page watches its own notebook-row host too (it keeps that row's height while a note closes): not this sheet's.
+      expect(watched.filter((element) => !element.classList.contains('empty:hidden'))).toEqual([within(dialog()).getByRole('heading', { name: 'Show notes from' }).parentElement])
       // The heading wrapped to two lines under large text.
       rowHeight = 96
       act(() => { observed!() })

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
 
 const LINE_BREAKS = /[\r\n]+/g
 
@@ -8,6 +8,10 @@ const LINE_BREAKS = /[\r\n]+/g
 function fitHeight(field: HTMLTextAreaElement) {
   field.style.height = 'auto'
   field.style.height = `${field.scrollHeight}px`
+}
+
+function isCompositionKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
+  return event.nativeEvent.isComposing || event.keyCode === 229
 }
 
 /**
@@ -19,9 +23,11 @@ function fitHeight(field: HTMLTextAreaElement) {
  *
  * It is one textarea at rest and open, so focus, selection and the keyboard never change
  * element. Escape and Enter close it and keep focus on it; typing or a tap opens it again. A title
- * is never given a line break: Enter adds none, and pasted or typed breaks become spaces.
+ * is never given a line break: Enter closes it and hands over to the text (onEnter) where there is
+ * one, and pasted or typed breaks become spaces. An Enter that ends an input method composition
+ * only ends it.
  */
-export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, placeholder, onValueChange }: {
+export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, placeholder, onValueChange, onEnter, onReturn }: {
   fieldRef: RefObject<HTMLTextAreaElement | null>
   value: string
   readOnly: boolean
@@ -30,7 +36,13 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
   label: string
   placeholder: string
   onValueChange: (value: string) => void
+  /** Enter, also with Shift, moves on to the note's text. Without it, or while read-only, Enter only closes the open title. */
+  onEnter?: () => void
+  /** The person came back to the field: it took focus, or was tapped while it kept focus. */
+  onReturn?: () => void
 }) {
+  // The listener below is added once; this is the handler of the latest render.
+  const onEnterRef = useRef(onEnter)
   const [focused, setFocused] = useState(false)
   // Escape folds the field back to one line while it keeps focus.
   const [folded, setFolded] = useState(false)
@@ -100,19 +112,27 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
     fitHeight(field)
   }, [open, value, maxHeight, fieldRef])
 
+  useEffect(() => {
+    onEnterRef.current = readOnly ? undefined : onEnter
+  }, [onEnter, readOnly])
+
   // A keyboard can send Enter as a composition key that keydown does not name, so the line
-  // break is also refused where the browser reports what it is about to insert. React's
-  // onBeforeInput is built from other events and never sees this, hence the native listener.
-  // Done on such a keyboard arrives only as this line break, so it folds the title as Enter does.
+  // break is also refused where the browser reports what it is about to insert, and that Enter
+  // moves on too. A browser sends no beforeinput for a keydown that was prevented, so one Enter
+  // never moves twice. React's onBeforeInput is built from other events and never sees this,
+  // hence the native listener. Done on such a keyboard arrives only as this line break, so it
+  // folds the title and hands over as Enter does.
   useEffect(() => {
     const field = fieldRef.current
     if (!field) return
     const refuseBreak = (event: Event) => {
-      const type = (event as InputEvent).inputType
-      if (type === 'insertLineBreak' || type === 'insertParagraph') {
-        event.preventDefault()
-        setFolded(true)
-      }
+      const input = event as InputEvent
+      if (input.inputType !== 'insertLineBreak' && input.inputType !== 'insertParagraph') return
+      // The break stays refused while an input method is composing, but that Enter belongs to the input method: it moves nothing.
+      event.preventDefault()
+      if (input.isComposing) return
+      setFolded(true)
+      onEnterRef.current?.()
     }
     field.addEventListener('beforeinput', refuseBreak)
     return () => field.removeEventListener('beforeinput', refuseBreak)
@@ -160,16 +180,18 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
         rows={1}
         value={value}
         onChange={change}
-        onFocus={() => { setFocused(true); setFolded(false) }}
+        onFocus={() => { setFocused(true); setFolded(false); onReturn?.() }}
         onBlur={() => { setFocused(false); setFolded(false) }}
-        onClick={() => setFolded(false)}
+        onClick={() => { setFolded(false); onReturn?.() }}
         onKeyDown={(event) => {
           // Enter that commits an input method's word, and Escape that cancels one, belong to the input method.
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          // The keyboard's Done key sends Enter: it ends the title like Escape does, and never adds a line.
+          // (On Safari the committing Enter has keyCode 229 while isComposing is already false.)
+          if (isCompositionKey(event)) return
           if (event.key === 'Enter') {
+            // The keyboard's Done key sends Enter: it closes the title like Escape does, never adds a line, and hands over to the text where there is one.
             event.preventDefault()
             if (open) setFolded(true)
+            if (!event.ctrlKey && !event.metaKey && !event.altKey) onEnterRef.current?.()
           } else if (event.key === 'Escape' && open) {
             event.preventDefault()
             setFolded(true)
@@ -179,6 +201,7 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
         placeholder={placeholder}
         aria-label={label}
         aria-multiline="false"
+        // Not "next": Chrome for Android answers the Next action by moving focus to the next field itself, with no Enter key.
         enterKeyHint="done"
         readOnly={readOnly}
         // Browser spellcheck and writing suggestions can send text to third-party

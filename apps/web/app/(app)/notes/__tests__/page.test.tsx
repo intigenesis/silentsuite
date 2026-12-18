@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NotesPage from '../page'
 import { NotebookListPanel } from '@/app/components/NotebookListPanel'
@@ -117,7 +117,7 @@ vi.mock('react-markdown', () => ({
 }))
 
 vi.mock('../MarkdownEditor', () => ({
-  MarkdownEditor: ({ value, onChange, ariaLabel, readOnly, placeholder, className, onRefusedInput }: {
+  MarkdownEditor: ({ value, onChange, ariaLabel, readOnly, placeholder, className, onRefusedInput, focusRequest }: {
     value: string
     onChange: (value: string) => void
     ariaLabel: string
@@ -125,8 +125,19 @@ vi.mock('../MarkdownEditor', () => ({
     placeholder?: string
     className?: string
     onRefusedInput?: (refused: 'file' | 'noText') => void
-  }) => (
+    focusRequest?: number
+  }) => {
+    // Stands in for the editor's own focusRequest (MarkdownEditor.test.tsx): focus at mount and whenever it grows.
+    const field = useRef<HTMLTextAreaElement>(null)
+    const seen = useRef(0)
+    useEffect(() => {
+      if ((focusRequest ?? 0) > seen.current) field.current?.focus()
+      seen.current = focusRequest ?? 0
+    }, [focusRequest])
+    return (
     <textarea
+      ref={field}
+      data-focus-request={focusRequest ?? 0}
       aria-label={ariaLabel}
       placeholder={placeholder}
       readOnly={readOnly}
@@ -140,7 +151,8 @@ vi.mock('../MarkdownEditor', () => ({
         onRefusedInput?.(event.clipboardData.files.length > 0 ? 'file' : 'noText')
       }}
     />
-  ),
+    )
+  },
 }))
 
 const NOTEBOOK: Notebook = { id: 'notes-1', name: 'Personal Notes', color: '#f59e0b', visible: true, accessLevel: 1 }
@@ -1425,6 +1437,29 @@ describe('NotesPage', () => {
       expect(screen.getByRole('button', { name: 'Preview' })).not.toHaveFocus()
     })
 
+    it('keeps focus on the notebook menu when the screen crosses the breakpoint and the row moves', () => {
+      const resize = resizable()
+      // The menu is turned off with a single notebook, and a turned-off menu cannot hold focus.
+      loaded([note('n1', { title: 'Weekend plan' })], [NOTEBOOK, WORK])
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const menu = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Notebook' })
+      const before = menu()
+      act(() => before.focus())
+      expect(before).toHaveFocus()
+      // The row is drawn into another parent above the bar: a new menu takes focus from the old one.
+      resize(false)
+      expect(menu()).not.toBe(before)
+      expect(menu()).toHaveFocus()
+      resize(true)
+      expect(menu()).toHaveFocus()
+      // A menu that did not have focus is not given it.
+      act(() => menu().blur())
+      resize(false)
+      expect(menu()).not.toHaveFocus()
+    })
+
     it('keeps focus on the "..." button when the screen crosses the breakpoint and the button moves', () => {
       const resize = resizable()
       open()
@@ -1878,6 +1913,207 @@ describe('NotesPage', () => {
     })
   })
 
+  describe('from the title to the text: where the notebook row sits', () => {
+    // A phone-width window matches the max-width queries; a computer-width one matches none.
+    const widths = { phone: true }
+    const listeners = new Set<() => void>()
+    const stubWidth = (phone: boolean) => {
+      widths.phone = phone
+      listeners.clear()
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        get matches() { return query.includes('max-width') ? widths.phone : !widths.phone },
+        media: query,
+        addEventListener: (_: string, listener: () => void) => { listeners.add(listener) },
+        removeEventListener: (_: string, listener: () => void) => { listeners.delete(listener) },
+      }))
+    }
+    const resizeTo = (phone: boolean) => act(() => { widths.phone = phone; listeners.forEach((listener) => listener()) })
+    /** Opens the first note and waits for its editor: the page loads it with next/dynamic, so the field is not there at once. A closing note has none. */
+    const open = async (notes: Note[] = [note('n1', { title: 'Weekend plan', content: 'Milk' })], lists: Notebook[] = [NOTEBOOK, WORK], { editor = true } = {}) => {
+      loaded(notes, lists)
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(notes[0]!.title.slice(0, 8)) }), { detail: 1 })
+      if (editor) await screen.findByRole('textbox', { name: 'Note body' })
+    }
+    const title = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note title' })
+    const body = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note body' })
+    const picker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Notebook' })
+    const actions = () => screen.getByRole('button', { name: 'Note actions' })
+    /** The visible and Tab order of the stops that matter here, by the page's own document order. */
+    const orderOf = (...stops: HTMLElement[]) => [...stops]
+      .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    afterEach(() => { listeners.clear() })
+
+    it('puts the notebook row above the title on a computer: notebook, Preview, menu, title, text', async () => {
+      stubWidth(false)
+      await open()
+      const preview = screen.getByRole('button', { name: 'Preview' })
+      // Tab from the title goes to the text: Link contacts is in the note's menu, which is in the row above.
+      expect(orderOf(body(), title(), actions(), preview, picker())).toEqual([picker(), preview, actions(), title(), body()])
+      // The row sits outside the bar, above it, so the underline stays under the title only.
+      expect(screen.getByTestId('note-bar')).not.toContainElement(picker())
+    })
+
+    it('keeps the phone order: title, Preview, menu, notebook, text', async () => {
+      stubWidth(true)
+      await open()
+      const preview = screen.getByRole('button', { name: 'Preview' })
+      expect(orderOf(body(), picker(), actions(), preview, title())).toEqual([title(), preview, actions(), picker(), body()])
+      // Nothing is drawn above the bar: the row's host stays empty and takes no space.
+      expect(screen.getByTestId('note-row-slot').firstElementChild).toBeEmptyDOMElement()
+    })
+
+    it('shows the save state in the row above the title on a computer', async () => {
+      stubWidth(false)
+      await open()
+      fireEvent.change(title(), { target: { value: 'Weekend plans' } })
+      expect(orderOf(title(), screen.getByTestId('note-save-state'))[0]).toBe(screen.getByTestId('note-save-state'))
+    })
+
+    it('keeps the title, the text and the unsaved state when the window crosses the breakpoint', async () => {
+      stubWidth(false)
+      await open()
+      fireEvent.change(title(), { target: { value: 'Weekend plans' } })
+      fireEvent.change(body(), { target: { value: 'Milk and eggs' } })
+      const state = screen.getByTestId('note-save-state').textContent
+      expect(state).not.toBe('')
+      resizeTo(true)
+      expect(orderOf(picker(), title())[0]).toBe(title())
+      expect(title()).toHaveValue('Weekend plans')
+      expect(body()).toHaveValue('Milk and eggs')
+      expect(screen.getByTestId('note-save-state').textContent).toBe(state)
+      resizeTo(false)
+      expect(orderOf(picker(), title())[0]).toBe(picker())
+      expect(title()).toHaveValue('Weekend plans')
+      expect(body()).toHaveValue('Milk and eggs')
+    })
+
+    it('keeps focus on Move when the window crosses the breakpoint and the row moves', async () => {
+      stubWidth(false)
+      await open()
+      fireEvent.change(picker(), { target: { value: WORK.id } })
+      const before = screen.getByRole('button', { name: 'Move' })
+      act(() => before.focus())
+      expect(before).toHaveFocus()
+      resizeTo(true)
+      const after = screen.getByRole('button', { name: 'Move' })
+      expect(after).not.toBe(before)
+      expect(after).toHaveFocus()
+      // A Move that did not have focus is not given it, and one pressed and gone leaves nothing for the next.
+      act(() => after.blur())
+      resizeTo(false)
+      expect(screen.getByRole('button', { name: 'Move' })).not.toHaveFocus()
+      fireEvent.change(picker(), { target: { value: NOTEBOOK.id } })
+      expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+    })
+
+    it('does not give a later Move the focus an earlier one had when it went away', async () => {
+      stubWidth(false)
+      await open()
+      fireEvent.change(picker(), { target: { value: WORK.id } })
+      act(() => screen.getByRole('button', { name: 'Move' }).focus())
+      // Choosing the current notebook again removes Move while it has focus.
+      fireEvent.change(picker(), { target: { value: NOTEBOOK.id } })
+      expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+      act(() => picker().focus())
+      fireEvent.change(picker(), { target: { value: WORK.id } })
+      expect(screen.getByRole('button', { name: 'Move' })).not.toHaveFocus()
+      expect(picker()).toHaveFocus()
+    })
+
+    it('keeps focus on the report link when the window crosses the breakpoint and the row moves', async () => {
+      stubWidth(false)
+      await open()
+      vi.useFakeTimers()
+      storeMock.noteState.updateNote.mockResolvedValue(false)
+      fireEvent.change(await noteBody(), { target: { value: 'draft' } })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(screen.getByTestId('note-save-state')).toHaveTextContent('Not saved')
+      const before = screen.getByRole('link', { name: 'Report this problem' })
+      act(() => before.focus())
+      expect(before).toHaveFocus()
+      resizeTo(true)
+      const after = screen.getByRole('link', { name: 'Report this problem' })
+      expect(after).not.toBe(before)
+      expect(after).toHaveFocus()
+    })
+
+    it('leaves no row above the title while the note closes', async () => {
+      stubWidth(false)
+      storeMock.noteState.closingNoteIds = ['n1']
+      await open(undefined, undefined, { editor: false })
+      expect(screen.queryByRole('combobox', { name: 'Notebook' })).not.toBeInTheDocument()
+      const above = screen.getByTestId('note-row-slot').firstElementChild as HTMLElement
+      expect(above.parentElement!.nextElementSibling).toBe(screen.getByTestId('note-bar'))
+      // The host is empty, and an empty host is hidden by its class, so it adds no gap.
+      expect(above.children).toHaveLength(0)
+      expect(above).toHaveClass('empty:hidden')
+    })
+
+    // jsdom has no layout: the row's host reports a height while it holds the row, and the page is told when it changes.
+    const withRowHeight = (run: (resized: Array<() => void>) => void) => {
+      const resized: Array<() => void> = []
+      vi.stubGlobal('ResizeObserver', class {
+        constructor(callback: () => void) { resized.push(callback) }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      })
+      const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { height: this.getAttribute('data-test-row-host') !== null && this.childElementCount > 0 ? 43.2 : 0 } as DOMRect
+      })
+      try { run(resized) } finally { rect.mockRestore() }
+    }
+
+    it('keeps the row\'s height above the bar while the note closes, so the bar does not jump', () => {
+      stubWidth(false)
+      withRowHeight((resized) => {
+        loaded([note('n1', { title: 'Weekend plan', content: 'Milk' })], [NOTEBOOK, WORK])
+        useSidebarStore.setState({ isExpanded: false })
+        const view = renderWithIntl(<NotesPage />)
+        fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+        const host = screen.getByTestId('note-row-slot').firstElementChild as HTMLElement
+        host.setAttribute('data-test-row-host', '')
+        expect(picker()).toBeInTheDocument()
+        act(() => resized.forEach((callback) => callback()))
+        storeMock.noteState.closingNoteIds = ['n1']
+        view.rerender(<NotesPage />)
+        // The closing view has no row, but the host keeps the row's height, rounded up (an empty child, hidden from assistive technology).
+        expect(screen.queryByRole('combobox', { name: 'Notebook' })).not.toBeInTheDocument()
+        expect(host.children).toHaveLength(1)
+        expect(host.firstElementChild).toHaveAttribute('aria-hidden', 'true')
+        expect(host.firstElementChild).toHaveStyle({ height: '44px' })
+        // When the editor returns, the real row replaces it.
+        storeMock.noteState.closingNoteIds = []
+        view.rerender(<NotesPage />)
+        expect(picker()).toBeInTheDocument()
+        expect(within(host).queryByTestId('note-row-spacer')).toBeNull()
+      })
+    })
+
+    it('adds no space above the bar when the window becomes a phone while the note closes', () => {
+      stubWidth(false)
+      withRowHeight((resized) => {
+        loaded([note('n1', { title: 'Weekend plan', content: 'Milk' })], [NOTEBOOK, WORK])
+        useSidebarStore.setState({ isExpanded: false })
+        const view = renderWithIntl(<NotesPage />)
+        fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+        const host = screen.getByTestId('note-row-slot').firstElementChild as HTMLElement
+        host.setAttribute('data-test-row-host', '')
+        act(() => resized.forEach((callback) => callback()))
+        // A height was measured on the computer layout; the phone layout draws no row above the bar, so no spacer either.
+        resizeTo(true)
+        storeMock.noteState.closingNoteIds = ['n1']
+        view.rerender(<NotesPage />)
+        expect(screen.getByRole('status')).toHaveTextContent('Saving your last changes to this note')
+        expect(host.children).toHaveLength(0)
+      })
+    })
+  })
+
   describe('the note title', () => {
     const titleBox = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note title' })
     const openNote = (title: string) => {
@@ -1885,6 +2121,7 @@ describe('NotesPage', () => {
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: new RegExp(title.slice(0, 8)) }), { detail: 1 })
     }
+    const bodyBox = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note body' })
     const LONG = 'A long title that wraps over several lines on a phone because it keeps going and going'
 
     it('is one textarea at rest and open, named Note title', () => {
@@ -1957,9 +2194,13 @@ describe('NotesPage', () => {
       expect(field).toHaveClass('z-30')
     })
 
-    it('closes an open title on Enter, the keyboard\'s Done key, and keeps focus on it', () => {
-      openNote(LONG)
+    it('closes an open title on Enter, the keyboard\'s Done key, and keeps focus on it, where there is no text to move to', () => {
+      // A read-only note has no text to hand over to: Enter only closes the title, as it did before it moved to the text.
+      loaded([note('n1', { title: LONG, notebookId: 'shared' })], [{ id: 'shared', name: 'Shared', color: '#111', visible: true, accessLevel: 0 }])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /A long ti/ }), { detail: 1 })
       const field = titleBox()
+      expect(field).toHaveAttribute('readonly')
       act(() => field.focus())
       expect(field).toHaveClass('z-30')
       const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
@@ -2039,13 +2280,15 @@ describe('NotesPage', () => {
       })
     })
 
-    it('never takes a line break: Enter adds none, and typed or pasted breaks become spaces', () => {
+    it('never takes a line break: Enter moves to the text, and typed or pasted breaks become spaces', () => {
       openNote('Plan')
       const field = titleBox()
       act(() => field.focus())
       const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-      field.dispatchEvent(enter)
+      act(() => { field.dispatchEvent(enter) })
       expect(enter.defaultPrevented).toBe(true)
+      expect(titleBox()).toHaveValue('Plan')
+      expect(document.activeElement).toBe(bodyBox())
 
       fireEvent.change(field, { target: { value: 'Line one\nLine two\r\nThree' } })
       expect(titleBox()).toHaveValue('Line one Line two Three')
@@ -2117,7 +2360,125 @@ describe('NotesPage', () => {
       const typing = new InputEvent('beforeinput', { inputType: 'insertText', data: 'a', bubbles: true, cancelable: true })
       field.dispatchEvent(typing)
       expect(typing.defaultPrevented).toBe(false)
+    })
+
+    it('moves to the text once when Enter comes only as beforeinput, as some Android keyboards send it', () => {
+      openNote('Plan')
+      const field = titleBox()
+      act(() => field.focus())
+      const event = new InputEvent('beforeinput', { inputType: 'insertLineBreak', bubbles: true, cancelable: true })
+      act(() => { field.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(bodyBox())
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '1')
+    })
+
+    it('moves to the text for Shift+Enter too, and not for Ctrl, Alt or Meta with Enter', () => {
+      openNote('Plan')
+      const press = (init: KeyboardEventInit) => {
+        act(() => titleBox().focus())
+        act(() => { titleBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })) })
+      }
+      for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+        press(init)
+        expect(document.activeElement).toBe(titleBox())
+      }
+      press({ shiftKey: true })
+      expect(document.activeElement).toBe(bodyBox())
+    })
+
+    it('does not move on the Enter that ends an input method composition, and does not stop it', () => {
+      openNote('Plan')
+      const field = titleBox()
+      act(() => field.focus())
+      for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+        const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })
+        act(() => { field.dispatchEvent(enter) })
+        expect(enter.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(field)
+      }
+      // A line break reported while composing is still refused, but it moves nothing: it belongs to the input method.
+      const composing = new InputEvent('beforeinput', { inputType: 'insertParagraph', isComposing: true, bubbles: true, cancelable: true })
+      act(() => { field.dispatchEvent(composing) })
+      expect(composing.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(field)
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '0')
+    })
+
+    it('keeps the Enter key labeled Done, since Chrome for Android moves focus by itself on Next, and only closes the title of a read-only note', () => {
+      openNote('Plan')
+      expect(titleBox()).toHaveAttribute('enterkeyhint', 'done')
+      cleanup()
+      loaded([note('n1', { title: 'Shared plan', notebookId: 'shared' })], [{ id: 'shared', name: 'Shared', color: '#111', visible: true, accessLevel: 0 }])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Shared p/ }), { detail: 1 })
+      const field = titleBox()
+      expect(field).toHaveAttribute('readonly')
       expect(field).toHaveAttribute('enterkeyhint', 'done')
+      act(() => field.focus())
+      expect(field).toHaveClass('z-30')
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      act(() => { field.dispatchEvent(enter) })
+      expect(enter.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(field)
+      expect(field).not.toHaveClass('z-30')
+      const text = bodyBox()
+      expect(text).toHaveAttribute('data-focus-request', '0')
+    })
+
+    it('only closes the title on Enter while the preview is shown, so the hidden text keeps its caret', () => {
+      openNote('Plan')
+      fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+      act(() => titleBox().focus())
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      act(() => { titleBox().dispatchEvent(enter) })
+      expect(enter.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(titleBox())
+      expect(titleBox()).not.toHaveClass('z-30')
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '0')
+    })
+
+    it('drops an Enter the editor has not acted on once the title is typed in again', () => {
+      openNote('Plan')
+      act(() => titleBox().focus())
+      act(() => { titleBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '1')
+      fireEvent.change(titleBox(), { target: { value: 'Plan B' } })
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '0')
+    })
+
+    it('drops an Enter the editor has not acted on once the title is focused again', () => {
+      openNote('Plan')
+      act(() => titleBox().focus())
+      act(() => { titleBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '1')
+      // The person went elsewhere and came back to the title before the editor took the request: the text must not take focus later.
+      act(() => screen.getByRole('button', { name: 'Preview' }).focus())
+      act(() => titleBox().focus())
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '0')
+    })
+
+    it('drops an Enter the editor has not acted on once the folded title is tapped to place the caret', () => {
+      openNote('Plan')
+      act(() => titleBox().focus())
+      act(() => { titleBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '1')
+      // Focus never left the title, so a tap on it raises no focus event: the tap itself is the sign.
+      fireEvent.click(titleBox())
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '0')
+    })
+
+    it('asks for focus on the text of this note only: another note opens with no request', () => {
+      loaded([note('n1', { title: 'First' }), note('n2', { title: 'Second' })])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /First/ }), { detail: 1 })
+      act(() => titleBox().focus())
+      act(() => { titleBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '1')
+      fireEvent.click(screen.getByRole('button', { name: /Second/ }), { detail: 1 })
+      expect(titleBox()).toHaveValue('Second')
+      expect(bodyBox()).toHaveAttribute('data-focus-request', '0')
+      expect(document.activeElement).not.toBe(bodyBox())
     })
 
     it('saves the typed title', async () => {

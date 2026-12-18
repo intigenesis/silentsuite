@@ -1,6 +1,6 @@
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NoteBar, type OnePaneBar } from '../NoteBar'
+import { NoteBar, NoteRowSlot, type OnePaneBar } from '../NoteBar'
 
 // jsdom lays nothing out, so the test says where the bar would sit without a shift and how the
 // visual viewport has been panned, as Chrome for Android reports it with the keyboard open.
@@ -244,5 +244,23 @@ describe('NoteBar with the on-screen keyboard open', () => {
     const { host, element, getByRole } = mount()
     expect(element).toContainElement(host)
     expect(getByRole('button', { name: 'Back' })).toBeInTheDocument()
+  })
+})
+
+describe('NoteRowSlot', () => {
+  it('holds the notebook row\'s host just above the bar, and takes it back out on unmount', () => {
+    const host = document.createElement('div')
+    const { getByTestId, unmount } = render(<NoteRowSlot host={host} />)
+    expect(getByTestId('note-row-slot')).toContainElement(host)
+    // The slot adds no box of its own: the host is the page column's own flex child.
+    expect(getByTestId('note-row-slot')).toHaveClass('contents')
+    unmount()
+    // Taken out of the slot, not only left in a slot that is gone: the page reuses the host for the next note.
+    expect(host.parentElement).toBeNull()
+  })
+
+  it('draws nothing while there is no host', () => {
+    const { getByTestId } = render(<NoteRowSlot host={null} />)
+    expect(getByTestId('note-row-slot')).toBeEmptyDOMElement()
   })
 })

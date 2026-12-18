@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { EditorView } from '@codemirror/view'
 import { insertNewlineContinueMarkup, markdownLanguage } from '@codemirror/lang-markdown'
@@ -1391,5 +1392,93 @@ describe('MarkdownEditor: a paste or drop that brings no text', () => {
     await settleReads()
     expectUntouched(view, onChange)
     expect(onRefusedInput).not.toHaveBeenCalled()
+  })
+})
+
+describe('MarkdownEditor: focusRequest', () => {
+  const props = { value: 'First line\nSecond line', onChange: () => {}, ariaLabel: 'Note body' }
+
+  it('does not take focus when it mounts with no request', () => {
+    const { container } = render(<MarkdownEditor {...props} />)
+    expect(viewOf(container).hasFocus).toBe(false)
+  })
+
+  it('takes focus with the caret at the start when it mounts with a request, as an editor that loaded after Enter', () => {
+    const { container } = render(<MarkdownEditor {...props} focusRequest={1} />)
+    const view = viewOf(container)
+    expect(view.hasFocus).toBe(true)
+    expect(view.state.selection.main.anchor).toBe(0)
+    expect(view.state.selection.main.head).toBe(0)
+  })
+
+  it('takes focus, caret at the start, each time the request grows, and not when it stays', () => {
+    const { container, rerender } = render(<MarkdownEditor {...props} focusRequest={0} />)
+    const view = viewOf(container)
+    select(view, 8)
+    rerender(<MarkdownEditor {...props} focusRequest={1} />)
+    expect(view.hasFocus).toBe(true)
+    expect(view.state.selection.main.head).toBe(0)
+
+    select(view, 8)
+    ;(document.activeElement as HTMLElement).blur()
+    rerender(<MarkdownEditor {...props} placeholder="Write" focusRequest={1} />)
+    expect(view.hasFocus).toBe(false)
+    expect(view.state.selection.main.head).toBe(8)
+
+    rerender(<MarkdownEditor {...props} focusRequest={2} />)
+    expect(view.hasFocus).toBe(true)
+    expect(view.state.selection.main.head).toBe(0)
+  })
+
+  it('does not take a request from before it loaded when focus has moved on to something else', () => {
+    const other = document.createElement('input')
+    document.body.appendChild(other)
+    other.focus()
+    const { container } = render(<MarkdownEditor {...props} focusRequest={1} />)
+    expect(viewOf(container).hasFocus).toBe(false)
+    expect(document.activeElement).toBe(other)
+    other.remove()
+  })
+
+  it('takes a request from before it loaded when focus is still on the title that asked', () => {
+    const title = document.createElement('textarea')
+    title.setAttribute('data-note-title', '')
+    document.body.appendChild(title)
+    title.focus()
+    const { container } = render(<MarkdownEditor {...props} focusRequest={1} />)
+    expect(viewOf(container).hasFocus).toBe(true)
+    title.remove()
+  })
+
+  it('does not take a refused request in a view built again either', () => {
+    const other = document.createElement('input')
+    document.body.appendChild(other)
+    other.focus()
+    const { container } = render(<StrictMode><MarkdownEditor {...props} focusRequest={1} /></StrictMode>)
+    expect(viewOf(container).hasFocus).toBe(false)
+    expect(document.activeElement).toBe(other)
+    other.remove()
+  })
+
+  it('takes a request in the same view even after an earlier one was refused', () => {
+    const other = document.createElement('input')
+    document.body.appendChild(other)
+    other.focus()
+    const { container, rerender } = render(<MarkdownEditor {...props} focusRequest={1} />)
+    expect(viewOf(container).hasFocus).toBe(false)
+    rerender(<MarkdownEditor {...props} focusRequest={0} />)
+    rerender(<MarkdownEditor {...props} focusRequest={1} />)
+    expect(viewOf(container).hasFocus).toBe(true)
+    other.remove()
+  })
+
+  it('takes the request again in a view built again, as Strict Mode does in development', () => {
+    const { container } = render(<StrictMode><MarkdownEditor {...props} focusRequest={1} /></StrictMode>)
+    expect(viewOf(container).hasFocus).toBe(true)
+  })
+
+  it('takes focus on a read-only editor too, so a request is never lost to a state change', () => {
+    const { container } = render(<MarkdownEditor {...props} readOnly focusRequest={1} />)
+    expect(viewOf(container).hasFocus).toBe(true)
   })
 })
