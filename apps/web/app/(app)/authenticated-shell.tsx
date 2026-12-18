@@ -42,7 +42,8 @@ export default function AuthenticatedShell({ children }: { children: React.React
           <FreePlanSync />
           {isIOSStore && <IOSReminders />}
           {!isAndroidBundle && <ExternalSharingPublisher />}
-          <div className="flex h-screen bg-[rgb(var(--background))]">
+          {/* dvh follows the visible window; vh (the window with the URL bar hidden) stays the baseline for engines without dvh. */}
+          <div className="flex h-screen supports-[height:1dvh]:h-dvh bg-[rgb(var(--background))]">
             {/* Skip navigation link for keyboard/screen reader users */}
             <a
               href="#main-content"

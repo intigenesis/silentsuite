@@ -126,7 +126,7 @@ Bad translation, because `{count}` was renamed:
 }
 ```
 
-The validation command checks placeholder names and will fail if a translated message loses or adds placeholders compared with English. It is intentionally lightweight and does not fully parse ICU plural/select syntax, so ask for maintainer review when adding complex ICU messages.
+The validation command checks placeholder names and will fail if a translated message loses or adds placeholders compared with English. It reads the arguments inside `select`, `plural` and `selectordinal` branches too (branch names such as `calendar` are not placeholders), and it follows ICU quoting: an apostrophe right before `{` or `}`, as in `dell'{name}`, starts quoted text that runs to the next apostrophe, so the placeholders in it are literal text and count as missing. Write a doubled apostrophe (`dell''{name}`) to keep both the apostrophe and the placeholder. It does not check the rest of the ICU syntax, so ask for maintainer review when adding complex ICU messages.
 
 ## What Not To Translate
 

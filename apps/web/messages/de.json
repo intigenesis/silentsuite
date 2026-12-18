@@ -59,7 +59,20 @@
     "planning": "Auf größeren Bildschirmen kannst du neben dem Kalender eine Aufgabenleiste öffnen. Ziehe eine Aufgabe in ein Zeitfenster der Wochenansicht, um einen Termin zu erstellen. Diese Einstellungen gelten nur für dieses Konto in diesem Browser.",
     "mapTitle": "Kontaktkarte",
     "showCities": "Städte anzeigen",
-    "planningTitle": "Planungsansicht"
+    "planningTitle": "Planungsansicht",
+    "enableNotes": "Notizen aktivieren",
+    "notesDescription": "Ende-zu-Ende-verschlüsselte Markdown-Notizen. Experimentell.",
+    "notesChoiceIos": "Diese Auswahl wird für dieses Konto auf diesem iPhone gespeichert.",
+    "notesChoiceBrowser": "Die Android-App hat einen eigenen Schalter für Notizen. Diese Auswahl wird für dieses Konto in diesem Browser gespeichert und nicht mit anderen Geräten synchronisiert.",
+    "notesOffEffect": "Wenn du Notizen ausschaltest, wird die Funktion ausgeblendet. Deine Notizen werden nicht gelöscht und die Synchronisierung läuft weiter.",
+    "notesFinishSyncing": "Schließe die Synchronisierung deines Kontos ab, bevor du Notizen aktivierst.",
+    "notesUpdating": "Notizen werden aktualisiert…",
+    "openNotes": "Notizen öffnen",
+    "notesReadOnly": "Dein Konto ist derzeit schreibgeschützt. Du kannst Notizen aktivieren, sobald der Schreibzugriff wiederhergestellt ist.",
+    "notesOffline": "Die Notizen-Funktion bleibt ausgeschaltet: Sie braucht ein erstes Notizbuch, und zum Anlegen ist eine Verbindung nötig. Stelle eine Verbindung her und schalte Notizen dann erneut ein.",
+    "notesNotLoaded": "Die Notizen-Funktion bleibt ausgeschaltet: Dein Konto ist auf dieser Seite noch nicht fertig geladen. Warte, bis die Synchronisierung abgeschlossen ist, und schalte Notizen dann erneut ein.",
+    "notesFirstNotebookFailed": "Die Notizen-Funktion bleibt ausgeschaltet: Der Server hat das erste Notizbuch, das sie braucht, nicht bestätigt.",
+    "notesSaveFailed": "Die Notizen-Funktion bleibt unverändert: Dieser Browser konnte die Einstellung nicht speichern. Prüfe, ob der Browser-Speicher verfügbar ist."
   },
   "DesktopLogin": {
     "unfinished": "Dein Konto ist noch nicht fertig eingerichtet",
@@ -231,6 +244,7 @@
     "deleteConfirmTitle": "Notiz löschen?",
     "deleteConfirmMessage": "„{title}“ wird gelöscht. Das kann nicht rückgängig gemacht werden. Die Notiz und ihre früheren Versionen bleiben verschlüsselt auf dem Server gespeichert.",
     "notebooks": "Notizbücher",
+    "closeNotebooks": "Notizbücher schließen",
     "notebook": "Notizbuch",
     "addNotebook": "Notizbuch hinzufügen",
     "notebookName": "Name des Notizbuchs",
@@ -1063,7 +1077,16 @@
     "collectionDeleteLastRefused": "{kind, select, calendar {Erstelle einen weiteren Kalender, bevor du diesen löschst.} tasks {Erstelle eine weitere Aufgabenliste, bevor du diese löschst.} contacts {Erstelle ein weiteres Adressbuch, bevor du dieses löschst.} notes {Erstelle ein weiteres Notizbuch, bevor du dieses löschst.} other {Erstelle eine weitere Sammlung, bevor du diese löschst.}}",
     "collectionDeleteAdminOnly": "{kind, select, calendar {Nur Admins dieses geteilten Kalenders können ihn löschen.} tasks {Nur Admins dieser geteilten Aufgabenliste können sie löschen.} contacts {Nur Admins dieses geteilten Adressbuchs können es löschen.} notes {Nur Admins dieses geteilten Notizbuchs können es löschen.} other {Nur Admins dieser geteilten Sammlung können sie löschen.}}",
     "collectionItemsPartlyDeleted": "{deleted} von {total} {kind, select, calendar {Terminen} tasks {Aufgaben} contacts {Kontakten} notes {Notizen} other {Einträgen}} gelöscht. Versuche es erneut, um den Rest zu löschen.",
-    "collectionItemsDeleteFailed": "{kind, select, calendar {Die Termine konnten nicht gelöscht werden.} tasks {Die Aufgaben konnten nicht gelöscht werden.} contacts {Die Kontakte konnten nicht gelöscht werden.} notes {Die Notizen konnten nicht gelöscht werden.} other {Die Einträge konnten nicht gelöscht werden.}} Bitte versuche es erneut."
+    "collectionItemsDeleteFailed": "{kind, select, calendar {Die Termine konnten nicht gelöscht werden.} tasks {Die Aufgaben konnten nicht gelöscht werden.} contacts {Die Kontakte konnten nicht gelöscht werden.} notes {Die Notizen konnten nicht gelöscht werden.} other {Die Einträge konnten nicht gelöscht werden.}} Bitte versuche es erneut.",
+    "noteSaveFailed": "Notiz nicht gespeichert: Der Server hat die Änderung nicht bestätigt. Dein Text ist noch hier.",
+    "noteSaveOfflineFailed": "Notiz nicht auf diesem Gerät gespeichert: Dieser Browser konnte die Änderung hier nicht ablegen, um sie später zu synchronisieren. Dein Text ist noch hier.",
+    "noteDeleteFailed": "Notiz nicht gelöscht: Das Löschen konnte nicht abgeschlossen werden. Die Notiz steht weiterhin in deiner Liste.",
+    "noteDeleteOfflineFailed": "Notiz nicht gelöscht: Dieser Browser konnte das Löschen nicht auf diesem Gerät ablegen, um es später zu synchronisieren.",
+    "noteMoveFailed": "Notiz nicht verschoben: Der Server hat das Verschieben nicht bestätigt, oder die Notiz hat sich geändert, seit diese Seite sie geladen hat. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.",
+    "noteMoveMetaUnreadable": "Notiz nicht verschoben: Einige ihrer Angaben konnten nicht gelesen werden. Sie bleibt unverändert in ihrem Notizbuch.",
+    "noteMoveSourceChanged": "Notiz nicht verschoben: Sie hat sich geändert, seit diese Seite sie geladen hat. Sie bleibt in ihrem Notizbuch. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.",
+    "noteMoveNotANote": "Notiz nicht verschoben: Eine andere App hat sie in ein Element umgewandelt, das keine Notiz ist. Sie bleibt unverändert in ihrem Notizbuch.",
+    "notebookCreateFailed": "Notizbuch nicht erstellt: Der Server hat es nicht bestätigt."
   },
   "SharedLabels": {
     "suggestions": "Label-Vorschläge"

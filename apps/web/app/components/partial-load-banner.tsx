@@ -37,10 +37,14 @@ export function PartialLoadBanner() {
 
   return (
     <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm md:mx-4">
-      <TriangleAlert className="h-4 w-4 flex-none text-amber-600 dark:text-amber-300" aria-hidden="true" />
-      <p className="min-w-0 flex-1 text-amber-800 dark:text-amber-100">
-        {partialLoadMessage(failedDomains, t)}
-      </p>
+      {/* The icon and message wrap as one item, so the icon never sits alone on a row. The basis is the icon,
+          the gap and 12rem of message: when the actions do not fit beside that, they move to a second row. */}
+      <div className="flex min-w-0 flex-[1_1_13.5rem] items-center gap-2">
+        <TriangleAlert className="h-4 w-4 flex-none text-amber-600 dark:text-amber-300" aria-hidden="true" />
+        <p className="min-w-0 flex-1 text-amber-800 dark:text-amber-100">
+          {partialLoadMessage(failedDomains, t)}
+        </p>
+      </div>
       {!isAndroidBundle && failedDomains.length > 0 && <ReportFailureLink reason="domain" domains={failedDomains} />}
       <button
         type="button"

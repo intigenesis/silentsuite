@@ -55,7 +55,7 @@ export function NotebookListPanel() {
         uid = await createCollection('notes', name, getNextColor())
       } catch {
         // Like a refused create: the name stays in the field and it says so.
-        showErrorToast('Failed to create notebook. Please try again.')
+        showErrorToast('Notebook not created: the server did not confirm it.')
         uid = null
       } finally {
         isCreatingRef.current = false

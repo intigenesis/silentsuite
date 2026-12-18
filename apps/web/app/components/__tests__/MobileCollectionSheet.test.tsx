@@ -76,9 +76,20 @@ describe('MobileCollectionSheet', () => {
     expect(screen.getByLabelText('Close collections')).toBeInTheDocument()
   })
 
+  it('names the notes sheet for its notebooks, and the others for their collections', () => {
+    const { unmount } = renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
+    expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Close notebooks')).toBeInTheDocument()
+    expect(screen.queryByText('Collections')).not.toBeInTheDocument()
+    unmount()
+    renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Close collections')).toBeInTheDocument()
+  })
+
   it('renders into the body above the bottom nav and pads for the safe area', () => {
     const { container } = renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
-    const sheet = screen.getByRole('dialog', { name: 'Collections' })
+    const sheet = screen.getByRole('dialog', { name: 'Notebooks' })
     const backdrop = sheet.previousElementSibling!
     // The page's main element is a stacking context, so the sheet must leave it
     // (portal) and outrank the z-50 bottom nav to be visible and tappable.

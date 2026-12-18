@@ -59,7 +59,20 @@
     "planning": "Adds a tasks sidebar to the calendar on larger screens. Open it next to the calendar and drag a task into a time slot in the week view to add it as an event. These choices are saved for this account in this browser, not synced to other devices.",
     "mapTitle": "Contacts map",
     "showCities": "Show cities",
-    "planningTitle": "Planning view"
+    "planningTitle": "Planning view",
+    "enableNotes": "Enable Notes",
+    "notesDescription": "End-to-end encrypted Markdown notes. Experimental.",
+    "notesChoiceIos": "This choice is saved for this account on this iPhone.",
+    "notesChoiceBrowser": "The Android app has its own switch for Notes. This choice is saved for this account in this browser, not synced to other devices.",
+    "notesOffEffect": "Turning Notes off hides the feature without deleting your notes or interrupting sync.",
+    "notesFinishSyncing": "Finish syncing your account before enabling Notes.",
+    "notesUpdating": "Updating Notes…",
+    "openNotes": "Open Notes",
+    "notesReadOnly": "Your account is currently read-only. You can enable Notes after write access is restored.",
+    "notesOffline": "Notes is still off: Notes needs a first notebook, and creating one needs a connection. Connect, then switch Notes on again.",
+    "notesNotLoaded": "Notes is still off: your account has not finished loading on this page. Wait for syncing to finish, then switch Notes on again.",
+    "notesFirstNotebookFailed": "Notes is still off: the server did not confirm the first notebook that Notes needs.",
+    "notesSaveFailed": "Notes was left as it was: this browser could not save the setting. Check that browser storage is available."
   },
   "DesktopLogin": {
     "unfinished": "Your account isn't finished",
@@ -231,6 +244,7 @@
     "deleteConfirmTitle": "Delete note?",
     "deleteConfirmMessage": "\"{title}\" will be deleted. This cannot be undone. The server keeps the note and its earlier versions, encrypted.",
     "notebooks": "Notebooks",
+    "closeNotebooks": "Close notebooks",
     "notebook": "notebook",
     "addNotebook": "Add notebook",
     "notebookName": "Notebook name",
@@ -1063,7 +1077,16 @@
     "collectionDeleteLastRefused": "Create another {kind, select, calendar {calendar} tasks {task list} contacts {address book} notes {notebook} other {collection}} before deleting this one.",
     "collectionDeleteAdminOnly": "Only an admin of this shared {kind, select, calendar {calendar} tasks {task list} contacts {address book} notes {notebook} other {collection}} can delete it.",
     "collectionItemsPartlyDeleted": "Deleted {deleted} of {total} {kind, select, calendar {events} tasks {tasks} contacts {contacts} notes {notes} other {items}}. Please try again to delete the rest.",
-    "collectionItemsDeleteFailed": "Failed to delete {kind, select, calendar {events} tasks {tasks} contacts {contacts} notes {notes} other {items}}. Please try again."
+    "collectionItemsDeleteFailed": "Failed to delete {kind, select, calendar {events} tasks {tasks} contacts {contacts} notes {notes} other {items}}. Please try again.",
+    "noteSaveFailed": "Note not saved: the server did not confirm the change. Your text is still here.",
+    "noteSaveOfflineFailed": "Note not saved on this device: this browser could not keep the change here to sync it later. Your text is still here.",
+    "noteDeleteFailed": "Note not deleted: the delete could not be completed. The note is still in your list.",
+    "noteDeleteOfflineFailed": "Note not deleted: this browser could not keep the delete on this device to sync it later.",
+    "noteMoveFailed": "Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.",
+    "noteMoveMetaUnreadable": "Note not moved: some of its details could not be read. It stays in its notebook, unchanged.",
+    "noteMoveSourceChanged": "Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.",
+    "noteMoveNotANote": "Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.",
+    "notebookCreateFailed": "Notebook not created: the server did not confirm it."
   },
   "SharedLabels": {
     "suggestions": "Label suggestions"

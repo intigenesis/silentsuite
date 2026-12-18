@@ -59,7 +59,20 @@
     "planning": "Sugli schermi più grandi puoi aprire una barra delle attività accanto al calendario. Trascina un’attività in una fascia oraria della vista settimanale per creare un evento. Queste scelte valgono solo per questo account in questo browser.",
     "mapTitle": "Mappa dei contatti",
     "showCities": "Mostra città",
-    "planningTitle": "Vista pianificazione"
+    "planningTitle": "Vista pianificazione",
+    "enableNotes": "Attiva Note",
+    "notesDescription": "Note Markdown crittografate end-to-end. Sperimentale.",
+    "notesChoiceIos": "Questa scelta viene salvata per questo account su questo iPhone.",
+    "notesChoiceBrowser": "L’app Android ha un proprio interruttore per le note. Questa scelta viene salvata per questo account in questo browser e non viene sincronizzata con gli altri dispositivi.",
+    "notesOffEffect": "Se disattivi le note, la funzione viene nascosta senza eliminare le tue note né interrompere la sincronizzazione.",
+    "notesFinishSyncing": "Completa la sincronizzazione del tuo account prima di attivare le note.",
+    "notesUpdating": "Aggiornamento delle note…",
+    "openNotes": "Apri le note",
+    "notesReadOnly": "Il tuo account è attualmente in sola lettura. Potrai attivare le note quando l’accesso in scrittura sarà ripristinato.",
+    "notesOffline": "Le note restano disattivate: serve un primo blocco appunti, e per crearlo serve una connessione. Connettiti, poi attiva di nuovo le note.",
+    "notesNotLoaded": "Le note restano disattivate: il tuo account non ha ancora finito di caricarsi in questa pagina. Attendi la fine della sincronizzazione, poi attiva di nuovo le note.",
+    "notesFirstNotebookFailed": "Le note restano disattivate: il server non ha confermato il primo blocco appunti di cui le note hanno bisogno.",
+    "notesSaveFailed": "Le note restano come prima: questo browser non ha potuto salvare l’impostazione. Controlla che l’archiviazione del browser sia disponibile."
   },
   "DesktopLogin": {
     "unfinished": "La configurazione del tuo account non è terminata",
@@ -231,6 +244,7 @@
     "deleteConfirmTitle": "Eliminare la nota?",
     "deleteConfirmMessage": "\"{title}\" verrà eliminata. Questa azione non può essere annullata. Il server conserva la nota e le sue versioni precedenti, crittografate.",
     "notebooks": "Blocchi appunti",
+    "closeNotebooks": "Chiudi blocchi appunti",
     "notebook": "blocco appunti",
     "addNotebook": "Aggiungi blocco appunti",
     "notebookName": "Nome del blocco appunti",
@@ -1063,7 +1077,16 @@
     "collectionDeleteLastRefused": "{kind, select, calendar {Prima di eliminarlo, crea un altro calendario.} tasks {Prima di eliminarlo, crea un altro elenco attività.} contacts {Prima di eliminarla, crea un’altra rubrica.} notes {Prima di eliminarlo, crea un altro blocco appunti.} other {Prima di eliminarla, crea un’altra raccolta.}}",
     "collectionDeleteAdminOnly": "{kind, select, calendar {Solo un amministratore di questo calendario condiviso può eliminarlo.} tasks {Solo un amministratore di questo elenco attività condiviso può eliminarlo.} contacts {Solo un amministratore di questa rubrica condivisa può eliminarla.} notes {Solo un amministratore di questo blocco appunti condiviso può eliminarlo.} other {Solo un amministratore di questa raccolta condivisa può eliminarla.}}",
     "collectionItemsPartlyDeleted": "{kind, select, calendar {{deleted, plural, one {Eliminato # evento} other {Eliminati # eventi}}} tasks {{deleted, plural, one {Eliminata # attività} other {Eliminate # attività}}} contacts {{deleted, plural, one {Eliminato # contatto} other {Eliminati # contatti}}} notes {{deleted, plural, one {Eliminata # nota} other {Eliminate # note}}} other {{deleted, plural, one {Eliminato # elemento} other {Eliminati # elementi}}}} su {total}. Riprova per eliminare il resto.",
-    "collectionItemsDeleteFailed": "{kind, select, calendar {Impossibile eliminare gli eventi.} tasks {Impossibile eliminare le attività.} contacts {Impossibile eliminare i contatti.} notes {Impossibile eliminare le note.} other {Impossibile eliminare gli elementi.}} Riprova."
+    "collectionItemsDeleteFailed": "{kind, select, calendar {Impossibile eliminare gli eventi.} tasks {Impossibile eliminare le attività.} contacts {Impossibile eliminare i contatti.} notes {Impossibile eliminare le note.} other {Impossibile eliminare gli elementi.}} Riprova.",
+    "noteSaveFailed": "Nota non salvata: il server non ha confermato la modifica. Il tuo testo è ancora qui.",
+    "noteSaveOfflineFailed": "Nota non salvata su questo dispositivo: questo browser non ha potuto conservare qui la modifica per sincronizzarla più tardi. Il tuo testo è ancora qui.",
+    "noteDeleteFailed": "Nota non eliminata: l’eliminazione non è stata completata. La nota è ancora nel tuo elenco.",
+    "noteDeleteOfflineFailed": "Nota non eliminata: questo browser non ha potuto conservare l’eliminazione su questo dispositivo per sincronizzarla più tardi.",
+    "noteMoveFailed": "Nota non spostata: il server non ha confermato lo spostamento, oppure la nota è cambiata da quando questa pagina l’ha caricata. Spostala di nuovo quando la sincronizzazione è terminata.",
+    "noteMoveMetaUnreadable": "Nota non spostata: alcuni suoi dettagli non sono leggibili. Resta invariata nel suo blocco appunti.",
+    "noteMoveSourceChanged": "Nota non spostata: è cambiata da quando questa pagina l’ha caricata. Resta nel suo blocco appunti. Spostala di nuovo quando la sincronizzazione è terminata.",
+    "noteMoveNotANote": "Nota non spostata: un’altra app l’ha trasformata in un elemento che non è una nota. Resta invariata nel suo blocco appunti.",
+    "notebookCreateFailed": "Blocco appunti non creato: il server non l’ha confermato."
   },
   "SharedLabels": {
     "suggestions": "Suggerimenti di etichette"

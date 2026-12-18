@@ -300,7 +300,7 @@ describe('NotebookListPanel', () => {
     expect(hasReturned()).toBe(true)
     expect(useToastStore.getState().toasts).toEqual([expect.objectContaining({
       variant: 'error',
-      message: 'Failed to create notebook. Please try again.',
+      message: 'Notebook not created: the server did not confirm it.',
     })])
     expect(screen.getByLabelText('Notebook name')).toHaveValue('Recipes')
 

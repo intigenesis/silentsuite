@@ -5,13 +5,23 @@ import { isIOSStore } from '@/app/lib/ios-store'
 import Link from 'next/link'
 import { OfflineCopySetting } from './offline-copy-setting'
 import { useRef, useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { ensureFirstNotebook } from '@/app/lib/first-notebook'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 
+/** Why Notes stayed off, for each result of setting up its first notebook that is not ready. */
+const NOTES_NOT_READY_KEY = {
+  'read-only': 'notesReadOnly',
+  offline: 'notesOffline',
+  unavailable: 'notesNotLoaded',
+  failed: 'notesFirstNotebookFailed',
+} as const
+
 export function BrowserExperiments() {
+  const t = useTranslations('Experiments')
   const enabled = useNotesEnabled()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const ready = useEtebaseStore((state) => !!state.account && state.isInitialized && !state.restoreBlocked && state.domainLoadState.notes === 'loaded')
@@ -31,18 +41,14 @@ export function BrowserExperiments() {
       if (!enabled) {
         const result = await ensureFirstNotebook(fingerprint, true)
         if (!isCurrent()) return
-        if (result === 'read-only') {
-          setError('Your account is currently read-only. You can enable Notes after write access is restored.')
-          return
-        }
         if (result !== 'ready') {
-          setError('Could not create your notebook. Sync and try again.')
+          setError(t(NOTES_NOT_READY_KEY[result]))
           return
         }
       }
       if (isCurrent()) useExperimentalStore.getState().setNotesEnabled(fingerprint, !enabled)
     } catch {
-      if (isCurrent()) setError('Could not save this setting. Check that browser storage is available and try again.')
+      if (isCurrent()) setError(t('notesSaveFailed'))
     } finally {
       inFlight.current = false
       if (isCurrent()) setBusy(false)
@@ -55,7 +61,7 @@ export function BrowserExperiments() {
       {!isIOSStore && !isDesktopBundle && <LiveCalendarSetting />}
       <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
         <div className="flex items-center justify-between gap-4">
-          <label htmlFor="enable-notes" className="font-medium text-[rgb(var(--foreground))]">Enable Notes</label>
+          <label htmlFor="enable-notes" className="font-medium text-[rgb(var(--foreground))]">{t('enableNotes')}</label>
           <input
             id="enable-notes"
             type="checkbox"
@@ -68,15 +74,14 @@ export function BrowserExperiments() {
           />
         </div>
         <p id="notes-experiment-description" className="text-sm text-[rgb(var(--muted))]">
-          End-to-end encrypted Markdown notes. Experimental.{' '}
-          {isIOSStore ? 'This choice is saved for this account on this iPhone.' :
-            'The Android app has its own switch for Notes. This choice is saved for this account in this browser, not synced to other devices.'}{' '}
-          Turning Notes off hides the feature without deleting your notes or interrupting sync.
+          {t('notesDescription')}{' '}
+          {isIOSStore ? t('notesChoiceIos') : t('notesChoiceBrowser')}{' '}
+          {t('notesOffEffect')}
         </p>
-        {!enabled && !ready && <p role="status" className="text-sm text-[rgb(var(--muted))]">Finish syncing your account before enabling Notes.</p>}
-        {busy && <p role="status" className="text-sm text-[rgb(var(--muted))]">Updating Notes…</p>}
+        {!enabled && !ready && <p role="status" className="text-sm text-[rgb(var(--muted))]">{t('notesFinishSyncing')}</p>}
+        {busy && <p role="status" className="text-sm text-[rgb(var(--muted))]">{t('notesUpdating')}</p>}
         {error && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{error}</p>}
-        {enabled && <Link href="/notes" className="inline-block text-sm text-[rgb(var(--primary-text))] underline">Open Notes</Link>}
+        {enabled && <Link href="/notes" className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openNotes')}</Link>}
       </div>
     </>
   )

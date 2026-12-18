@@ -56,7 +56,7 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete notebook' }))
     const confirmation = await screen.findByRole('dialog', { name: 'Delete notebook?' })
-    const sheet = screen.getByRole('dialog', { name: 'Collections' })
+    const sheet = screen.getByRole('dialog', { name: 'Notebooks' })
     expect(sheet.contains(confirmation)).toBe(true)
     expect(sheet).toHaveClass('has-[[role=dialog]]:z-[70]')
     return { confirmation, sheet }
@@ -67,7 +67,7 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete notebook?' })).not.toBeInTheDocument())
-    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
     expect(deleteCollection).not.toHaveBeenCalled()
     expect(confirmation).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Personal actions' })).toHaveFocus())
@@ -82,12 +82,12 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     remove.focus()
     fireEvent.keyDown(document, { key: 'Tab' })
     expect(cancel).toHaveFocus()
-    expect(screen.getByRole('button', { name: 'Close collections' })).not.toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Close notebooks' })).not.toHaveFocus()
 
     cancel.focus()
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
     expect(remove).toHaveFocus()
-    expect(screen.getByRole('button', { name: 'Close collections' })).not.toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Close notebooks' })).not.toHaveFocus()
   })
 
   it('deletes on confirm, then lets Tab and Escape operate on the sheet', async () => {
@@ -99,10 +99,10 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     expect(screen.queryByRole('dialog', { name: 'Delete notebook?' })).not.toBeInTheDocument()
 
     fireEvent.keyDown(document, { key: 'Tab' })
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Collections' }).contains(document.activeElement)).toBe(true))
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Notebooks' }).contains(document.activeElement)).toBe(true))
 
     fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Collections' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Notebooks' })).not.toBeInTheDocument())
   })
 
   it('wraps Tab past the last menu item when Delete is disabled, not into the hidden color input', () => {
@@ -112,7 +112,7 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
     expect(screen.getByRole('menuitem', { name: 'Delete notebook' })).toBeDisabled()
     const changeColor = screen.getByRole('menuitem', { name: 'Change color' })
-    const close = screen.getByRole('button', { name: 'Close collections' })
+    const close = screen.getByRole('button', { name: 'Close notebooks' })
 
     changeColor.focus()
     // Its own precondition: focus starts on the last reachable item, inside the sheet.
