@@ -89,8 +89,11 @@ const TOUCH_FIELD_TEXT = 'max-md:text-base [@media(pointer:coarse)]:text-base'
 const PREVIEW_CLASS = [
   'h-full overflow-y-auto rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-3 text-[0.9375rem] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))]',
   '[&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold',
-  '[&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-lg [&_h2]:font-semibold',
+  '[&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:border-b [&_h2]:border-[rgb(var(--border))] [&_h2]:pb-1 [&_h2]:text-lg [&_h2]:font-semibold',
   '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-[calc(1em+0.0625rem)] [&_h3]:font-semibold',
+  '[&_h4]:mb-1 [&_h4]:mt-2.5 [&_h4]:font-semibold',
+  '[&_h5]:mb-1 [&_h5]:mt-2 [&_h5]:text-[0.875em] [&_h5]:font-semibold',
+  '[&_h6]:mb-1 [&_h6]:mt-2 [&_h6]:text-[0.875em] [&_h6]:font-semibold [&_h6]:text-[rgb(var(--muted))]',
   '[&_p]:mb-2 [&_p]:leading-relaxed',
   '[&_ul]:mb-2 [&_ul]:list-disc [&_ul]:pl-5',
   '[&_ol]:mb-2 [&_ol]:list-decimal [&_ol]:pl-5',
@@ -321,8 +324,9 @@ function ClosingNoteView({ note, status = 'closingSave' }: { note: Note; status?
         {note.title.trim() || t('untitled')}
       </p>
       <span role="status" aria-live="polite" className="text-xs text-[rgb(var(--muted))]">{t(status)}</span>
-      <div className="min-h-[16rem] flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-3 text-[0.9375rem] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))] opacity-60">
-        {note.content}
+      <div className="min-h-[16rem] flex-1 overflow-y-auto whitespace-break-spaces break-words rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-3 text-[0.9375rem] leading-[1.6] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))] opacity-60">
+        {/* The editor's column (36em of text, left-aligned from md up) and its 1.6 line height, so the lines stay where they are when the editor returns. break-spaces, like CodeMirror's lines: a trailing space does not hang past the edge, so a line breaks where the editor's would. */}
+        <div className="md:max-w-[36em]">{note.content}</div>
       </div>
     </div>
   )
@@ -1078,7 +1082,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       {preview && (
         // translate="no": a browser's page translation would send the note text to its service.
         <div className={PREVIEW_CLASS} data-testid="note-preview" translate="no" role="region" aria-label={t('preview')}>
-          <NoteMarkdownPreview content={content} />
+          {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
+              scrolling box stays full width. Tables and code blocks scroll inside this column. */}
+          <div className="md:max-w-[36em]">
+            <NoteMarkdownPreview content={content} />
+          </div>
         </div>
       )}
       {/* Hidden rather than unmounted while previewing, so undo history and cursor survive the toggle.

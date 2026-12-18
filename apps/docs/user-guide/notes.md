@@ -71,6 +71,8 @@ Select a note in the list to open it. The list shows the most recently edited no
 
 The editor highlights Markdown as you type and continues lists and quotes when you press Enter. Tab and Shift+Tab indent and outdent the current line or the selected lines. The undo history survives switching to the preview and back. It starts again when the editor takes in a newer version of the note's text saved somewhere else, so undo cannot bring back the text that version replaced. Press Ctrl+F (Cmd+F on macOS) to find or replace text inside the note.
 
+In a window about 768 pixels wide or wider, the editor and the preview keep a line of text to about 70 characters and align it to the left, so a wide window does not stretch lines across the screen. Phone layouts keep the full width.
+
 Ctrl+B and Ctrl+I (Cmd+B and Cmd+I on macOS) put `**` or `*` around the selected text to make it bold or italic. With nothing selected, they insert the pair and place the cursor between them. Press the same key again to take the markup off: from the selected text, from the bold or italic text the cursor is in, or from an empty pair at the cursor. Ctrl+K (Cmd+K on macOS) turns the selected text into a link, `[text](url)`, and selects `url` so you can type the address over it. Square brackets in the text, outside code and images, get a backslash so the link stays intact. If the selected text is a web address starting with `http://` or `https://`, or a `mailto:` link, it becomes the link's address instead, and the cursor goes between the brackets for the link text. With nothing selected, Ctrl+K inserts `[](url)` with the cursor between the brackets. Spaces at either end of the selection, list, task, quote and heading markers at the start of the line, and a heading's closing `#` marks stay outside the markup. In a table, the markup stays inside one cell, so the `|` between cells stays outside. These keys change nothing when the selected text spans more than one line or more than one table cell, on the row of dashes under a table's header or outside a row's outer `|`, on a heading with no text, a heading underline or a code fence line, or where a backslash would escape the markup and make it show as plain characters. Ctrl+Z (Cmd+Z on macOS) undoes. Ctrl+Shift+Z and Ctrl+Y both redo, also with Caps Lock on; on macOS, Cmd+Shift+Z redoes.
 
 Because Tab indents, moving keyboard focus out of the editor takes an extra step: press Escape and then Tab within two seconds, or press Ctrl+M (Shift+Alt+M on macOS) to make Tab move focus until you press it again.
@@ -250,6 +252,8 @@ Other apps that use the same notes format may overwrite a newer version without 
 ## Preview Markdown
 
 Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** and **Delete** show as icons only.
+
+The preview sets headings 1 to 6 apart from body text, and it keeps lines to the same width as the editor. A table or a code block wider than that scrolls sideways inside its own box.
 
 The preview supports standard Markdown, such as headings, lists, links, code blocks, and quotes, plus tables, task lists (`- [ ]` and `- [x]`), and strikethrough (`~~text~~`). Task list checkboxes are read-only in the preview; to check or clear one, change the `[ ]` or `[x]` in the text.
 

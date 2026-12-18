@@ -353,6 +353,69 @@ describe('MarkdownEditor', () => {
     expect(container.querySelector('.cm-cursorLayer')).not.toBeNull()
   })
 
+  it('keeps a line to about 73 characters from md up, and changes nothing below md', () => {
+    render(<MarkdownEditor value="Packing list" onChange={() => {}} ariaLabel="Note body" />)
+    // Read from the style text, which holds the media rule as written.
+    const css = [...document.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n').replace(/\s+/g, ' ')
+    const rules = [...css.matchAll(/@media \(min-width: 768px\) \{(.*?)\}\}/g)].map((rule) => rule[1])
+    // One rule block with the width limit, and only from 768px up: the phone layout (below md) keeps the full width.
+    const widthBlocks = rules.filter((block) => /max-width/.test(block))
+    expect(widthBlocks).toHaveLength(1)
+    const block = widthBlocks[0]
+    // 36em of text (about 73 characters of average English text) plus the 0.75rem padding each side, on the
+    // content box itself: CodeMirror sizes the selection paint and its height estimates from that box.
+    expect(block).toMatch(/\.cm-content \{[^}]*max-width: calc\(36em \+ 1\.5rem\)/)
+    // The strip beside the text belongs to the content box, so clicks, drags, drops and right clicks there reach the
+    // editor. It is as wide as the room measured beside the column inside the scroller's client box (a classic scrollbar is outside it, an overlay one takes none), so it adds no overflow for a drag to scroll.
+    expect(block).toMatch(/\.cm-content \{[^}]*position: relative/)
+    expect(block).not.toMatch(/container-type/)
+    expect(block).toMatch(/\.cm-content::after \{[^}]*content: ""[^}]*position: absolute[^}]*left: 100%[^}]*width: var\(--cm-strip-width, 0px\)/)
+    expect(css).not.toMatch(/\.cm-scroller \{[^}]*overflow-x: hidden/)
+    // Nothing outside the md media block limits the width, so below md is as it was.
+    expect(css.replace(/@media \(min-width: 768px\) \{.*?\}\}/g, '')).not.toMatch(/max-width: calc\(36em/)
+  })
+
+  it('sizes the strip beside the text from the scroller with and without a scrollbar, and measures again on resize', async () => {
+    // jsdom performs no layout: the scroller is 800px wide with a 15px classic scrollbar, then none (overlay), and
+    // the text column is 560px.
+    let bar = 15
+    const isScroller = (element: Element) => element.classList.contains('cm-scroller')
+    const client = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')
+    const rect = Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect')
+    Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get() { return isScroller(this) ? 800 - bar : 0 } })
+    Object.defineProperty(Element.prototype, 'getBoundingClientRect', { configurable: true, value(this: Element) { return { width: this.classList.contains('cm-content') ? 560 : 0, height: 0, x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) } } })
+    // Only the callbacks of observers on the text itself: CodeMirror's own observer watches the scroller, and
+    // firing it would re-measure through CodeMirror and hide a missing observer in the plugin.
+    const observed: Array<{ callback: () => void; target: Element }> = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element) { observed.push({ callback: this.callback, target }) }
+      disconnect() {}
+      unobserve() {}
+    })
+    // The class is set after the plugins are built, so it is read when the observer fires.
+    const resizeText = () => act(() => { observed.filter(({ target }) => target.classList.contains('cm-content')).forEach(({ callback }) => callback()) })
+    try {
+      const { container, unmount } = render(<MarkdownEditor value="Packing list" onChange={() => {}} ariaLabel="Note body" />)
+      const scroller = container.querySelector('.cm-scroller') as HTMLElement
+      const strip = () => scroller.style.getPropertyValue('--cm-strip-width')
+      // 800 - 15 - 560 = 225, less 1px for rounding.
+      await vi.waitFor(() => expect(strip()).toBe('224px'))
+      // An overlay scrollbar takes no room, so the strip reaches the edge: 800 - 560 - 1.
+      bar = 0
+      resizeText()
+      await vi.waitFor(() => expect(strip()).toBe('239px'))
+      bar = 10
+      resizeText()
+      await vi.waitFor(() => expect(strip()).toBe('229px'))
+      unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      if (client) Object.defineProperty(Element.prototype, 'clientWidth', client)
+      if (rect) Object.defineProperty(Element.prototype, 'getBoundingClientRect', rect)
+    }
+  })
+
   it('sets the editor text to 16px below md or on a touch screen, so iOS Safari does not zoom in, and 15px otherwise', () => {
     const { container } = render(<MarkdownEditor value="Packing list" onChange={() => {}} ariaLabel="Note body" />)
     const view = viewOf(container)
