@@ -130,17 +130,18 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         aria-hidden="true"
       />
 
-      {/* Slide-up sheet; dvh tracks the mobile browser chrome and the safe-area
-          padding keeps the last row above the home indicator. */}
+      {/* Slide-up sheet; dvh tracks the mobile browser chrome. The list below the header scrolls and
+          carries the safe-area padding that keeps the last row above the home indicator. */}
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="fixed inset-x-0 bottom-0 z-[60] has-[[role=dialog]]:z-[70] max-h-[80vh] overflow-y-auto rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] pb-[env(safe-area-inset-bottom)] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]"
+        className="fixed inset-x-0 bottom-0 z-[60] has-[[role=dialog]]:z-[70] flex max-h-[80vh] flex-col overflow-hidden rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]"
       >
-        {/* Header */}
-        <div className="sticky top-0 flex items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 py-3">
+        {/* Header. Outside the scrolling body, so no row can be drawn over the title and Close or
+            scrolled under them, whatever the engine does when it scrolls a focused row into view. */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 py-3">
           <span className="text-sm font-semibold text-[rgb(var(--foreground))]">{title}</span>
           <button
             type="button"
@@ -153,12 +154,32 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
           </button>
         </div>
 
-        {/* Context-aware collection panel (reused from the desktop sidebar) */}
-        <div className="pb-4">
-          {type === 'calendar' && <CalendarListPanel />}
-          {type === 'tasks' && <TaskListPanel />}
-          {type === 'contacts' && <ContactListPanel />}
-          {type === 'notes' && <NotebookListPanel />}
+        {/* Context-aware collection panel (reused from the desktop sidebar). This is the part that scrolls;
+            the safe-area padding keeps the last row above the home indicator. */}
+        <div
+          className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+          onFocus={(event) => {
+            // Tab and Shift+Tab can stop on a control that is only partly inside this scroller: Firefox
+            // and WebKit leave a row already partly in view where it is. Bring a keyboard-focused control
+            // fully in. A tapped button or row is not :focus-visible and stays put, or the tap could move it
+            // away from the finger. Text fields always match, so a field cut at the edge is scrolled in too.
+            const target = event.target
+            if (!(target instanceof HTMLElement)) return
+            try {
+              if (!target.matches(':focus-visible')) return
+            } catch {
+              // An engine without :focus-visible handles focus scrolling natively, as in the sidebar.
+              return
+            }
+            target.scrollIntoView?.({ block: 'nearest' })
+          }}
+        >
+          <div className="pb-4">
+            {type === 'calendar' && <CalendarListPanel />}
+            {type === 'tasks' && <TaskListPanel />}
+            {type === 'contacts' && <ContactListPanel />}
+            {type === 'notes' && <NotebookListPanel />}
+          </div>
         </div>
       </div>
     </>,
