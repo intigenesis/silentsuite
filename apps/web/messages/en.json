@@ -234,6 +234,7 @@
     "backToNotes": "Back to notes",
     "subscriptionRequired": "Subscription required",
     "noWritableNotebook": "No writable notebook is shown",
+    "firstNotebookName": "Personal Notes",
     "noNotesYet": "No notes yet",
     "emptyDescription": "Write privately in Markdown. Add a note to get started.",
     "noVisibleNotes": "No visible notes",

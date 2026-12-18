@@ -234,6 +234,7 @@
     "backToNotes": "Zurück zu den Notizen",
     "subscriptionRequired": "Abonnement erforderlich",
     "noWritableNotebook": "Kein beschreibbares Notizbuch angezeigt",
+    "firstNotebookName": "Persönliche Notizen",
     "noNotesYet": "Noch keine Notizen",
     "emptyDescription": "Schreibe privat in Markdown. Füge eine Notiz hinzu, um loszulegen.",
     "noVisibleNotes": "Keine sichtbaren Notizen",

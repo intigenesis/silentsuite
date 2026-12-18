@@ -14,7 +14,7 @@ Notes use the [Etebase Markdown notes](https://docs.etebase.com/type-specs/notes
 
 The setting is remembered for your account in this browser only, so turn it on in each browser where you want Notes. While it is off, the Notes page shows **Notes is experimental** with an **Open Experimental settings** link.
 
-If your account has no notebooks yet, turning on Notes creates one named **Personal Notes**. No notebook is created when you sign in.
+If your account has no notebooks yet, turning on Notes creates one named **Personal Notes**. In German it is named **Persönliche Notizen** and in Italian **Note personali**, following the language the app shows when it is created. A notebook that already exists keeps its name, and you can rename it like any other. No notebook is created when you sign in.
 
 Turning Notes off hides it again. It does not delete notes or stop them from syncing.
 
