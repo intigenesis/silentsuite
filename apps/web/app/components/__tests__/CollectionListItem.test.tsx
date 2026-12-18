@@ -268,3 +268,203 @@ describe('CollectionListItem new item button', () => {
     expect(onClick).not.toHaveBeenCalled()
   })
 })
+
+describe('CollectionListItem desktop row buttons', () => {
+  // WCAG 2.2 criterion 2.5.8 (Target Size, Minimum): 24 x 24 CSS px, or spacing that keeps a 24 px circle
+  // around each smaller target clear of the next. The class names record the intended size.
+  function renderWithNewItem(onRename = vi.fn(), isDefault = true) {
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault={isDefault}
+        canDelete
+        itemLabel="notebook"
+        defaultLabel="Default notebook"
+        deleteLabel="Delete notebook"
+        newItem={{ label: 'New note in Personal', disabled: false, onClick: vi.fn() }}
+        onToggleVisibility={vi.fn()}
+        onRename={onRename}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    return onRename
+  }
+
+  it('makes the New note and actions buttons 24 x 24 from md up, with a gap between them', () => {
+    renderWithNewItem()
+    const add = screen.getByRole('button', { name: 'New note in Personal' })
+    const actions = screen.getByRole('button', { name: 'Open Personal actions' })
+    for (const button of [add, actions]) {
+      expect(button.className).toMatch(/(^|\s)md:h-6(\s|$)/)
+      expect(button.className).toMatch(/(^|\s)md:w-6(\s|$)/)
+      // The 2 px of vertical margin on each side keep the row at the height its 20 px swatch gives it.
+      expect(button.className).toMatch(/(^|\s)md:-my-0\.5(\s|$)/)
+      // The phone hit area stays 44 px.
+      expectMobileSquare(button)
+    }
+    expect(actions.parentElement?.className).toMatch(/(^|\s)md:gap-1(\s|$)/)
+  })
+
+  it('boxes the buttons at 56 px for two, and at 72 px only on the row with the default star', () => {
+    renderWithNewItem(vi.fn(), true)
+    // 12 px star + 24 + 24 + two 4 px gaps = 68 px; 4.5rem is 72 px.
+    const box = screen.getByRole('button', { name: 'Open Personal actions' }).parentElement
+    expect(box?.className).toMatch(/(^|\s)w-14(\s|$)/)
+    expect(box?.className).toMatch(/(^|\s)md:w-\[4\.5rem\](\s|$)/)
+  })
+
+  it('does not widen the default row of a read-only notebook, which draws no New note button', () => {
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault
+        canDelete
+        itemLabel="notebook"
+        defaultLabel="Default notebook"
+        deleteLabel="Delete notebook"
+        newItem={null}
+        onToggleVisibility={vi.fn()}
+        onRename={vi.fn()}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    // 12 px star + 4 px gap + 24 px button = 40 px, which the 56 px box already holds.
+    expect(screen.queryByRole('button', { name: /New note/ })).not.toBeInTheDocument()
+    const box = screen.getByRole('button', { name: 'Open Personal actions' }).parentElement
+    expect(box?.className).toMatch(/(^|\s)w-14(\s|$)/)
+    expect(box?.className).not.toContain('md:w-[')
+  })
+
+  it('does not widen a Notes row without the star: 24 + 4 + 24 = 52 px fits the 56 px box', () => {
+    renderWithNewItem(vi.fn(), false)
+    const box = screen.getByRole('button', { name: 'Open Personal actions' }).parentElement
+    expect(box?.className).toMatch(/(^|\s)w-14(\s|$)/)
+    expect(box?.className).not.toContain('md:w-[')
+  })
+
+  it('makes the actions button 24 x 24 on a row without a New note button too', () => {
+    renderItem()
+    const actions = screen.getByRole('button', { name: 'Open Personal actions' })
+    expect(actions.className).toMatch(/(^|\s)md:h-6(\s|$)/)
+    expect(actions.className).toMatch(/(^|\s)md:w-6(\s|$)/)
+  })
+})
+
+describe('CollectionListItem focus after a rename', () => {
+  const actions = () => screen.getByRole('button', { name: 'Open Personal actions' })
+
+  function startRename(onRename = vi.fn()) {
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault={false}
+        canDelete
+        itemLabel="notebook"
+        defaultLabel="Default notebook"
+        deleteLabel="Delete notebook"
+        onToggleVisibility={vi.fn()}
+        onRename={onRename}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    fireEvent.click(actions())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const field = screen.getByRole('textbox', { name: 'Rename Personal' })
+    return { onRename, field }
+  }
+
+  it('returns focus to the actions button after Enter, and renames once', async () => {
+    const { onRename, field } = startRename()
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    fireEvent.change(field, { target: { value: 'Work' } })
+    // fireEvent returns false when the keydown's default was prevented. The default matters: Chromium
+    // and Firefox would send the Enter keypress to the actions button that now holds focus and open its menu.
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false)
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(actions())
+    expect(onRename).toHaveBeenCalledTimes(1)
+    expect(onRename).toHaveBeenCalledWith('Work')
+  })
+
+  it('ignores the auto-repeat of a held Enter on the actions button, so a held Enter cannot reopen the menu', async () => {
+    const { field } = startRename()
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(document.activeElement).toBe(actions())
+
+    // The repeats of a held Enter go to the button that now has focus. A prevented keydown stops the
+    // browser from pressing the button, which would open the menu and then pick its first item.
+    expect(fireEvent.keyDown(actions(), { key: 'Enter', repeat: true })).toBe(false)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    // The first Enter keydown on the button is not touched, so Enter still opens the menu.
+    expect(fireEvent.keyDown(actions(), { key: 'Enter' })).toBe(true)
+  })
+
+  it('returns focus to the actions button after Enter with no change', async () => {
+    const { onRename, field } = startRename()
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    fireEvent.keyDown(field, { key: 'Enter' })
+
+    expect(document.activeElement).toBe(actions())
+    expect(onRename).not.toHaveBeenCalled()
+  })
+
+  it('returns focus to the actions button after Escape, and renames nothing', async () => {
+    const { onRename, field } = startRename()
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    fireEvent.change(field, { target: { value: 'Work' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(actions())
+    expect(onRename).not.toHaveBeenCalled()
+    expect(screen.getByText('Personal')).toBeInTheDocument()
+  })
+
+  it('leaves focus where the user clicked when the field loses focus to another control', async () => {
+    renderWithIntl(
+      <>
+        <CollectionListItem
+          name="Personal"
+          color="#f59e0b"
+          visible
+          isDefault={false}
+          canDelete
+          itemLabel="notebook"
+          defaultLabel="Default notebook"
+          deleteLabel="Delete notebook"
+          onToggleVisibility={vi.fn()}
+          onRename={vi.fn()}
+          onSetDefault={vi.fn()}
+          onColorChange={vi.fn()}
+          onDelete={vi.fn()}
+        />
+        <button type="button">Elsewhere</button>
+      </>,
+    )
+    fireEvent.click(actions())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const field = screen.getByRole('textbox', { name: 'Rename Personal' })
+    await waitFor(() => expect(document.activeElement).toBe(field))
+
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    elsewhere.focus()
+    fireEvent.blur(field, { relatedTarget: elsewhere })
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(elsewhere)
+  })
+})

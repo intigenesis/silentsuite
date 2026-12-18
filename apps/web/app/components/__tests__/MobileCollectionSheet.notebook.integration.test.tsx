@@ -122,4 +122,31 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     // Focus left the row, so its menu closed.
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
+
+  it('ends a rename with Escape without closing the sheet, and puts focus on that row\'s actions button', async () => {
+    renderWithIntl(<SheetHarness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Work actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const field = screen.getByRole('textbox', { name: 'Rename Work' })
+    await waitFor(() => expect(field).toHaveFocus())
+
+    fireEvent.keyDown(field, { key: 'Escape' })
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Work actions' })).toHaveFocus())
+  })
+
+  it('ends a rename with Enter inside the sheet with focus on that row\'s actions button', async () => {
+    renderWithIntl(<SheetHarness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Work actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const field = screen.getByRole('textbox', { name: 'Rename Work' })
+    await waitFor(() => expect(field).toHaveFocus())
+
+    fireEvent.keyDown(field, { key: 'Enter' })
+
+    expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Work actions' })).toHaveFocus())
+  })
 })
