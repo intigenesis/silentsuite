@@ -2,7 +2,7 @@
 import { act, fireEvent, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import type { ReactNode } from 'react'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import messages from '@/messages/en.json'
 
 /**
@@ -111,6 +111,7 @@ const TYPED_BODY = 'TYPED WHILE THE SERVER WAS DOWN 265'
 const MORE_BODY = 'TYPED WHILE THE SERVER WAS DOWN 265, AND MORE AFTER A LISTING'
 const PEER_BODY = 'ANOTHER DEVICE WROTE THIS 265'
 const AFTER_BODY = 'TYPED AFTER THE HELD EDIT WAS DISCARDED 265'
+const NEWER_BODY = 'TYPED IN ANOTHER TAB ON THE WAITING EDIT 265'
 const ONLINE_LABEL = 'Saved on this device. Waiting to sync.'
 const HELD_TEXT = messages.SharedSync.heldBaseChanged
 const RETRIES_TEXT = messages.SharedSync.heldRetryExhausted
@@ -305,6 +306,54 @@ describe('a note save that fails while the browser stays online', () => {
     return replayed
   }
 
+  /** A replay of the whole queue, as a reconnect, Sync now and a page start run it. */
+  async function replayWholeQueue() {
+    let replayed = -1
+    await act(async () => { replayed = await useSyncStore.getState().replayOfflineQueue() })
+    await settle()
+    return replayed
+  }
+
+  /** The note as a tab opened now lists it: the server's rows with the edits waiting in this browser's queue shown over them. */
+  async function listedInNewTab(uid: string) {
+    const before = useEtebaseStore.getState().offlineReplayBlocked
+    useEtebaseStore.setState({ offlineReplayBlocked: false } as any)
+    try {
+      return (await useEtebaseStore.getState().fetchAllItems('notes', getAccountEpoch(), true)).find((row) => row.uid === uid)
+    } finally {
+      useEtebaseStore.setState({ offlineReplayBlocked: before } as any)
+    }
+  }
+
+  /**
+   * A reload: the page and every note state in memory go, and the page starts again as the app
+   * does with the offline copy on, listing the notes with this browser's waiting edits shown over
+   * them, then replaying the queue. The account and its SDK items stay in memory: they are the
+   * server's copies, as the offline copy a start restores holds only item-list responses
+   * (lib/offline-copy.ts). The replay runs as every other replay of this file. Resolves to what
+   * it confirmed.
+   */
+  async function reload(uid: string) {
+    while (mounted.length > 0) mounted.pop()!.unmount()
+    resetNoteLifecycle()
+    _resetOwedReplayForTests()
+    useNoteStore.setState({ notes: [] })
+    // The waiting edits are shown over the listing only once a start has its offline copy.
+    const before = useEtebaseStore.getState().offlineReplayBlocked
+    useEtebaseStore.setState({ offlineReplayBlocked: false } as any)
+    const items = await useEtebaseStore.getState().fetchAllItems('notes', getAccountEpoch(), true)
+      .finally(() => useEtebaseStore.setState({ offlineReplayBlocked: before } as any))
+    const core = await import('@silentsuite/core')
+    const rows = items.map((row) => ({ ...core.noteFromEtebaseItem(row.uid, row.content, row.meta, row.collectionUid), revision: row.revision }))
+    act(() => useNoteStore.getState().syncFromRemote(rows))
+    renderNotesPage({ withBanner: true })
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(storedNote(uid).title) }))
+    await settle()
+    // The note is open again before the replay, also on a busy machine.
+    await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(storedNote(uid).content), { timeout: 10_000 }))
+    return replayWholeQueue()
+  }
+
   it('keeps the typed text and the waiting label through listings of the server row it was typed on', async () => {
     const { account, collection, item } = await openSavedNote()
     await saveFailsOnline(item, { title: TYPED_TITLE, body: TYPED_BODY })
@@ -472,5 +521,126 @@ describe('a note save that fails while the browser stays online', () => {
     for (let n = 0; n < 3 && sent === 0; n++) sent = await successfulPoll()
     expect(sent).toBe(1)
     expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+  })
+
+  it('writes nothing after Discard in the banner: not when the server answers, not at a replay, not after a reload; the next automatic send writes only the next edit', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    // The server answers again, but every write gets a server error, so the sends hold the edit.
+    server.offline = false
+    const transport = EtebaseRequest.default
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const method = String(options?.method ?? 'get').toLowerCase()
+      const path = new URL(url).pathname.split('/').filter(Boolean).join('/')
+      if (method === 'post' && path.endsWith('item/transaction')) return respond(500, { detail: 'Server error' })
+      return transport(url, options)
+    }
+    await syncNotes(collection)
+    for (let n = 0; n < 4; n++) expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    const notice = ui().getByText(RETRIES_TEXT).closest('div')!.parentElement!
+    fireEvent.click(within(notice).getByRole('button', { name: 'Discard' }))
+    await settle()
+    expect(await queuedEntries()).toEqual([])
+
+    // Writes go through from here on; none is made.
+    EtebaseRequest.default = transport
+    const writes = server.transactions.length
+    await syncNotes(collection)
+    expect(await successfulPoll()).toBe(0)
+    expect(await replayWholeQueue()).toBe(0)
+    await syncNotes(collection)
+    expect(server.transactions.length).toBe(writes)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+
+    expect(await reload(item.uid)).toBe(0)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+    expect(server.transactions.length).toBe(writes)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(await queuedEntries()).toEqual([])
+
+    // The next edit fails online too, so this tab owes an automatic send again: it writes that edit once.
+    await saveFailsOnline(item, { body: AFTER_BODY })
+    server.offline = false
+    expect(await successfulPoll()).toBe(1)
+    expect(server.transactions.length).toBe(writes + 1)
+    expect(await serverText(account, collection, item.uid)).toBe(AFTER_BODY)
+    expect(await queuedEntries()).toEqual([])
+  })
+
+  it('writes nothing once another tab discarded the edit, while this tab still shows it as waiting', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    const letWritesThrough = writesFailOnNetwork()
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    // Another tab's sends held the edit and its banner's Discard deleted it; this tab is not told.
+    await removeInAnotherTab(item.uid)
+    expect(await queuedEntries()).toEqual([])
+    await settle()
+    expect(isQueuedNoteRecord(storedNote(item.uid))).toBe(true)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    letWritesThrough()
+    const writes = server.transactions.length
+    // Hiding the tab is when the editor saves what it has not saved yet.
+    hideTab()
+    await settle()
+    expect(await successfulPoll()).toBe(0)
+    expect(await replayWholeQueue()).toBe(0)
+    await syncNotes(collection)
+    expect(await successfulPoll()).toBe(0)
+    await syncNotes(collection)
+    expect(server.transactions.length).toBe(writes)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+    expect(await queuedEntries()).toEqual([])
+  })
+
+  it('sends the newer edit another tab typed on the waiting one, not the older one, when it is stored after this tab\'s send read the queue', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+
+    // This tab's automatic send has read the queue and waits on its listing of the notebook's items,
+    // the request right before it proves the edit and checks the queue again.
+    const hold = server.holdNext((method, path) => method === 'get' && path === `api/v1/collection/${collection.uid}/item`)
+    onTestFinished(() => hold.release(false))
+    const writes = server.transactions.length
+    const firstSend = replayAfterServerAnswered(getAccountEpoch())
+    await hold.arrived
+
+    // Meanwhile a tab opened while the edit waits shows it, and its user types on it.
+    expect(await listedInNewTab(item.uid)).toMatchObject({ content: TYPED_BODY, revision: null })
+    const outcome = await useEtebaseStore.getState().updateItem('notes', item.uid, NEWER_BODY, {
+      meta: { name: BASE_TITLE, mtime: 2000 },
+      persistEncryptedOfflineContent: true,
+      collectionUid: collection.uid,
+      sealIntent: 'note',
+      base: { title: BASE_TITLE, content: TYPED_BODY, revision: null },
+    } as any)
+    expect(outcome).toBe('queued')
+    expect(server.transactions.length).toBe(writes)
+
+    hold.release(false)
+    let sent = -1
+    await act(async () => { sent = await firstSend })
+    await settle()
+    // The send found its record replaced and wrote nothing.
+    expect(sent).toBe(0)
+    expect(server.transactions.length).toBe(writes)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+    // The next automatic send writes the newer edit, once.
+    expect(await successfulPoll()).toBe(1)
+    expect(server.transactions.length).toBe(writes + 1)
+    expect(await serverText(account, collection, item.uid)).toBe(NEWER_BODY)
+    expect(await queuedEntries()).toEqual([])
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: NEWER_BODY, label: '' })
   })
 })
