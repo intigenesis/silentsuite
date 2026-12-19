@@ -59,6 +59,8 @@ It depends on the change. The web app queues some edits, such as marking a conta
 
 For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Creating a note, moving one, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
 
+To read your data after a reload without a connection, turn on the [offline copy](./apps/web.md#keep-an-offline-copy-experimental) (Experimental) first. The copy opens read-only, so you can't add or change anything until the server has answered.
+
 ### Why do I see a certificate mismatch when switching Android install channels?
 
 Android only allows an app update when the installed app and the update APK are signed with the same certificate. Google Play uses Play App Signing, so the APK installed from Play can have a different certificate than the developer-signed package distributed through GitHub Releases, Zapstore, and official F-Droid.

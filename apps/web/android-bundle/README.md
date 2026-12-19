@@ -89,6 +89,16 @@ allows scripts from the bundled origin.
   build tools such as SWC. F-Droid has yet to review those downloads. The font
   files are checked into `app/fonts/inter/`.
 - Reminders do not come from this view; Android's calendar sync provides them.
-- Opening the web app offline shows no items until you reconnect. Creating and
-  editing items and changing Favorites need a connection. Deletions saved
-  offline are sent when you’re back online with the web app open.
+- Opening the web app offline shows no items until you reconnect, unless the
+  offline copy is on in the web home. Creating and editing items and changing
+  Favorites need a connection. Deletions saved offline are sent when you’re back
+  online with the web app open.
+- The offline copy (**Settings → Experimental → Keep an offline copy on this
+  device**, off by default) is offered in the web home only. It opens read-only.
+- The copy's key also needs a value that the app derives from this installation,
+  the Android account and the WebView profile, so a copied WebView profile alone
+  cannot open it. The profile still holds the remembered web sign-in, which can
+  open the account online until that session ends. It also shows how many items
+  each section of the copy holds, and roughly how large they are.
+- The app stops opening the copy seven days after the last successful account
+  check, by the device's clock.

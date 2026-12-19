@@ -41,6 +41,22 @@ const STORE_MESSAGE_KEYS: Record<string, string> = {
   'Failed to delete event. Please try again.': 'eventDeleteFailed',
   "This data hasn't finished loading yet. Retry sync, then try again.": 'dataNotLoaded',
   'The Birthdays calendar is managed in Settings and can\u2019t be cleared or deleted here.': 'birthdaysCalendarManaged',
+  // Notes. The first group is raised from the Notes stores with the catalog's own English. The
+  // second is still raised by shared code that does not know the reason, so the English it
+  // raises is shown reworded: these never end in "try again" for a failure that has a reason.
+  'Note not saved: the server did not confirm the change. Your text is still here.': 'noteSaveFailed',
+  'Note not deleted: the delete could not be completed. The note is still in your list.': 'noteDeleteFailed',
+  'Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.': 'noteMoveFailed',
+  'Note not moved: some of its details could not be read. It stays in its notebook, unchanged.': 'noteMoveMetaUnreadable',
+  'Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.': 'noteMoveSourceChanged',
+  'Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.': 'noteMoveNotANote',
+  'Notebook not created: the server did not confirm it.': 'notebookCreateFailed',
+  'Failed to save note. Please try again.': 'noteSaveFailed',
+  'Failed to delete note. Please try again.': 'noteDeleteFailed',
+  'Failed to save note for offline sync. Please try again.': 'noteSaveOfflineFailed',
+  'Failed to delete note for offline sync. Please try again.': 'noteDeleteOfflineFailed',
+  'Failed to move note. Please try again.': 'noteMoveFailed',
+  'Failed to create notebook. Please try again.': 'notebookCreateFailed',
 }
 
 // Collection messages name the collection or item type, and some carry counts, so they are

@@ -293,7 +293,7 @@ describe('useNoteStore', () => {
 
       await expect(useNoteStore.getState().updateNote('note-1', { content: 'x' })).resolves.toBe(false)
 
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to save note. Please try again.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not saved: the server did not confirm the change. Your text is still here.')
       errorSpy.mockRestore()
     })
 
@@ -431,7 +431,7 @@ describe('useNoteStore', () => {
       moveItem.mockRejectedValueOnce(new Error('boom'))
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       await expect(useNoteStore.getState().moveNote('note-1', 'notes-2')).resolves.toBeNull()
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to move note. Please try again.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.')
       expect(useNoteStore.getState().notes).toEqual([original])
       errorSpy.mockRestore()
     })
@@ -706,7 +706,7 @@ describe('useNoteStore', () => {
 
       await expect(result).resolves.toBe(false)
       expect(useNoteStore.getState().notes).toEqual([original])
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to delete note. Please try again.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not deleted: the delete could not be completed. The note is still in your list.')
       errorSpy.mockRestore()
     })
   })

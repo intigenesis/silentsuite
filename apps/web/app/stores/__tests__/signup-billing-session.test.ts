@@ -305,6 +305,27 @@ describe('signup Billing session boundary', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
+  it('recovers Free without provisioning twice and signs in only after session confirmation', async () => {
+    useAuthStore.getState().prepareSignupDraft(email)
+    await useAuthStore.getState().createEtebaseAccount(email, 'test-password')
+    const ownership = { kind: 'ownership' as const, requestId: id, emailOwnershipToken: capability }
+    let attempts = 0
+    vi.mocked(fetch).mockImplementation(async url => {
+      const path = new URL(String(url)).pathname
+      if (path === '/auth/signup/free') return json({ ...completed, provisioningStatus: 'active', planId: 'free' }, 201)
+      if (path === '/auth/token-exchange' && ++attempts === 1) return json({}, 503)
+      return json({ ...profile, provisioningStatus: 'active' })
+    })
+    await expect(useAuthStore.getState().provisionAnnualNoCard(ownership)).rejects.toThrow(/session/i)
+    expect(() => useAuthStore.getState().completeSignup()).toThrow(/session/i)
+    expect(useAuthStore.getState().pendingSignup?.billingSessionUserId).toBeUndefined()
+    await useAuthStore.getState().provisionAnnualNoCard(ownership)
+    useAuthStore.getState().completeSignup()
+    expect(useAuthStore.getState().user).toMatchObject({ id, planId: 'free' })
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/auth/signup/free'))).toHaveLength(1)
+    expect(mocks.signup).toHaveBeenCalledTimes(1)
+  })
+
   it('retains paid completion and the exact recovery capability while duplicate retries establish only a session', async () => {
     useAuthStore.setState({ pendingSignup: { email, billingContractVersion: 2, paymentSessionToken: capability, paymentSessionRequestKey: 'request-lineage' } })
     await useAuthStore.getState().createEtebaseAccount(email, 'test-password')

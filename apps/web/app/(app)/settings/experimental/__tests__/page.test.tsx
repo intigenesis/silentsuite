@@ -1,5 +1,8 @@
 import { ContactsMapSetting } from '../../account/contacts-map-setting'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { NextIntlClientProvider } from 'next-intl'
+import { getMessagesForLocale } from '@/i18n/messages'
+import { BrowserExperiments } from '../browser-experiments'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as mfa from '@/app/lib/mfa'
 import ExperimentalSettingsPage from '../page'
@@ -8,6 +11,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import type { AppLocale } from '@/i18n/locale'
 
 
 const calls = vi.hoisted(() => ({
@@ -33,8 +37,8 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
   })) }
 })
 
-function renderSettings() {
-  return renderWithIntl(<><ExperimentalSettingsPage /><BottomNav /></>)
+function renderSettings(locale: AppLocale = 'en') {
+  return renderWithIntl(<><ExperimentalSettingsPage /><BottomNav /></>, { locale })
 }
 
 beforeEach(() => {
@@ -124,6 +128,16 @@ describe('Experimental Notes opt-in', () => {
     expect(calls.create).toHaveBeenCalledTimes(1)
   })
 
+  it.each<[AppLocale, string, string]>([
+    ['de', 'Notizen aktivieren', 'Persönliche Notizen'],
+    ['it', 'Attiva Note', 'Note personali'],
+  ])('creates the first notebook in %s with the translated name', async (locale, label, name) => {
+    renderSettings(locale)
+    fireEvent.click(screen.getByRole('switch', { name: label }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: label })).toBeChecked())
+    expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', name, '#f59e0b')
+  })
+
   it('reuses existing notebooks even for a read-only account', async () => {
     useEtebaseStore.setState({ collections: { ...useEtebaseStore.getState().collections, notes: [{ uid: 'existing' }] } })
     calls.canWrite.mockReturnValue(false)
@@ -181,8 +195,59 @@ describe('Experimental Notes opt-in', () => {
     renderSettings()
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
     fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    await screen.findByRole('alert')
+    expect((await screen.findByRole('alert')).textContent).toBe('Notes was left as it was: this browser could not save the setting. Check that browser storage is available.')
     expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
+  })
+
+  // Each reason Notes stayed off is named, and none ends in a generic "try again".
+  it.each([
+    ['the server does not confirm the first notebook', () => { calls.create.mockResolvedValueOnce(null) }, 'Notes is still off: the server did not confirm the first notebook that Notes needs.'],
+    ['the account is read-only', () => { calls.canWrite.mockReturnValue(false) }, 'Your account is currently read-only. You can enable Notes after write access is restored.'],
+    ['there is no connection', () => { vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false) }, 'Notes is still off: Notes needs a first notebook, and creating one needs a connection. Connect, then switch Notes on again.'],
+  ])('names why Notes stayed off when %s', async (_reason, arrange, text) => {
+    arrange()
+    renderSettings()
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(text)
+    expect(alert.textContent).not.toMatch(/try again|sync and try/i)
+    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
+  })
+
+  // The account leaves this page while the first notebook is being created (first-notebook.ts:48),
+  // one way the setup answers 'unavailable' after the switch was enabled.
+  it('names an account that is not loaded when it goes away during setup', async () => {
+    let resolve!: (value: string) => void
+    calls.create.mockReturnValue(new Promise<string>((done) => { resolve = done }))
+    renderSettings()
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
+    await waitFor(() => expect(calls.create).toHaveBeenCalled())
+    act(() => { useEtebaseStore.setState({ account: null }) })
+    await act(async () => resolve('notebook'))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Notes is still off: your account has not finished loading on this page. Wait for syncing to finish, then switch Notes on again.')
+    expect(alert.textContent).not.toMatch(/try again|sync and try/i)
+    expect(useExperimentalStore.getState().notesAccounts).toEqual([])
+  })
+
+  it.each(['de', 'it'] as const)('has every Notes switch reason in %s', (locale) => {
+    const english = getMessagesForLocale('en').Experiments as Record<string, string>
+    const own = getMessagesForLocale(locale).Experiments as Record<string, string>
+    for (const key of ['notesReadOnly', 'notesOffline', 'notesNotLoaded', 'notesFirstNotebookFailed', 'notesSaveFailed']) {
+      expect(own[key], key).toBeTruthy()
+      expect(own[key], key).not.toBe(english[key])
+    }
+  })
+
+  it('shows the switch and its text in the chosen language', () => {
+    render(
+      <NextIntlClientProvider locale="de" messages={getMessagesForLocale('de')}>
+        <BrowserExperiments />
+      </NextIntlClientProvider>,
+    )
+    expect(screen.getByRole('switch', { name: 'Notizen aktivieren' })).toBeInTheDocument()
+    expect(screen.getByText(/Ende-zu-Ende-verschlüsselte Markdown-Notizen/)).toBeInTheDocument()
+    expect(screen.getByText(/Wenn du Notizen ausschaltest/)).toBeInTheDocument()
   })
 })
 

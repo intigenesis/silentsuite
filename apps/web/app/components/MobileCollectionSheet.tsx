@@ -50,6 +50,10 @@ function focusableIn(sheet: HTMLElement) {
 
 export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionSheetProps) {
   const t = useTranslations('SharedCollections')
+  const notesT = useTranslations('Notes')
+  // The notes sheet is named for what it lists, as the button that opens it is.
+  const title = type === 'notes' ? notesT('notebooks') : t('title')
+  const closeLabel = type === 'notes' ? notesT('closeNotebooks') : t('close')
   useAndroidOverlayBack(type !== 'notes' && open, onClose)
   const sheetRef = useRef<HTMLDivElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
@@ -132,17 +136,17 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
-        aria-label={t('title')}
+        aria-label={title}
         className="fixed inset-x-0 bottom-0 z-[60] has-[[role=dialog]]:z-[70] max-h-[80vh] overflow-y-auto rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] pb-[env(safe-area-inset-bottom)] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]"
       >
         {/* Header */}
         <div className="sticky top-0 flex items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 py-3">
-          <span className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</span>
+          <span className="text-sm font-semibold text-[rgb(var(--foreground))]">{title}</span>
           <button
             type="button"
             onClick={onClose}
             className="touch-target rounded-md text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
-            aria-label={t('close')}
+            aria-label={closeLabel}
             data-sheet-close
           >
             <X className="h-5 w-5" />

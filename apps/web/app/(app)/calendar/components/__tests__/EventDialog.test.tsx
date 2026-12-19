@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest'
 import type { CalendarEvent } from '@silentsuite/core'
 import { deserializeCalendarEvent, serializeCalendarEvent } from '@silentsuite/core'
-import { expandEventRecurrence, fromVEvent } from '@silentsuite/core'
+import { expandEventRecurrence, fromVEvent, parseICalDateValue } from '@silentsuite/core'
 import { EventDialog, formatEventDateInput, formatEventTimeInput, parseEventDateInput, parseEventTimeInput } from '../EventDialog'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
@@ -262,7 +262,10 @@ describe('EventDialog edit calendar selection', () => {
       return toLocaleDateString.call(this, locales ?? 'en-GB', options)
     })
     try {
-      renderWithIntl(<EventDialog mode="edit" event={makeEvent({ allDay: true, startDate: new Date('2026-12-06T00:00:00Z'), endDate: new Date('2026-12-07T00:00:00Z') })} onClose={mocks.onClose} />)
+      // All-day events are local-midnight Dates (parseICalDateValue); a UTC-midnight fixture shows the previous day west of UTC.
+      const startDate = parseICalDateValue('20261206').date
+      const endDate = parseICalDateValue('20261207').date
+      renderWithIntl(<EventDialog mode="edit" event={makeEvent({ allDay: true, startDate, endDate })} onClose={mocks.onClose} />)
       expect(screen.getByText('Sun, 6 Dec 2026')).toBeInTheDocument()
     } finally {
       language.mockRestore()

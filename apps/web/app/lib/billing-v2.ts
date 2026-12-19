@@ -37,7 +37,7 @@ export interface ReferralBenefit {
   referralEntitlementEndsAt?: string
 }
 
-export interface AnnualOfferResponse extends ReferralBenefit { contractVersion: 2; requestId: string; offer: AnnualOffer }
+export interface AnnualOfferResponse extends ReferralBenefit { contractVersion: 2; requestId: string; offer: AnnualOffer; premiumUpfront?: true }
 
 export interface AnnualDisclosure {
   kind: 'no_auto_charge' | 'card_trial' | 'charge_now' | 'prepaid'
@@ -52,7 +52,7 @@ export interface AnnualDisclosure {
   cancelByInclusive: false
   autoRenew: boolean
   prepaid: boolean
-  refundWindowDays: 30 | null
+  refundWindowDays: 14 | 30 | null
   bonusDays: 0 | 14
   periodEndRule: 'activation_plus_trial' | 'first_charge_plus_1_utc_calendar_year' | 'confirmation_plus_1_utc_calendar_year' | 'confirmation_bonus_then_1_utc_calendar_year' | 'account_confirmation_rules_v1'
   renewalAt: string | null
@@ -233,7 +233,7 @@ function sameProviders(value: unknown, expected: AnnualProvider[]): value is Ann
 }
 
 export function assertAnnualOfferResponse(value: unknown): asserts value is AnnualOfferResponse {
-  if (!isObject(value) || !hasReferralResponseKeys(value, ['contractVersion', 'requestId', 'offer']) || value.contractVersion !== 2 || !isUuid(value.requestId) || !isObject(value.offer)) throw new Error('Billing did not return a valid annual offer')
+  if (!isObject(value) || !hasReferralResponseKeys(value, ['contractVersion', 'requestId', 'offer', ...(value.premiumUpfront === true ? ['premiumUpfront'] : [])]) || value.contractVersion !== 2 || !isUuid(value.requestId) || !isObject(value.offer)) throw new Error('Billing did not return a valid annual offer')
   const offer = value.offer
   if (!hasExactKeys(offer, ['planId', 'customerClass', 'billingInterval', 'annualAmountMinor', 'monthlyEquivalentMinor', 'currency', 'providers', 'offerRevision', 'offerToken', 'expiresAt'])) throw new Error('Billing did not return a canonical annual offer')
   const early = offer.planId === 'early_annual' && offer.customerClass === 'early' && offer.annualAmountMinor === 3600 && offer.monthlyEquivalentMinor === 300 && sameProviders(offer.providers, ['stripe', 'btcpay'])
@@ -244,14 +244,14 @@ export function assertAnnualOfferResponse(value: unknown): asserts value is Annu
 export function assertAnnualDisclosure(value: unknown): asserts value is AnnualDisclosure {
   if (!isObject(value) || !hasExactKeys(value, ['kind', 'annualAmountMinor', 'firstChargeAmountMinor', 'renewalAmountMinor', 'monthlyEquivalentMinor', 'currency', 'trialEndsAt', 'firstChargeAt', 'cancelBy', 'cancelByInclusive', 'autoRenew', 'prepaid', 'refundWindowDays', 'bonusDays', 'periodEndRule', 'renewalAt', 'entitlementEndsAt'])) throw new Error('Billing did not return complete annual terms')
   const matchingTerms = (value.annualAmountMinor === 3600 && value.monthlyEquivalentMinor === 300) || (value.annualAmountMinor === 4800 && value.monthlyEquivalentMinor === 400)
-  const scalar = matchingTerms && value.currency === 'EUR' && typeof value.firstChargeAmountMinor === 'number' && (typeof value.renewalAmountMinor === 'number' || value.renewalAmountMinor === null) && isNullableTimestamp(value.trialEndsAt) && isNullableTimestamp(value.firstChargeAt) && isNullableTimestamp(value.cancelBy) && value.cancelByInclusive === false && typeof value.autoRenew === 'boolean' && typeof value.prepaid === 'boolean' && (value.refundWindowDays === 30 || value.refundWindowDays === null) && (value.bonusDays === 0 || value.bonusDays === 14) && ['activation_plus_trial', 'first_charge_plus_1_utc_calendar_year', 'confirmation_plus_1_utc_calendar_year', 'confirmation_bonus_then_1_utc_calendar_year'].includes(String(value.periodEndRule)) && isNullableTimestamp(value.renewalAt) && isNullableTimestamp(value.entitlementEndsAt)
+  const scalar = matchingTerms && value.currency === 'EUR' && typeof value.firstChargeAmountMinor === 'number' && (typeof value.renewalAmountMinor === 'number' || value.renewalAmountMinor === null) && isNullableTimestamp(value.trialEndsAt) && isNullableTimestamp(value.firstChargeAt) && isNullableTimestamp(value.cancelBy) && value.cancelByInclusive === false && typeof value.autoRenew === 'boolean' && typeof value.prepaid === 'boolean' && (value.bonusDays === 0 || value.bonusDays === 14) && ['activation_plus_trial', 'first_charge_plus_1_utc_calendar_year', 'confirmation_plus_1_utc_calendar_year', 'confirmation_bonus_then_1_utc_calendar_year'].includes(String(value.periodEndRule)) && isNullableTimestamp(value.renewalAt) && isNullableTimestamp(value.entitlementEndsAt)
   if (!scalar) throw new Error('Billing did not return complete annual terms')
   const amount = value.annualAmountMinor
   const noCard = value.kind === 'no_auto_charge' && value.firstChargeAmountMinor === 0 && value.renewalAmountMinor === null && value.trialEndsAt !== null && value.firstChargeAt === null && value.cancelBy === null && !value.autoRenew && !value.prepaid && value.refundWindowDays === null && value.bonusDays === 0 && value.periodEndRule === 'activation_plus_trial' && value.renewalAt === null && value.entitlementEndsAt === value.trialEndsAt
   const cardTrial = value.kind === 'card_trial' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === amount && value.trialEndsAt !== null && value.firstChargeAt === value.trialEndsAt && value.cancelBy === value.trialEndsAt && value.autoRenew && !value.prepaid && value.refundWindowDays === 30 && value.bonusDays === 0 && value.periodEndRule === 'first_charge_plus_1_utc_calendar_year' && value.renewalAt !== null && value.entitlementEndsAt === value.renewalAt
   const confirmationRule = value.bonusDays === 14 ? 'confirmation_bonus_then_1_utc_calendar_year' : 'confirmation_plus_1_utc_calendar_year'
-  const chargeNow = value.kind === 'charge_now' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === amount && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && value.autoRenew && !value.prepaid && value.refundWindowDays === 30 && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
-  const prepaid = value.kind === 'prepaid' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === null && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && !value.autoRenew && value.prepaid && value.refundWindowDays === 30 && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
+  const chargeNow = value.kind === 'charge_now' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === amount && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && value.autoRenew && !value.prepaid && (value.refundWindowDays === 30 || value.refundWindowDays === 14) && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
+  const prepaid = value.kind === 'prepaid' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === null && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && !value.autoRenew && value.prepaid && (value.refundWindowDays === 30 || value.refundWindowDays === 14) && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
   if (!noCard && !cardTrial && !chargeNow && !prepaid) throw new Error('Billing returned inconsistent annual terms')
 }
 
@@ -274,6 +274,7 @@ export function sameAnnualDisclosure(left: unknown, right: AnnualDisclosure): bo
 
 function readAccountProfileDisclosure(value: unknown, terms: { annualAmountMinor: 3600 | 4800; monthlyEquivalentMinor: 300 | 400 }, provider: AnnualProvider): AnnualDisclosure | null {
   const expected = accountProfileDisclosure(terms, provider)
+  if (isObject(value) && value.refundWindowDays === 14) expected.refundWindowDays = 14
   return sameAnnualDisclosure(value, expected) ? expected : null
 }
 
@@ -397,8 +398,18 @@ export async function fetchAnonymousAnnualOffer(params: {
 export async function activateAnnualCheckout(params: { fetcher: BillingV2Fetch; billingApiUrl: string; offer: AnnualOfferResponse; email: string; emailOwnershipToken: string; trialPath: AnnualTrialPath; provider: 'none' | AnnualProvider; behavior: AnnualBehavior }): Promise<AnnualCheckoutActivation> {
   const { fetcher } = params
   assertAnnualOfferResponse(params.offer)
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, email: params.email, emailOwnershipToken: params.emailOwnershipToken, trialPath: params.trialPath, provider: params.provider, behavior: params.behavior })))
+  const upfront = params.offer.premiumUpfront === true
+  const changed = () => new AccountTermsUnavailableError('Your payment terms changed. Review the current offer.')
+  const card = params.provider === 'stripe'
+  if (upfront && (params.trialPath !== 'immediate' || params.provider === 'none'
+    || params.behavior !== (card ? 'immediate_card' : 'prepaid_bitcoin'))) throw changed()
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, email: params.email, emailOwnershipToken: params.emailOwnershipToken, ...(upfront && { premiumUpfront: true }), trialPath: params.trialPath, provider: params.provider, behavior: params.behavior })))
   assertActivation(body)
+  const { disclosure } = body
+  const kind = params.provider === 'none' ? 'no_auto_charge' : !card ? 'prepaid'
+    : params.behavior === 'card_trial' ? 'card_trial' : 'charge_now'
+  if (disclosure.kind !== kind || disclosure.annualAmountMinor !== params.offer.offer.annualAmountMinor
+    || disclosure.refundWindowDays !== (kind === 'no_auto_charge' ? null : upfront ? 14 : 30)) throw changed()
   if ((body.referralDays ?? 0) !== (params.offer.referralDays ?? 0)) throw new AccountTermsUnavailableError('Your invitation terms changed. Review the current offer.')
   return body
 }
@@ -502,7 +513,7 @@ export async function resumeAuthenticatedAnnualPayment(params: { fetcher: Billin
 export async function activateAuthenticatedAnnualCheckout(params: { fetcher: BillingV2Fetch; billingApiUrl: string; offer: AnnualOfferResponse; trialPath: AnnualTrialPath; provider: 'none' | AnnualProvider; behavior: AnnualBehavior; accountTerms?: AnnualDisclosure }): Promise<AnnualCheckoutActivation> {
   const { fetcher } = params
   assertAnnualOfferResponse(params.offer)
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, trialPath: params.trialPath, provider: params.provider, behavior: params.behavior, ...(params.accountTerms ? { termsProfile: ACCOUNT_TERMS_PROFILE } : {}) })))
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, trialPath: params.trialPath, provider: params.provider, behavior: params.behavior, ...(params.accountTerms ? { termsProfile: ACCOUNT_TERMS_PROFILE } : {}), ...(params.accountTerms?.refundWindowDays === 14 ? { premiumUpfront: true } : {}) })))
   if (!params.accountTerms) {
     assertActivation(body)
     return body

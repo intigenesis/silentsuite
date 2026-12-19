@@ -272,7 +272,7 @@ import { deleteHeldNoteRecord, openHeldNoteRecords, useEtebaseStore, writeHeldNo
 import { beginClosingNoteSave, countNoteTextOnlyInPage, endClosingNoteSave, getHeldNoteDraft, holdNoteDraft, holdNoteTextOnlyInPage, isNoteSaveClosing, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
 import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
-import { clearAll as clearQueue, clearExpiredSessionEnded, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
+import { clearAll as clearQueue, clearExpiredSessionEnded, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, hasSessionEnded, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
 import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload, _resetForTests as forgetCacheKeyInMemory } from '@/app/lib/data-cache'
 import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
@@ -727,8 +727,12 @@ describe('session end without Log out (#1267)', () => {
 
     expect(endSessionAfterSyncRefusal()).toBe(true)
 
-    await vi.waitFor(async () => expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1))
-    expect(useAuthStore.getState().user).toBeNull()
+    // The end writes the summary inside the keep and signs out only after the keep resolves, so the
+    // summary can be there while the user still is: wait for both.
+    await vi.waitFor(async () => {
+      expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+      expect(useAuthStore.getState().user).toBeNull()
+    })
   })
 
   it('Log out deletes kept changes', async () => {
@@ -2199,6 +2203,9 @@ describe('session end without Log out (#1267)', () => {
     await vi.waitFor(() => expect(useNoteStore.getState().editingPaused).toBe(true))
     // Still signed in while it keeps: nothing has closed yet.
     expect(useAuthStore.getState()).toMatchObject({ user: userA, isAuthenticated: true })
+    // The queue refuses saves only once the end has recorded that the session ended, which it does
+    // after it holds the queue; a save that takes the queue before the hold is queued and kept with the rest.
+    await vi.waitFor(async () => expect(await hasSessionEnded(fingerprint)).toBe(true))
     const save = enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
       .then(() => 'queued', (err: Error) => err.name)
 

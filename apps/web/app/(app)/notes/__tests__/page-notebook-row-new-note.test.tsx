@@ -215,18 +215,17 @@ describe('a notebook row "+" on the Notes page', () => {
     expect(storeMock.noteState.deleteNote).not.toHaveBeenCalled()
   })
 
-  it('leaves the default notebook and the narrowed list as they were', async () => {
+  it('leaves the default notebook as it was, and adds the row\'s notebook to a narrowed list', async () => {
     renderApp()
-    const chips = () => within(screen.getByRole('group', { name: 'Show notes from' }))
-    fireEvent.click(chips().getByRole('button', { name: 'Personal' }))
-    expect(chips().getByRole('button', { name: 'Personal' })).toHaveAttribute('aria-pressed', 'true')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Personal' })) })
+    expect(useNotebookStore.getState().narrowedListIds).toEqual(['personal'])
 
     await act(async () => { fireEvent.click(rowButton('Work')) })
 
     expect(title()).toHaveValue('Untitled')
-    expect(chips().getByRole('button', { name: 'Personal' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useNotebookStore.getState().narrowedListIds).toEqual(['personal', 'work'])
     expect(useNotebookStore.getState().activeListId).toBe('personal')
-    // New note still goes to the narrowed notebook, not to the one the "+" wrote into.
+    // The default is in the selection, so New note still goes there.
     expect(newNoteButton()).toHaveAccessibleDescription('in Personal')
   })
 
@@ -378,7 +377,7 @@ describe('a notebook row "+" on the Notes page', () => {
   describe('in the phone notebooks sheet', () => {
     const openSheet = () => {
       fireEvent.click(screen.getByRole('button', { name: 'Manage notebooks' }))
-      return within(screen.getByRole('dialog', { name: 'Collections' }))
+      return within(screen.getByRole('dialog', { name: 'Notebooks' }))
     }
 
     it('closes the sheet once the note is made, and leaves focus in its title', async () => {
@@ -387,7 +386,7 @@ describe('a notebook row "+" on the Notes page', () => {
 
       await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'New note in Work' })) })
 
-      expect(screen.queryByRole('dialog', { name: 'Collections' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Notebooks' })).not.toBeInTheDocument()
       expect(title()).toHaveValue('Untitled')
       expect(title()).toHaveFocus()
     })
@@ -405,7 +404,7 @@ describe('a notebook row "+" on the Notes page', () => {
 
       await finish()
 
-      expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
       expect(name).toHaveFocus()
       expect(name).toHaveValue('Groceries')
       // The note is open behind the sheet.
@@ -429,7 +428,7 @@ describe('a notebook row "+" on the Notes page', () => {
 
       await finish()
 
-      expect(screen.queryByRole('dialog', { name: 'Collections' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Notebooks' })).not.toBeInTheDocument()
       expect(title()).toHaveFocus()
     })
 
@@ -444,7 +443,7 @@ describe('a notebook row "+" on the Notes page', () => {
 
       await finish()
 
-      expect(screen.getByRole('dialog', { name: 'Collections' })).toContainElement(confirmation)
+      expect(screen.getByRole('dialog', { name: 'Notebooks' })).toContainElement(confirmation)
       expect(title()).toHaveValue('Untitled')
       expect(title()).not.toHaveFocus()
     })
@@ -457,7 +456,7 @@ describe('a notebook row "+" on the Notes page', () => {
       await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'New note in Work' })) })
 
       expect(storeMock.noteState.createNote).toHaveBeenCalledTimes(1)
-      expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
     })
   })
 })

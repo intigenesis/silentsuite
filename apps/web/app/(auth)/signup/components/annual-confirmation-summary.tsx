@@ -1,3 +1,4 @@
+import { upfrontGuarantee } from '@/app/lib/annual-offer-presentation'
 import type { AnnualDisclosure } from '@/app/lib/billing-v2'
 
 const money = (minor: number) => `€${(minor / 100).toFixed(2)}`
@@ -51,7 +52,7 @@ export function AnnualTermsSummary({ disclosure }: { disclosure: AnnualDisclosur
         <p>{money(disclosure.firstChargeAmountMinor)} now by card for {access}.</p>
         <p>
           {disclosure.autoRenew ? `Auto-renews at ${money(disclosure.renewalAmountMinor ?? disclosure.annualAmountMinor)}/year. Cancel anytime. ` : 'No automatic renewal. '}
-          {disclosure.refundWindowDays ? `${disclosure.refundWindowDays}-day refund window.` : ''}
+          {disclosure.refundWindowDays === 14 ? upfrontGuarantee : disclosure.refundWindowDays ? `${disclosure.refundWindowDays}-day refund window.` : ''}
         </p>
       </div>
     )
@@ -59,6 +60,7 @@ export function AnnualTermsSummary({ disclosure }: { disclosure: AnnualDisclosur
   return (
     <div className="space-y-1 text-sm text-[rgb(var(--muted))]">
       <p>{money(disclosure.firstChargeAmountMinor)} now for {access}. No automatic renewal.</p>
+      {disclosure.refundWindowDays === 14 && <p>{upfrontGuarantee}</p>}
       {disclosure.refundWindowDays === 30 && <p>30-day full refund, no questions asked.</p>}
     </div>
   )

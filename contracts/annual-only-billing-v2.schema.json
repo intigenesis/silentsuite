@@ -38,7 +38,7 @@
     "OfferResponse": {
       "type": "object", "additionalProperties": false,
       "required": ["contractVersion", "requestId", "offer"],
-      "properties": { "referralDays": { "enum": [0, 30] }, "contractVersion": { "const": 2 }, "requestId": { "$ref": "#/$defs/Uuid" }, "offer": { "$ref": "#/$defs/Offer" } }
+      "properties": { "premiumUpfront": { "const": true }, "referralDays": { "enum": [0, 30] }, "contractVersion": { "const": 2 }, "requestId": { "$ref": "#/$defs/Uuid" }, "offer": { "$ref": "#/$defs/Offer" } }
     },
     "OfferPreviewResponse": {
       "type": "object", "additionalProperties": false,
@@ -73,7 +73,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["contractVersion", "offerToken", "requestId", "trialPath", "provider", "behavior"],
       "properties": {
-        "contractVersion": { "const": 2 }, "offerToken": { "type": "string", "minLength": 1 }, "requestId": { "$ref": "#/$defs/Uuid" },
+        "premiumUpfront": { "const": true }, "contractVersion": { "const": 2 }, "offerToken": { "type": "string", "minLength": 1 }, "requestId": { "$ref": "#/$defs/Uuid" },
         "email": { "$ref": "#/$defs/Email" }, "emailOwnershipToken": { "type": "string", "minLength": 1 },
         "trialPath": { "enum": ["trial_7day_no_card", "trial_30day_card", "immediate"] },
         "provider": { "enum": ["none", "stripe", "btcpay"] },
@@ -94,7 +94,7 @@
       "properties": {
         "kind": { "enum": ["no_auto_charge", "card_trial", "charge_now", "prepaid"] },
         "annualAmountMinor": { "enum": [3600, 4800] }, "firstChargeAmountMinor": { "type": "integer", "minimum": 0 }, "renewalAmountMinor": { "type": ["integer", "null"], "minimum": 0 }, "monthlyEquivalentMinor": { "enum": [300, 400] }, "currency": { "const": "EUR" },
-        "trialEndsAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "firstChargeAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "cancelBy": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "cancelByInclusive": { "const": false }, "autoRenew": { "type": "boolean" }, "prepaid": { "type": "boolean" }, "refundWindowDays": { "enum": [30, null] }, "bonusDays": { "enum": [0, 14] }, "periodEndRule": { "enum": ["activation_plus_trial", "first_charge_plus_1_utc_calendar_year", "confirmation_plus_1_utc_calendar_year", "confirmation_bonus_then_1_utc_calendar_year", "account_confirmation_rules_v1"] }, "renewalAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "entitlementEndsAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }
+        "trialEndsAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "firstChargeAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "cancelBy": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "cancelByInclusive": { "const": false }, "autoRenew": { "type": "boolean" }, "prepaid": { "type": "boolean" }, "refundWindowDays": { "enum": [14, 30, null] }, "bonusDays": { "enum": [0, 14] }, "periodEndRule": { "enum": ["activation_plus_trial", "first_charge_plus_1_utc_calendar_year", "confirmation_plus_1_utc_calendar_year", "confirmation_bonus_then_1_utc_calendar_year", "account_confirmation_rules_v1"] }, "renewalAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }, "entitlementEndsAt": { "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }] }
       }
     },
     "ActivateResponse": {

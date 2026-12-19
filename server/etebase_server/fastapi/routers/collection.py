@@ -1,11 +1,12 @@
 import os
 import typing as t
 from datetime import timedelta
+from functools import cached_property
 
 from asgiref.sync import sync_to_async
 from django.core import exceptions as django_exceptions
 from django.core.files.base import ContentFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Prefetch as OrmPrefetch, Q, QuerySet, prefetch_related_objects
 from django.utils import timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, status
@@ -355,16 +356,46 @@ def collection_list(
     return MsgpackResponse(collection_list_common(queryset, user, stoken, limit, prefetch))
 
 
-def process_revisions_for_item(item: models.CollectionItem, revision_data: CollectionItemRevisionInOut, files=None):
+class _BatchChunks:
+    """Load once under the collection lock, only if a revision reaches chunk processing."""
+
+    def __init__(self, collection: models.Collection, items: t.List[CollectionItemIn]):
+        self.collection = collection
+        self.items = items
+
+    @cached_property
+    def by_uid(self) -> t.Optional[t.Dict[str, models.CollectionItemChunk]]:
+        # Bound both the extra memory and SQL parameters. Unusual identifiers must
+        # still reach the database in item order, and only for non-replayed items.
+        if sum(len(item.content.chunks) for item in self.items) > MAX_BULK_ITEMS:
+            return None
+        max_length = models.CollectionItemChunk._meta.get_field("uid").max_length
+        uids = set()
+        for item in self.items:
+            for uid, _ in item.content.chunks:
+                if len(uid) > max_length or not uid.isascii() or "\x00" in uid:
+                    return None
+                uids.add(uid)
+        return {chunk.uid: chunk for chunk in self.collection.chunks.filter(uid__in=uids)}
+
+
+def process_revisions_for_item(
+    item: models.CollectionItem,
+    revision_data: CollectionItemRevisionInOut,
+    files=None,
+    *,
+    batch_chunks: t.Optional[_BatchChunks] = None,
+):
     chunks_objs = []
 
     revision = models.CollectionItemRevision(**revision_data.dict(exclude={"chunks"}), item=item)
     revision.validate_unique()  # Verify there aren't any validation issues
 
+    existing = batch_chunks.by_uid if batch_chunks and revision_data.chunks else None
     for chunk in revision_data.chunks:
         uid = chunk[0]
         # Chunk uids are only unique per collection, so never match another collection's chunk.
-        chunk_obj = item.collection.chunks.filter(uid=uid).first()
+        chunk_obj = existing.get(uid) if existing is not None else item.collection.chunks.filter(uid=uid).first()
         content = chunk[1] if len(chunk) > 1 else None
         # If the chunk already exists in this collection we assume it's fine. Otherwise, we upload it.
         if chunk_obj is None:
@@ -378,6 +409,8 @@ def process_revisions_for_item(item: models.CollectionItem, revision_data: Colle
                 else:
                     raise hosted.unavailable()
                 chunk_obj.save()
+                if existing is not None:
+                    existing[uid] = chunk_obj
             else:
                 raise ValidationError(
                     "chunk_no_content", "Tried to create a new chunk without content", field=item.uid
@@ -451,7 +484,14 @@ def collection_get(
     return MsgpackResponse(CollectionOut.from_orm_context(obj, Context(user, prefetch)))
 
 
-def item_create(item_model: CollectionItemIn, collection: models.Collection, validate_etag: bool, files=None):
+def item_create(
+    item_model: CollectionItemIn,
+    collection: models.Collection,
+    validate_etag: bool,
+    files=None,
+    *,
+    batch_chunks: t.Optional[_BatchChunks] = None,
+):
     """Function that's called when this serializer creates an item"""
     etag = item_model.etag
     revision_data = item_model.content
@@ -486,7 +526,7 @@ def item_create(item_model: CollectionItemIn, collection: models.Collection, val
             current_revision.save()
 
         try:
-            process_revisions_for_item(instance, revision_data, files)
+            process_revisions_for_item(instance, revision_data, files, batch_chunks=batch_chunks)
         except django_exceptions.ValidationError as e:
             transform_validation_error("content", e)
 
@@ -579,10 +619,15 @@ def item_bulk_common(
         data.validate_db(collection_object)
 
         errors: t.List[HttpError] = []
+        batch_chunks = None
+        if len(data.items) > 1 and connection.vendor in ("postgresql", "sqlite"):
+            batch_chunks = _BatchChunks(collection_object, data.items)
         for item in data.items:
             try:
-                item_create(item, collection_object, validate_etag, files)
+                item_create(item, collection_object, validate_etag, files, batch_chunks=batch_chunks)
             except ValidationError as e:
+                # The item savepoint may have rolled back newly cached chunks.
+                batch_chunks = None
                 errors.append(e)
 
         if len(errors) > 0:

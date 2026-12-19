@@ -385,3 +385,34 @@ def test_free_accounts_leave_staging_for_premium_and_legacy(client, account, use
     assert premium().status_code == 201
     assert legacy().status_code == 201
     assert premium().status_code == 503
+
+
+def test_batch_promotes_staged_and_inline_chunks_once_after_quota_retry(client, account, monkeypatch, tmp_path):
+    owner, headers, _ = account
+    col = _add_collection(owner)
+    staged, inline = _uid("chunk"), _uid("chunk")
+    path = f"{COLLECTION_PREFIX}/{col.uid}/item/{col.uid}/chunk/{staged}/"
+    assert client.put(path, headers=headers, content=b"123456").status_code == 201
+    original = col.chunks.get(uid=staged)
+    files = {path for path in tmp_path.rglob("*") if path.is_file()}
+    items = [
+        item(_uid("item"), chunks=[(staged, None), (inline, b"abcd")]),
+        item(_uid("item"), chunks=[(inline, None), (staged, None)]),
+    ]
+
+    # Three metadata records plus two distinct chunks total 16 bytes.
+    monkeypatch.setattr(hosted, "LIMIT", 15)
+    limited(batch(client, headers, col.uid, items))
+    assert col.chunks.get().staged_until == original.staged_until is not None
+    assert hosted.usage(owner.pk) == 2
+    assert not models.HostedUpload.objects.exists()
+    assert {path for path in tmp_path.rglob("*") if path.is_file()} == files
+
+    monkeypatch.setattr(hosted, "LIMIT", 16)
+    assert batch(client, headers, col.uid, items).status_code == 200
+    assert hosted.usage(owner.pk) == 16
+    assert col.chunks.count() == 2
+    assert not col.chunks.filter(staged_until__isnull=False).exists()
+    assert not models.HostedUpload.objects.exists()
+    with col.chunks.get(uid=inline).chunkFile.open("rb") as stored:
+        assert stored.read() == b"abcd"

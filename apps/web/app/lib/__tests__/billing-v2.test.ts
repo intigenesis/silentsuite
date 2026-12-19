@@ -1,6 +1,6 @@
 import { emailOwnershipToken as signedEmailProof, checkoutIntentToken as signedCheckoutIntent } from '@/src/__tests__/fixtures/annual-authority'
 import { describe, expect, it, vi } from 'vitest'
-import { BillingResponseError, inspectUnfinishedSignupCheckout, isBillingProblem, releaseUnfinishedSignupCheckout, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, buildSameOriginReturnUrl, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, fetchAuthenticatedAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
+import { readFrozenAnnualDisclosure, fetchAuthenticatedAccountOffer, AccountTermsUnavailableError, BillingResponseError, inspectUnfinishedSignupCheckout, isBillingProblem, releaseUnfinishedSignupCheckout, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, buildSameOriginReturnUrl, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, fetchAuthenticatedAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
 
 const requestId = 'e91a6d70-0d4e-4352-9bdc-426d1f76d771'
 const requestKey = '5fd4d86d-34de-4b82-9a66-9598ddf6e02f'
@@ -348,4 +348,59 @@ describe('unfinished signup checkout client', () => {
     await expect(releaseUnfinishedSignupCheckout({ ...params, authorityId, invoiceId: 'Inv0ld42', fetcher: reply({ contractVersion: 2, state: 'open' }) }))
       .rejects.toThrow('did not confirm')
   })
+})
+
+describe('Premium first payment terms', () => {
+  it.each([14, 30])('preserves %i days in account previews and frozen flows', async refundWindowDays => {
+    const accountTermsProfile = 'account_confirmation_rules_v1'
+    const accountDisclosures = {
+      stripe: { ...chargeNowDisclosure, refundWindowDays, periodEndRule: accountTermsProfile },
+      btcpay: { ...prepaidDisclosure, refundWindowDays, periodEndRule: accountTermsProfile },
+    }
+    const fetcher = async () => Response.json({ ...offer, accountTermsProfile, accountDisclosures })
+    const preview = await fetchAuthenticatedAccountOffer({ fetcher, billingApiUrl: '' })
+    expect(preview.accountDisclosures).toEqual(accountDisclosures)
+    const activate = vi.fn<BillingV2Fetch>(async () => Response.json({
+      contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2026-08-10T12:05:00Z',
+      disclosure: accountDisclosures.stripe,
+    }))
+    await activateAuthenticatedAnnualCheckout({ fetcher: activate, billingApiUrl: '', offer: preview.offer,
+      trialPath: 'immediate', provider: 'stripe', behavior: 'immediate_card', accountTerms: preview.accountDisclosures!.stripe })
+    expect(JSON.parse(String(activate.mock.calls[0][1]?.body)).premiumUpfront).toBe(refundWindowDays === 14 ? true : undefined)
+    for (const disclosure of [...Object.values(accountDisclosures), { ...chargeNowDisclosure, refundWindowDays }, { ...prepaidDisclosure, refundWindowDays }]) {
+      expect(readFrozenAnnualDisclosure(disclosure)).toEqual(disclosure)
+      expect(readFrozenAnnualDisclosure({ ...disclosure, refundWindowDays: 15 })).toBeNull()
+    }
+  })
+
+  it('keeps the original 30 days on frozen card trials', () => {
+    const end = '2026-08-11T12:00:00Z'
+    const renewal = '2027-08-11T12:00:00Z'
+    const trial = { ...chargeNowDisclosure, kind: 'card_trial', trialEndsAt: end, firstChargeAt: end, cancelBy: end,
+      periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: renewal, entitlementEndsAt: renewal }
+    expect(readFrozenAnnualDisclosure(trial)).toEqual(trial)
+    expect(readFrozenAnnualDisclosure({ ...trial, refundWindowDays: 14 })).toBeNull()
+  })
+})
+
+it.each(['stripe', 'btcpay'] as const)('binds anonymous %s activation to the upfront offer and guarantee', async provider => {
+  const params = { billingApiUrl: '', email: 'buyer@example.test', emailOwnershipToken: signedEmailProof, requestId }
+  const quoted = await fetchAnonymousAnnualOffer({ ...params, fetcher: async () => Response.json({ ...offer, premiumUpfront: true, referralDays: 30 }) })
+  const original = provider === 'stripe' ? chargeNowDisclosure : prepaidDisclosure
+  const activation = { contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2027-01-01T00:00:00Z',
+    disclosure: { ...original, refundWindowDays: 14 }, referralDays: 30 }
+  const fetcher = vi.fn<BillingV2Fetch>(async () => Response.json(activation))
+  const choice = { ...params, offer: quoted, fetcher, provider, trialPath: 'immediate',
+    behavior: provider === 'stripe' ? 'immediate_card' : 'prepaid_bitcoin' } as const
+  await expect(activateAnnualCheckout(choice)).resolves.toEqual(activation)
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ premiumUpfront: true, provider, behavior: choice.behavior })
+  fetcher.mockResolvedValueOnce(Response.json({ ...activation, disclosure: original }))
+  await expect(activateAnnualCheckout(choice)).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  const { premiumUpfront, ...legacy } = quoted
+  expect(premiumUpfront).toBe(true)
+  await expect(activateAnnualCheckout({ ...choice, offer: legacy })).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  await expect(activateAnnualCheckout({ ...choice, trialPath: 'trial_30day_card', behavior: 'card_trial' })).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  fetcher.mockResolvedValueOnce(Response.json({ ...activation, disclosure: chargeNowDisclosure }))
+  await expect(activateAnnualCheckout({ ...choice, offer: legacy, provider: 'stripe', trialPath: 'trial_30day_card', behavior: 'card_trial' })).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  expect(fetcher).toHaveBeenCalledTimes(4)
 })

@@ -61,6 +61,38 @@ describe('ToastContainer', () => {
     expect(itAlerts[2]).toHaveTextContent('Eliminati 2 contatti su 5. Riprova per eliminare il resto.')
   })
 
+  // Notes toasts name their reason. The first of each pair is what the Notes stores raise; the
+  // second is what shared store code still raises for a note, shown as the same reworded text.
+  const NOTE_TOASTS: Array<[english: string, de: string, it: string, legacy: string, raised?: false]> = [
+    ['Note not saved: the server did not confirm the change. Your text is still here.', 'Notiz nicht gespeichert: Der Server hat die Änderung nicht bestätigt. Dein Text ist noch hier.', 'Nota non salvata: il server non ha confermato la modifica. Il tuo testo è ancora qui.', 'Failed to save note. Please try again.'],
+    ['Note not saved on this device: this browser could not keep the change here to sync it later. Your text is still here.', 'Notiz nicht auf diesem Gerät gespeichert: Dieser Browser konnte die Änderung hier nicht ablegen, um sie später zu synchronisieren. Dein Text ist noch hier.', 'Nota non salvata su questo dispositivo: questo browser non ha potuto conservare qui la modifica per sincronizzarla più tardi. Il tuo testo è ancora qui.', 'Failed to save note for offline sync. Please try again.', false],
+    ['Note not deleted: the delete could not be completed. The note is still in your list.', 'Notiz nicht gelöscht: Das Löschen konnte nicht abgeschlossen werden. Die Notiz steht weiterhin in deiner Liste.', 'Nota non eliminata: l’eliminazione non è stata completata. La nota è ancora nel tuo elenco.', 'Failed to delete note. Please try again.'],
+    ['Note not deleted: this browser could not keep the delete on this device to sync it later.', 'Notiz nicht gelöscht: Dieser Browser konnte das Löschen nicht auf diesem Gerät ablegen, um es später zu synchronisieren.', 'Nota non eliminata: questo browser non ha potuto conservare l’eliminazione su questo dispositivo per sincronizzarla più tardi.', 'Failed to delete note for offline sync. Please try again.', false],
+    ['Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.', 'Notiz nicht verschoben: Der Server hat das Verschieben nicht bestätigt, oder die Notiz hat sich geändert, seit diese Seite sie geladen hat. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.', 'Nota non spostata: il server non ha confermato lo spostamento, oppure la nota è cambiata da quando questa pagina l’ha caricata. Spostala di nuovo quando la sincronizzazione è terminata.', 'Failed to move note. Please try again.'],
+    ['Notebook not created: the server did not confirm it.', 'Notizbuch nicht erstellt: Der Server hat es nicht bestätigt.', 'Blocco appunti non creato: il server non l’ha confermato.', 'Failed to create notebook. Please try again.'],
+    ['Note not moved: some of its details could not be read. It stays in its notebook, unchanged.', 'Notiz nicht verschoben: Einige ihrer Angaben konnten nicht gelesen werden. Sie bleibt unverändert in ihrem Notizbuch.', 'Nota non spostata: alcuni suoi dettagli non sono leggibili. Resta invariata nel suo blocco appunti.', ''],
+    ['Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.', 'Notiz nicht verschoben: Sie hat sich geändert, seit diese Seite sie geladen hat. Sie bleibt in ihrem Notizbuch. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.', 'Nota non spostata: è cambiata da quando questa pagina l’ha caricata. Resta nel suo blocco appunti. Spostala di nuovo quando la sincronizzazione è terminata.', ''],
+    ['Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.', 'Notiz nicht verschoben: Eine andere App hat sie in ein Element umgewandelt, das keine Notiz ist. Sie bleibt unverändert in ihrem Notizbuch.', 'Nota non spostata: un’altra app l’ha trasformata in un elemento che non è una nota. Resta invariata nel suo blocco appunti.', ''],
+  ]
+
+  it('shows each Notes message with its reason, in English', () => {
+    renderToasts('en')
+    for (const [english, , , legacy, raised] of NOTE_TOASTS) {
+      // Two are raised only by shared code, in the legacy text.
+      if (raised !== false) expect(shownFor(english).textContent).toBe(english)
+      expect(english).not.toMatch(/try again/i)
+      if (legacy) expect(shownFor(legacy).textContent).toBe(english)
+    }
+  })
+
+  it.each([['de', 1], ['it', 2]] as const)('translates each Notes message into %s', (locale, column) => {
+    renderToasts(locale)
+    for (const row of NOTE_TOASTS) {
+      if (row[4] !== false) expect(shownFor(row[0]).textContent).toBe(row[column])
+      if (row[3]) expect(shownFor(row[3]).textContent).toBe(row[column])
+    }
+  })
+
   it('keeps English collection messages identical to the store text', () => {
     renderToasts('en')
     const messages = [
