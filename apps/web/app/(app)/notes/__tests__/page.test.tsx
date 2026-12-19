@@ -1784,7 +1784,7 @@ describe('NotesPage', () => {
       expect(field).toHaveAttribute('rows', '1')
       // At rest the mirror draws the title, cut by an ellipsis, over the transparent field.
       const mirror = field.parentElement!.querySelector('span[aria-hidden="true"]')!
-      expect(mirror).toHaveClass('truncate')
+      expect(mirror).toHaveClass('overflow-hidden', 'text-ellipsis', 'whitespace-pre')
       expect(mirror).toHaveTextContent(LONG)
       expect(field).toHaveClass('h-10', 'text-transparent')
       fireEvent.focus(field)

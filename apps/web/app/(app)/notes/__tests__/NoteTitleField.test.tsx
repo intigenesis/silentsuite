@@ -19,6 +19,25 @@ function stubScrollHeight(field: HTMLTextAreaElement, initial: number) {
 }
 
 describe('NoteTitleField', () => {
+  it('keeps runs of spaces and the ellipsis in the closed title', () => {
+    const spaced = `x${' '.repeat(10)}y`
+    render(<Harness initial={spaced} />)
+    const mirror = titleBox().parentElement!.querySelector('span[aria-hidden="true"]')!
+    // jsdom lays nothing out: the classes are what a browser draws from. `truncate` is nowrap, which folds a run of spaces into one.
+    expect(mirror).toHaveClass('whitespace-pre', 'overflow-hidden', 'text-ellipsis')
+    expect(mirror).not.toHaveClass('truncate')
+    expect(mirror.textContent).toBe(spaced)
+  })
+
+  it('draws a title that arrived with line breaks on one line in the closed view', () => {
+    // Other clients can write a title with line breaks; `whitespace-pre` would keep them and grow the mirror over the rows below.
+    render(<Harness initial={'First\nSecond'} />)
+    const mirror = titleBox().parentElement!.querySelector('span[aria-hidden="true"]')!
+    expect(mirror).toHaveClass('whitespace-pre')
+    expect(mirror.textContent).toBe('First Second')
+    expect(mirror.textContent).not.toMatch(/[\r\n]/)
+  })
+
   it('closes the title when a keyboard sends Done only as a line break', () => {
     render(<Harness />)
     const field = titleBox()

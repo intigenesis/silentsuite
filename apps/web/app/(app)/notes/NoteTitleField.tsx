@@ -134,8 +134,8 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
     // The row keeps its one-line height whatever the field does.
     <div className="relative h-7">
       {!open && value && (
-        <span aria-hidden="true" className={`pointer-events-none absolute inset-x-0 top-0 block truncate text-lg font-semibold leading-7 text-[rgb(var(--foreground))]${dim ? ' opacity-60' : ''}`}>
-          {value}
+        <span aria-hidden="true" className={`pointer-events-none absolute inset-x-0 top-0 block overflow-hidden text-ellipsis whitespace-pre text-lg font-semibold leading-7 text-[rgb(var(--foreground))]${dim ? ' opacity-60' : ''}`}>
+          {value.replace(LINE_BREAKS, ' ')}
         </span>
       )}
       <textarea
