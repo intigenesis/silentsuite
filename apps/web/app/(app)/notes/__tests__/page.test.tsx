@@ -1736,6 +1736,37 @@ describe('NotesPage', () => {
       expect(screen.getByTestId('note-save-state')).toHaveClass('min-w-min')
     })
 
+    it('lets the phone picker row wrap while Move or the report link is shown', async () => {
+      // jsdom lays nothing out: the classes are what a browser draws from, and the browser probe measures
+      // that Move (or the link) does not cover the picker at 320 px in German.
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan' })], [NOTEBOOK, { ...NOTEBOOK, id: 'nb-2', name: 'Second' }])
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const rowOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.flex-wrap')!
+      expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+      expect(rowOf()).toHaveClass('max-md:flex-nowrap')
+      // Move is shown once another notebook is chosen.
+      fireEvent.change(screen.getByRole('combobox', { name: 'Notebook' }), { target: { value: 'nb-2' } })
+      expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
+      expect(rowOf()).not.toHaveClass('max-md:flex-nowrap')
+      // Choosing the current notebook again hides Move and the row is as before.
+      fireEvent.change(screen.getByRole('combobox', { name: 'Notebook' }), { target: { value: NOTEBOOK.id } })
+      expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+      expect(rowOf()).toHaveClass('max-md:flex-nowrap')
+      // A failed save shows the report link in the row.
+      vi.useFakeTimers()
+      storeMock.noteState.updateNote.mockResolvedValue(false)
+      fireEvent.change(await noteBody(), { target: { value: 'draft' } })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(saveState()).toHaveTextContent('Not saved')
+      expect(saveState().parentElement!.querySelector('a')).not.toBeNull()
+      expect(rowOf()).not.toHaveClass('max-md:flex-nowrap')
+    })
+
     it('keeps Back focused when the closing view gives way to the editor', () => {
       onePane(true)
       loaded([note('n1', { title: 'Weekend plan' })])

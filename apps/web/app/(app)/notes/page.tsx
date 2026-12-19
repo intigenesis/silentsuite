@@ -891,6 +891,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // Text that could not be saved because the note's notebook left this account's list: the
   // editor is read-only, and Save as a copy puts the text in another notebook.
   const unsavedInGoneNotebook = notebookGone && saveState === 'failed'
+  const showsReportLink = saveState === 'failed' && !moveFailed && refusal === null && !notebookGone
   // A WebKit tab can delete the browser storage that holds this text after seven days of Safari use.
   const storageWarning = useWebKitStorageCap() && saveState === 'failed'
 
@@ -1002,8 +1003,9 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       )}
       {previewInBar && onePane?.previewHost && createPortal(previewButton, onePane.previewHost)}
       {actionsInBar && onePane?.previewHost && createPortal(actionsMenu ?? <span data-actions-off="" hidden />, onePane.previewHost)}
-      {/* Wraps when the column is narrow, so the buttons drop below the picker instead of overlapping it. */}
-      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${onePane?.pickerRow ?? ''}`}>
+      {/* Wraps when the column is narrow, so the buttons drop below the picker instead of overlapping it.
+          On a phone it stays on one line, unless Move or the report link is shown: then it wraps, as it does from md up. */}
+      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${pendingTarget !== null || showsReportLink ? '' : (onePane?.pickerRow ?? '')}`}>
         <div
           // The longer queued label goes under the picker when the row has no room beside it.
           className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 gap-y-1 ${saveState === 'queued' ? 'flex-wrap' : ''}`}
@@ -1060,7 +1062,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
             {moveFailed ? t('moveFailed') : saveState === 'queued' ? queuedLabel : saveState === 'clean' ? '' : t(SAVE_STATE_KEY[saveState])}
           </span>
           {/* A refused save (changed elsewhere, or its notebook is gone) has its own notice. */}
-          {saveState === 'failed' && !moveFailed && refusal === null && !notebookGone && (
+          {showsReportLink && (
             <ReportFailureLink code="note_save_failed" newTab />
           )}
           <span className="sr-only" aria-live="polite" aria-atomic="true" data-testid="note-save-announcement">
