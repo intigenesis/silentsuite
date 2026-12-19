@@ -112,6 +112,9 @@ const MORE_BODY = 'TYPED WHILE THE SERVER WAS DOWN 265, AND MORE AFTER A LISTING
 const PEER_BODY = 'ANOTHER DEVICE WROTE THIS 265'
 const AFTER_BODY = 'TYPED AFTER THE HELD EDIT WAS DISCARDED 265'
 const NEWER_BODY = 'TYPED IN ANOTHER TAB ON THE WAITING EDIT 265'
+const OTHER_TITLE = 'Another note 265'
+const OTHER_BODY = 'ANOTHER NOTE BODY R0 265'
+const OTHER_TYPED = 'TYPED IN ANOTHER NOTE WHILE THE SERVER WAS DOWN 265'
 const ONLINE_LABEL = 'Saved on this device. Waiting to sync.'
 const HELD_TEXT = messages.SharedSync.heldBaseChanged
 const RETRIES_TEXT = messages.SharedSync.heldRetryExhausted
@@ -239,24 +242,40 @@ describe('a note save that fails while the browser stays online', () => {
     harness.restore()
   })
 
-  async function openSavedNote({ withBanner = false, revisionKnown = true } = {}) {
+  async function openSavedNote({ withBanner = false, revisionKnown = true, secondNote = false } = {}) {
     const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
-    server.seed(collection, [item])
+    // A second saved note in the same notebook, listed but not opened.
+    let other: any = null
+    if (secondNote) {
+      other = await account.getCollectionManager().getItemManager(collection).create({ name: OTHER_TITLE, mtime: 1 }, OTHER_BODY)
+      other.encryptedItem.__markSaved()
+    }
+    server.seed(collection, other ? [item, other] : [item])
     installNoteAccount(account, collection, item)
+    if (other) {
+      useEtebaseStore.setState((state) => ({
+        itemCache: new Map([...state.itemCache, [other.uid, other]]),
+        itemTypeMap: new Map([...state.itemTypeMap, [other.uid, 'notes']]),
+        itemCollectionMap: new Map([...state.itemCollectionMap, [other.uid, collection.uid]]),
+      }) as any)
+    }
     useNotebookStore.setState({
       lists: [{ id: collection.uid, name: 'Notebook 265', color: '#fff', visible: true, accessLevel: 2 }],
       activeListId: 'all',
     } as any)
     const at = new Date(1000)
     useNoteStore.setState({
-      notes: [{ id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: revisionKnown ? item.etag : null }],
+      notes: [
+        { id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: revisionKnown ? item.etag : null },
+        ...(other ? [{ id: other.uid, uid: other.uid, title: OTHER_TITLE, content: OTHER_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: other.etag }] : []),
+      ],
     } as any)
     renderNotesPage({ withBanner })
     fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
     await settle()
     // The note is open before a case starts, also on a busy machine.
     await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(BASE_BODY), { timeout: 10_000 }))
-    return { account, collection, item }
+    return { account, collection, item, other }
   }
 
   /** As the sync handler does: lists the notebook from the server and hands the rows to the note store. */
@@ -622,39 +641,50 @@ describe('a note save that fails while the browser stays online', () => {
   })
 
   it('writes nothing after Discard in the banner: not when the server answers, not at a replay, not after a reload; the next automatic send writes only the next edit', async () => {
-    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    const { account, collection, item, other } = await openSavedNote({ withBanner: true, secondNote: true })
     await saveFailsOnline(item, { body: TYPED_BODY })
     // The server answers again, but every write gets a server error, so the sends hold the edit.
     server.offline = false
-    const transport = EtebaseRequest.default
-    EtebaseRequest.default = async (url: string, options: any) => {
-      const method = String(options?.method ?? 'get').toLowerCase()
-      const path = new URL(url).pathname.split('/').filter(Boolean).join('/')
-      if (method === 'post' && path.endsWith('item/transaction')) return respond(500, { detail: 'Server error' })
-      return transport(url, options)
-    }
+    const letWritesThrough = writesGetServerErrors()
     await syncNotes(collection)
     for (let n = 0; n < 4; n++) expect(await successfulPoll()).toBe(0)
     expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
-    const notice = ui().getByText(RETRIES_TEXT).closest('div')!.parentElement!
-    fireEvent.click(within(notice).getByRole('button', { name: 'Discard' }))
+    fireEvent.click(noticeButton(RETRIES_TEXT, 'Discard'))
     await settle()
     expect(await queuedEntries()).toEqual([])
 
-    // Writes go through from here on; none is made.
-    EtebaseRequest.default = transport
+    // Writes go through from here on. A save of the other note fails online, so this tab owes an
+    // automatic send again: the next poll writes that edit alone, never the discarded one.
+    letWritesThrough()
     const writes = server.transactions.length
+    server.offline = true
+    const outcome = await useEtebaseStore.getState().updateItem('notes', other.uid, OTHER_TYPED, {
+      meta: { name: OTHER_TITLE, mtime: 2000 },
+      persistEncryptedOfflineContent: true,
+      collectionUid: collection.uid,
+      sealIntent: 'note',
+      base: { title: OTHER_TITLE, content: OTHER_BODY, revision: other.etag },
+    } as any)
+    expect(outcome).toBe('queued')
+    expect(await queuedEntries()).toEqual([`sealed-update:${other.uid}`])
+    server.offline = false
+    expect(await successfulPoll()).toBe(1)
+    expect(server.transactions.slice(writes).map((transaction) => transaction.items.map((sent: any) => sent.uid))).toEqual([[other.uid]])
+    expect(await serverText(account, collection, other.uid)).toBe(OTHER_TYPED)
+    expect(await queuedEntries()).toEqual([])
+
+    // None is made for the discarded edit.
     await syncNotes(collection)
     expect(await successfulPoll()).toBe(0)
     expect(await replayWholeQueue()).toBe(0)
     await syncNotes(collection)
-    expect(server.transactions.length).toBe(writes)
+    expect(server.transactions.length).toBe(writes + 1)
     expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
     expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
 
     expect(await reload(item.uid)).toBe(0)
     expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
-    expect(server.transactions.length).toBe(writes)
+    expect(server.transactions.length).toBe(writes + 1)
     expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
     expect(await queuedEntries()).toEqual([])
 
@@ -662,7 +692,7 @@ describe('a note save that fails while the browser stays online', () => {
     await saveFailsOnline(item, { body: AFTER_BODY })
     server.offline = false
     expect(await successfulPoll()).toBe(1)
-    expect(server.transactions.length).toBe(writes + 1)
+    expect(server.transactions.length).toBe(writes + 2)
     expect(await serverText(account, collection, item.uid)).toBe(AFTER_BODY)
     expect(await queuedEntries()).toEqual([])
   })
