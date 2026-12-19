@@ -444,6 +444,39 @@ describe('a note save that fails while the browser stays online', () => {
     expect(shown()).toEqual({ title: BASE_TITLE, body: PEER_BODY, label: '' })
   })
 
+  it('keeps the typed text when the automatic send holds the edit because the note changed elsewhere after a listing of the row it was typed on, until the newer version is listed', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+
+    // A listing of the row the edit was typed on comes while the edit waits; its send loses its connection.
+    server.offline = false
+    const letWritesThrough = writesFailOnNetwork()
+    const rows = await syncNotes(collection)
+    expect(rows.find((row) => row.id === item.uid)).toMatchObject({ revision: item.etag, content: BASE_BODY })
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    // Another device then writes a newer version, which this tab has not listed.
+    letWritesThrough()
+    const peerItem = item._clone()
+    await peerItem.setContent(PEER_BODY)
+    await account.getCollectionManager().getItemManager(collection).transaction([peerItem])
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+    // The next automatic send holds the edit: it was typed on an older version.
+    expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
+    expect(ui().getByText(HELD_TEXT)).toBeTruthy()
+    // The listing it was kept over is as old as the row it was typed on: the editor keeps the text.
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: '' })
+
+    // The next listing reads the newer version, and the editor shows it.
+    const newer = await syncNotes(collection)
+    expect(newer.find((row) => row.id === item.uid)).toMatchObject({ content: PEER_BODY })
+    expect(newer.find((row) => row.id === item.uid)?.revision).not.toBe(item.etag)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: PEER_BODY, label: '' })
+    expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+  })
+
   it('sends the waiting edit once a listing shows the server answers, with no Sync now and no reload, and then says Saved', async () => {
     const { account, collection, item } = await openSavedNote()
     await saveFailsOnline(item, { title: TYPED_TITLE, body: TYPED_BODY })

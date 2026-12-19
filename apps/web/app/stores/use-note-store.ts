@@ -386,18 +386,18 @@ function saveRunsOver(record: StoredNote): boolean {
  * count, and the next listing replaces them. A held or replaced edit is not what the server has,
  * so the server's copy as this page last had it takes its place at once (showServerCopy): no
  * later listing may come. An edit held because the note changed elsewhere (or for another reason
- * than failed sends) gets only a listed row: the row it was typed on is older than the server's,
- * and the change the server has comes with the next listing. While a save of this page runs
- * over the record, a held or replaced edit changes nothing yet: that save either joins the
- * queued edit and takes the watch over, or its rollback shows the record again and asks the
- * watch again. Nor does a held edit while this page has text of the note it has not saved
- * (typing in its editor, or text held after a failed save, hasUnsavedNoteText): that text was
- * typed on the record's, so its save joins the held edit and must start from the record, not
- * from a server copy shown meanwhile, or a listing of the row it was typed on would replace
- * it. A save that joins the edit takes the watch over; otherwise the watch checks again when
- * that save ends (its rollback) and whenever that text changes (unsavedNoteTextChanged), and
- * goes on once none is left. A replaced edit holds other text, which this page's text cannot
- * join: its saves are refused, so the server's copy shows at once.
+ * than failed sends) stays shown until the next listing: the row it was typed on, and a listing
+ * of that row kept out while the edit waited, are older than the server's copy, which comes with
+ * the next listing. While a save of this page runs over the record, a held or replaced edit
+ * changes nothing yet: that save either joins the queued edit and takes the watch over, or its
+ * rollback shows the record again and asks the watch again. Nor does a held edit while this page
+ * has text of the note it has not saved (typing in its editor, or text held after a failed save,
+ * hasUnsavedNoteText): that text was typed on the record's, so its save joins the held edit and
+ * must start from the record, not from a server copy shown meanwhile, or a listing of the row it
+ * was typed on would replace it. A save that joins the edit takes the watch over; otherwise the
+ * watch checks again when that save ends (its rollback) and whenever that text changes
+ * (unsavedNoteTextChanged), and goes on once none is left. A replaced edit holds other text,
+ * which this page's text cannot join: its saves are refused, so the server's copy shows at once.
  * A queue that cannot be read changes nothing.
  * Checks on each queue change in this tab, when the tab is shown again (another tab may have
  * changed the queue), and whenever a listing keeps the record. One watch per note: a newer
@@ -429,7 +429,7 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
         if (edit === 'none' || ((edit === 'held' || edit === 'held-changed' || edit === 'replaced') && !saveRunsOver(record) && !waitsForText)) {
           if (isCurrentAccountEpoch(accountEpoch)) {
             for (let typed: StoredNote | undefined = record; typed; typed = optimisticNoteRecords.get(typed)) queuedNoteRecords.delete(typed)
-            if (edit !== 'none') showServerCopy(record, edit !== 'held-changed')
+            if (edit === 'held' || edit === 'replaced') showServerCopy(record)
           }
           return stop()
         }
@@ -481,13 +481,12 @@ export function _queuedNoteWatchCountForTests(): number {
 /**
  * Shows the server's copy as this page last had it in place of a record that no longer counts
  * as queued, while the store still shows that record: the listed row the record was kept over,
- * or, when no listing came and `baseRow` is set, the row the first of its saves started from
- * (what their rollbacks restore). Without `baseRow` (the server may have a newer copy than that
- * row, as when the note changed elsewhere) only a listed row replaces the record, and the next
- * listing replaces it otherwise. A listed row is not shown over a row of this page's own write
- * that the server accepted.
+ * or, when no listing came, the row the first of its saves started from (what their rollbacks
+ * restore). Only after failed sends or another tab's replacement: when the note changed
+ * elsewhere the server has a newer copy than both, and the next listing brings it. A listed row
+ * is not shown over a row of this page's own write that the server accepted.
  */
-function showServerCopy(record: StoredNote, baseRow: boolean): void {
+function showServerCopy(record: StoredNote): void {
   if (!androidDomainVisible('notes')) return
   const shown = useNoteStore.getState().notes.find((note) => note.id === record.id)
   if (shown !== record) return
@@ -497,7 +496,7 @@ function showServerCopy(record: StoredNote, baseRow: boolean): void {
   if (listed && (readBeforeOwnWrite(listed, shown) || listedBeforeQueuedSave(listed, shown))) return
   // Not through the checks of a listed row: the first save's row has no known revision when its
   // base revision was unknown, and readBeforeOwnWrite refuses any such row over a record.
-  const row = listed ?? (baseRow ? rowBeforeRunningSaves(record) : record)
+  const row = listed ?? rowBeforeRunningSaves(record)
   if (row === record) return
   useNoteStore.setState((state) => ({ notes: state.notes.map((note) => (note === record ? row : note)) }))
 }

@@ -194,16 +194,32 @@ describe('the note store and a listing of the note a queued save was typed on', 
     expect(storedNote(item.uid)).toBe(again)
   })
 
-  it.each(['retry-exhausted', 'unreadable'] as const)('shows the listed row once replay holds the edit (%s)', async (held) => {
+  it('shows the listed row once replay holds the edit after failed sends', async () => {
     const { collection, item, queued } = await queueTitleEdit()
     const listed = rowOf(collection, item)
     useNoteStore.getState().syncFromRemote([listed])
 
     const record = await queuedRecord(item)
-    expect(await casStub(record.id, record.rev!, { held }, queueGuard())).toBe(true)
+    expect(await casStub(record.id, record.rev!, { held: 'retry-exhausted' }, queueGuard())).toBe(true)
 
     await vi.waitFor(() => expect(storedNote(item.uid)).toBe(listed))
     expect(isQueuedNoteRecord(queued)).toBe(false)
+  })
+
+  it('keeps the record, not the listed row it was kept over, once replay holds the edit for another reason, and takes the next listing', async () => {
+    const { collection, item, queued } = await queueTitleEdit()
+    useNoteStore.getState().syncFromRemote([rowOf(collection, item)])
+    expect(storedNote(item.uid)).toBe(queued)
+
+    const record = await queuedRecord(item)
+    expect(await casStub(record.id, record.rev!, { held: 'unreadable' }, queueGuard())).toBe(true)
+
+    // That listing is as old as the row the edit was typed on; the server may have a newer copy.
+    await vi.waitFor(() => expect(isQueuedNoteRecord(queued)).toBe(false))
+    expect(storedNote(item.uid)).toBe(queued)
+    const next = rowOf(collection, item, { content: OTHER_BODY, revision: 'other-device-revision' })
+    useNoteStore.getState().syncFromRemote([next])
+    expect(storedNote(item.uid)).toBe(next)
   })
 
   it('checks the queue again at a listing, as another tab may have discarded the edit', async () => {
