@@ -68,6 +68,23 @@ export function NoteActionsMenu({ actions, label, disabled, buttonRef, className
     return () => document.removeEventListener('mousedown', onMouseDown)
   }, [open])
 
+  // The page can remove the focused item while the menu is open (Delete note leaves when the
+  // notebook turns read-only), and focus then falls to the page, so arrows and Escape reach nothing.
+  // Focus goes to the first item that is left, or the button when none is, which closes the menu.
+  useEffect(() => {
+    if (!open) return
+    const active = document.activeElement
+    // Focus is on a control (in the menu, or elsewhere after the user moved on): nothing was lost.
+    if (active && active !== document.body) return
+    const items = itemRefs.current.filter(Boolean) as HTMLElement[]
+    if (items.length > 0) {
+      items[0]?.focus()
+    } else {
+      setOpen(false)
+      ownButton.current?.focus()
+    }
+  }, [open, actions])
+
   // A move or copy that starts while the menu is open closes it, so a choice cannot land mid-move.
   useEffect(() => {
     if (disabled) setOpen(false)

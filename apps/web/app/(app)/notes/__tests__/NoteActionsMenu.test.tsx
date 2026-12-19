@@ -181,4 +181,56 @@ describe('NoteActionsMenu', () => {
     const { button, buttonRef } = setup([link()])
     expect(buttonRef.current).toBe(button)
   })
+
+  it('keeps focus in the open menu when the focused item leaves', () => {
+    const view = (actions: NoteAction[]) => (
+      <div>
+        <NoteActionsMenu actions={actions} label="Note actions" disabled={false} buttonRef={createRef<HTMLButtonElement>()} />
+        <button type="button">After</button>
+      </div>
+    )
+    const { rerender } = render(view([link(), del()]))
+    const button = screen.getByRole('button', { name: 'Note actions' })
+    button.focus()
+    fireEvent.keyDown(button, { key: 'ArrowUp' })
+    expect(screen.getByRole('menuitem', { name: 'Delete note…' })).toHaveFocus()
+    // The note's notebook became read-only: the page passes no onDelete, so Delete note leaves while it has focus.
+    rerender(view([link()]))
+    expect(screen.getByRole('menuitem', { name: 'Link contacts…' })).toHaveFocus()
+    // Arrow keys and Escape still reach the menu.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowDown' })
+    expect(screen.getByRole('menuitem', { name: 'Link contacts…' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveFocus()
+  })
+
+  it('closes the open menu and focuses the button when the last item leaves', () => {
+    const view = (actions: NoteAction[]) => (
+      <NoteActionsMenu actions={actions} label="Note actions" disabled={false} buttonRef={createRef<HTMLButtonElement>()} />
+    )
+    const { rerender } = render(view([del()]))
+    const button = screen.getByRole('button', { name: 'Note actions' })
+    button.focus()
+    fireEvent.keyDown(button, { key: 'ArrowDown' })
+    expect(screen.getByRole('menuitem', { name: 'Delete note…' })).toHaveFocus()
+    rerender(view([]))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveFocus()
+  })
+
+  it('leaves focus alone when the actions change while it is outside the menu', () => {
+    const view = (actions: NoteAction[]) => (
+      <div>
+        <NoteActionsMenu actions={actions} label="Note actions" disabled={false} buttonRef={createRef<HTMLButtonElement>()} />
+        <button type="button">After</button>
+      </div>
+    )
+    const { rerender } = render(view([link(), del()]))
+    fireEvent.click(screen.getByRole('button', { name: 'Note actions' }))
+    const after = screen.getByRole('button', { name: 'After' })
+    after.focus()
+    rerender(view([link()]))
+    expect(after).toHaveFocus()
+  })
 })
