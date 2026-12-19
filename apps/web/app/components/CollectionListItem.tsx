@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { MoreHorizontal, Palette, Pencil, Plus, Star, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, useId } from 'react'
+import { Eye, EyeOff, ListMinus, ListPlus, MoreHorizontal, Palette, Pencil, Plus, Star, Trash2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
 interface CollectionListItemProps {
@@ -32,12 +32,29 @@ interface CollectionListItemProps {
    * Calendar, Contacts and Tasks, whose rows keep their width.
    */
   newItem?: { label: string; disabled: boolean; onClick: () => void } | null
+  /**
+   * Notes only: the name narrows the list to this collection instead of hiding it. A click or
+   * Enter calls onSelect(false), with Ctrl or Cmd onSelect(true) to add or remove it. The color
+   * square still hides and shows. Absent for Calendar, Contacts and Tasks, whose rows stay as
+   * they were.
+   */
+  selection?: {
+    selected: boolean
+    onSelect: (additive: boolean) => void
+    addLabel: string
+    removeLabel: string
+    hideLabel: string
+    showLabel: string
+  }
   onToggleVisibility: () => void
   onRename: (name: string) => void
   onSetDefault: () => void
   onColorChange: (color: string) => void
   onDelete: () => void
 }
+
+/** The longest gap between two clicks that still count as one double-click on a name. */
+const DOUBLE_CLICK_MS = 600
 
 export function CollectionListItem({
   name,
@@ -54,6 +71,7 @@ export function CollectionListItem({
   countLabel,
   renameInputClassName,
   newItem,
+  selection,
   onToggleVisibility,
   onRename,
   onSetDefault,
@@ -66,10 +84,13 @@ export function CollectionListItem({
   const [isRenaming, setIsRenaming] = useState(false)
   const [draftName, setDraftName] = useState(name)
   const rowRef = useRef<HTMLDivElement>(null)
+  const lastPlainClickAt = useRef(0)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const colorInputRef = useRef<HTMLInputElement>(null)
+  // Set when Enter or Escape ends a rename, so focus goes to the actions button once the field is gone.
+  const restoreFocusAfterRename = useRef(false)
 
   useEffect(() => {
     if (!isRenaming) setDraftName(name)
@@ -79,6 +100,11 @@ export function CollectionListItem({
     if (isRenaming) {
       nameInputRef.current?.focus()
       nameInputRef.current?.select()
+    } else if (restoreFocusAfterRename.current) {
+      // The field unmounted with focus, which would drop to the page. Focusing after the unmount, not
+      // in the key handler, keeps the field's blur from running finishRename a second time.
+      restoreFocusAfterRename.current = false
+      menuButtonRef.current?.focus()
     }
   }, [isRenaming])
 
@@ -151,6 +177,15 @@ export function CollectionListItem({
     buttons[nextIndex]?.focus()
   }, [])
 
+  const selected = selection?.selected === true
+  const hiddenHintId = useId()
+  // From the menu: run it, close, and give focus back to the button that opened it.
+  const chooseMenuItem = (action: () => void) => {
+    menuButtonRef.current?.focus()
+    setMenuOpen(false)
+    action()
+  }
+
   return (
     <div
       ref={rowRef}
@@ -161,11 +196,18 @@ export function CollectionListItem({
         const next = event.relatedTarget
         if (menuOpen && next instanceof Node && !rowRef.current?.contains(next)) setMenuOpen(false)
       }}
-      className="relative flex items-center gap-2 rounded px-1 py-1 hover:bg-[rgb(var(--background))] transition-colors"
+      // The bar marks a selected row by more than its tint.
+      className={`relative flex items-center gap-2 rounded px-1 py-1 transition-colors ${
+        selected
+          ? "bg-[rgb(var(--primary))]/10 border-l-[3px] border-[rgb(var(--primary-text))] pl-px"
+          : 'hover:bg-[rgb(var(--background))]'
+      }`}
     >
       <button
         type="button"
         onClick={onToggleVisibility}
+        // With a selection the name is the row's Tab stop; the menu hides and shows by keyboard.
+        tabIndex={selection ? -1 : undefined}
         className="flex h-5 w-5 shrink-0 items-center justify-center rounded max-md:min-h-[44px] max-md:min-w-[44px] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
         aria-label={visible ? t('hide', { name }) : t('show', { name })}
       >
@@ -187,8 +229,17 @@ export function CollectionListItem({
             onChange={(event) => setDraftName(event.target.value)}
             onBlur={finishRename}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') finishRename()
-              if (event.key === 'Escape') cancelRename()
+              if (event.key === 'Enter') {
+                // Chromium and Firefox send the Enter keypress to whatever holds focus once keydown is
+                // done, so without this it would press the actions button the focus just moved to.
+                event.preventDefault()
+                restoreFocusAfterRename.current = true
+                finishRename()
+              }
+              if (event.key === 'Escape') {
+                restoreFocusAfterRename.current = true
+                cancelRename()
+              }
             }}
             aria-label={t('renameNamed', { name })}
             className={`w-full rounded bg-transparent text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
@@ -196,17 +247,43 @@ export function CollectionListItem({
             }`}
           />
         ) : (
-          // Out of the Tab order: the swatch before it does the same and names the action, so
-          // the toggle is one Tab stop, not two. A pointer click on the name still works.
+          // Without a selection, out of the Tab order: the swatch before it does the same and
+          // names the action, so the toggle is one Tab stop, not two. A pointer click on the name
+          // still works.
           <button
             type="button"
-            onClick={onToggleVisibility}
-            tabIndex={-1}
-            className="block w-full min-w-0 text-left focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
+            onClick={selection ? (event) => {
+              const additive = event.ctrlKey || event.metaKey
+              // The second click of a double-click on this name repeats a plain choice, which on the
+              // only selected name would clear it again. A keyboard press has detail 0, and a tap on
+              // the next row is not a second click of this one.
+              const now = Date.now()
+              const repeated = !additive && event.detail > 1 && now - lastPlainClickAt.current < DOUBLE_CLICK_MS
+              if (!additive) lastPlainClickAt.current = now
+              if (repeated) return
+              selection.onSelect(additive)
+            } : onToggleVisibility}
+            onKeyDown={selection ? (event) => {
+              // Browsers do not agree on the modifiers of the click Enter makes, so take the key.
+              if (event.key !== 'Enter') return
+              // A held key must not choose over and over: the browser repeats the click of a plain Enter.
+              if (event.repeat) event.preventDefault()
+              if (!(event.ctrlKey || event.metaKey)) return
+              event.preventDefault()
+              if (!event.repeat) selection.onSelect(true)
+            } : undefined}
+            tabIndex={selection ? undefined : -1}
+            aria-pressed={selection ? selected : undefined}
+            // The square is out of the Tab order, so a hidden one also says "Show" on its name.
+            aria-describedby={selection && !visible ? hiddenHintId : undefined}
+            className={`block w-full min-w-0 text-left focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
+              selection ? ' rounded max-md:flex max-md:min-h-[44px] max-md:items-center' : ''
+            }`}
           >
-            <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className={`flex min-w-0 items-baseline gap-1.5${selection ? ' w-full' : ''}`}>
               <span className={`truncate text-xs ${
-                visible ? 'text-[rgb(var(--foreground))]' : 'text-[rgb(var(--muted))]'
+                selected ? 'font-medium text-[rgb(var(--primary-text))]'
+                  : visible ? 'text-[rgb(var(--foreground))]' : 'text-[rgb(var(--muted))]'
               }`}>
                 {name}
               </span>
@@ -219,12 +296,24 @@ export function CollectionListItem({
             </span>
           </button>
         )}
+        {selection && !visible && <span id={hiddenHintId} hidden>{t('show', { name })}</span>}
       </div>
 
-      <div className={`flex ${newItem === undefined ? 'w-10' : 'w-14'} shrink-0 items-center justify-end gap-0.5 max-md:w-auto`}>
+      {/*
+        Fixed width, so the names have the same room on every row but the default one. From md up the
+        two 24 px buttons and their 4 px gap take 52 px, which the 56 px box holds; the default star needs
+        16 px more, so only that row gets the wider box and its name truncates 16 px sooner. A row with no New
+        note button (read-only), and Calendar, Contacts and Tasks, have one button: star, gap and button make
+        40 px.
+      */}
+      <div
+        className={`flex ${
+          newItem === undefined ? 'w-10' : isDefault && newItem ? 'w-14 md:w-[4.5rem]' : 'w-14'
+        } shrink-0 items-center justify-end gap-0.5 md:gap-1 max-md:w-auto`}
+      >
         {isDefault && (
           <Star
-            className="h-3 w-3 fill-current text-amber-500"
+            className="h-3 w-3 fill-current text-amber-800 dark:text-amber-400"
             aria-label={defaultLabel}
           />
         )}
@@ -236,7 +325,7 @@ export function CollectionListItem({
               newItem.onClick()
             }}
             disabled={newItem.disabled}
-            className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[rgb(var(--muted))]"
+            className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[rgb(var(--muted))]"
             aria-label={newItem.label}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -246,7 +335,12 @@ export function CollectionListItem({
           ref={menuButtonRef}
           type="button"
           onClick={() => setMenuOpen((open) => !open)}
-          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
+          onKeyDown={(event) => {
+            // A held Enter that ended a rename keeps repeating into this button, which would open the
+            // menu and then pick its first item. Only the first keydown of a press may activate it.
+            if (event.key === 'Enter' && event.repeat) event.preventDefault()
+          }}
+          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={t('openActions', { name })}
@@ -271,6 +365,32 @@ export function CollectionListItem({
             <Pencil className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
             {t('rename')}
           </button>
+          {selection && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => chooseMenuItem(() => selection.onSelect(true))}
+                className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
+              >
+                {selected
+                  ? <ListMinus className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
+                  : <ListPlus className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />}
+                {selected ? selection.removeLabel : selection.addLabel}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => chooseMenuItem(onToggleVisibility)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
+              >
+                {visible
+                  ? <EyeOff className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
+                  : <Eye className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />}
+                {visible ? selection.hideLabel : selection.showLabel}
+              </button>
+            </>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -282,7 +402,7 @@ export function CollectionListItem({
             disabled={isDefault}
             className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))] disabled:cursor-default disabled:text-[rgb(var(--muted))]"
           >
-            <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-500' : 'text-[rgb(var(--muted))]'}`} />
+            <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`} />
             {isDefault ? defaultLabel : t('setDefault')}
           </button>
           <button

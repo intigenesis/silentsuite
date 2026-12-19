@@ -2,6 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NotesPage from '../page'
+import { NotebookListPanel } from '@/app/components/NotebookListPanel'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import type { Note } from '@silentsuite/core'
 import type { Notebook } from '@/app/stores/use-notebook-store'
@@ -48,6 +49,10 @@ const storeMock = vi.hoisted(() => ({
   notebookState: {
     lists: [] as Notebook[],
     activeListId: 'all',
+    narrowedListIds: [] as string[],
+    toggleNarrowed: () => {},
+    addToNarrowing: () => {},
+    clearNarrowing: () => {},
   },
   syncState: { isOnline: true },
   authState: { canWrite: vi.fn(() => true) },
@@ -75,7 +80,8 @@ vi.mock('@/app/stores/use-note-store', () => ({
 
 vi.mock('@/app/stores/use-notebook-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/stores/use-notebook-store')>()),
-  useNotebookStore: (selector: (state: typeof storeMock.notebookState) => unknown) => selector(storeMock.notebookState),
+  // The notebook panel reads the whole state, the page one field at a time.
+  useNotebookStore: (selector: (state: typeof storeMock.notebookState) => unknown = (state) => state) => selector(storeMock.notebookState),
 }))
 
 vi.mock('@/app/stores/use-sync-store', () => ({
@@ -161,6 +167,7 @@ beforeEach(() => {
   storeMock.noteState.notes = []
   storeMock.notebookState.lists = []
   storeMock.notebookState.activeListId = 'all'
+  storeMock.notebookState.narrowedListIds = []
   storeMock.noteState.createNote.mockReset()
   storeMock.noteState.updateNote.mockReset().mockResolvedValue(true)
   storeMock.noteState.deleteNote.mockReset().mockResolvedValue(true)
@@ -185,19 +192,19 @@ describe('Notes focus indicators', () => {
     expect(row(/Alpha/).className).toContain('focus-visible:-outline-offset-2')
   })
 
-  it('fills a selected notebook chip with the strong primary token instead of the notebook color', () => {
+  it('marks a selected notebook row and the label with theme tokens instead of the notebook color', () => {
     loaded([note('n1', { title: 'Alpha' })], [PERSONAL, WORK])
-    renderWithIntl(<NotesPage />)
-    const chips = screen.getByRole('group', { name: 'Show notes from' })
-    fireEvent.click(within(chips).getByRole('button', { name: 'Work' }))
-    const selected = within(chips).getByRole('button', { name: 'Work' })
+    storeMock.notebookState.narrowedListIds = [WORK.id]
+    renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
+    const selected = screen.getByRole('button', { name: WORK.name })
     expect(selected).toHaveAttribute('aria-pressed', 'true')
-    expect(selected.className).toContain('bg-[rgb(var(--primary-strong))]')
-    expect(selected.style.backgroundColor).toBe('')
-    const all = within(chips).getByRole('button', { name: 'All' })
-    fireEvent.click(all)
-    expect(all.className).toContain('bg-[rgb(var(--primary-strong))]')
-    expect(all.style.backgroundColor).toBe('')
+    const marked = [selected.closest<HTMLElement>('.relative')!, screen.getByRole('group', { name: 'Show notes from' })]
+    for (const element of marked) {
+      expect(element.className).toContain('bg-[rgb(var(--primary))]/10')
+      expect(element.style.backgroundColor).toBe('')
+    }
+    expect(within(selected).getByText(WORK.name).className).toContain('text-[rgb(var(--primary-text))]')
+    expect(screen.getByRole('button', { name: 'All notebooks' })).toHaveAttribute('aria-pressed', 'false')
   })
 })
 

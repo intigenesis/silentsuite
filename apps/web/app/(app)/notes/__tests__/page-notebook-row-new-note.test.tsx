@@ -215,18 +215,17 @@ describe('a notebook row "+" on the Notes page', () => {
     expect(storeMock.noteState.deleteNote).not.toHaveBeenCalled()
   })
 
-  it('leaves the default notebook and the narrowed list as they were', async () => {
+  it('leaves the default notebook as it was, and adds the row\'s notebook to a narrowed list', async () => {
     renderApp()
-    const chips = () => within(screen.getByRole('group', { name: 'Show notes from' }))
-    fireEvent.click(chips().getByRole('button', { name: 'Personal' }))
-    expect(chips().getByRole('button', { name: 'Personal' })).toHaveAttribute('aria-pressed', 'true')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Personal' })) })
+    expect(useNotebookStore.getState().narrowedListIds).toEqual(['personal'])
 
     await act(async () => { fireEvent.click(rowButton('Work')) })
 
     expect(title()).toHaveValue('Untitled')
-    expect(chips().getByRole('button', { name: 'Personal' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useNotebookStore.getState().narrowedListIds).toEqual(['personal', 'work'])
     expect(useNotebookStore.getState().activeListId).toBe('personal')
-    // New note still goes to the narrowed notebook, not to the one the "+" wrote into.
+    // The default is in the selection, so New note still goes there.
     expect(newNoteButton()).toHaveAccessibleDescription('in Personal')
   })
 
