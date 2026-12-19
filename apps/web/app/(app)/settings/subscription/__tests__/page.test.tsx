@@ -176,6 +176,23 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     }
   })
 
+  it('labels referral Premium on an account without a subscription as Premium', async () => {
+    seedAccount(ACCOUNT_A)
+    mockSubscription({
+      status: 'none', hostedPlan: 'premium', plan: 'free', planLabel: 'Free', renewalDate: null,
+      billingDate: { kind: 'access_until', at: '2027-02-01T00:00:00.000Z' },
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
+    })
+    try {
+      render(<SubscriptionPage />)
+      expect(await screen.findByText('Premium')).toBeInTheDocument()
+      expect(screen.queryByText('No Subscription')).not.toBeInTheDocument()
+    } finally {
+      cleanup()
+      seedAccount(null)
+    }
+  })
+
   it('shows choose payment for active no-card trials without making cancel the only action', async () => {
     mockSubscription({
       status: 'trialing',

@@ -154,7 +154,8 @@ describe('Planning view', () => {
 
     const show = await within(panel).findByRole('button', { name: 'Show scheduled tasks' })
     expect(within(panel).getByRole('status')).toHaveTextContent(`Added ${AT} to Personal. Task still open.`)
-    expect(show).toHaveFocus()
+    // The save settles outside act(), so React may run the focus effect after findByRole returns.
+    await waitFor(() => expect(show).toHaveFocus())
     expect(useToastStore.getState().toasts).toEqual([])
 
     fireEvent.click(show)

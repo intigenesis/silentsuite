@@ -56,8 +56,8 @@ export function ReferralSettings({ account, epoch }: { account: string; epoch: n
   const code = summary.code
   return <section aria-labelledby="referrals-title" className="space-y-3 rounded-xl border border-[rgb(var(--border))] p-4">
     <h2 id="referrals-title" className="font-semibold">Invite a friend</h2>
-    <p className="text-sm">A new customer who signs up with your code gets 30 extra days after their first annual payment.
-      You can earn 30 days per referral, up to {summary.cap} times in a rolling year. Your reward stays pending for at least 30 days while refund and dispute checks are completed.</p>
+    <p className="text-sm">A friend who signs up with your code gets 30 extra days when they first pay for Premium.
+      You get 30 days of Premium for each one, 30 days after they pay.</p>
     <p className="text-sm">{summary.pendingCount} pending · {summary.earnedCount} earned</p>
     {summary.eligible && (code ? <>
       <p className="text-sm">Your invitation code <code className="select-all">{code}</code></p>

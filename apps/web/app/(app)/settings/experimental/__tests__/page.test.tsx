@@ -11,6 +11,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import type { AppLocale } from '@/i18n/locale'
 
 
 const calls = vi.hoisted(() => ({
@@ -36,8 +37,8 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
   })) }
 })
 
-function renderSettings() {
-  return renderWithIntl(<><ExperimentalSettingsPage /><BottomNav /></>)
+function renderSettings(locale: AppLocale = 'en') {
+  return renderWithIntl(<><ExperimentalSettingsPage /><BottomNav /></>, { locale })
 }
 
 beforeEach(() => {
@@ -125,6 +126,16 @@ describe('Experimental Notes opt-in', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     expect(calls.create).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[AppLocale, string, string]>([
+    ['de', 'Notizen aktivieren', 'Persönliche Notizen'],
+    ['it', 'Attiva Note', 'Note personali'],
+  ])('creates the first notebook in %s with the translated name', async (locale, label, name) => {
+    renderSettings(locale)
+    fireEvent.click(screen.getByRole('switch', { name: label }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: label })).toBeChecked())
+    expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', name, '#f59e0b')
   })
 
   it('reuses existing notebooks even for a read-only account', async () => {

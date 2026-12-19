@@ -749,6 +749,8 @@ export default function SubscriptionPage() {
   const trialEnded = data.status === 'trialing'
     && (capabilities.trialExpired || (!data.trial.active && trialEndsAtMs <= Date.now()))
   const isCancelled = data.status === 'cancelled' || data.status === 'expired'
+  // Premium earned through referrals on an account without a subscription of its own.
+  const referralPremium = data.hostedPlan === 'premium' && data.status === 'none'
   // Billing dates an active plan that won't renew as "Access until": prepaid access
   // (Bitcoin) with no recurring subscription, so Billing refuses a cancellation.
   const prepaidAccess = data.status === 'active' && !data.cancelAtPeriodEnd
@@ -784,9 +786,9 @@ export default function SubscriptionPage() {
           <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">Subscription</h2>
           {!notice && (
             <span
-              className={`rounded-full px-2 py-0.5 text-xs font-medium ${free ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
+              className={`rounded-full px-2 py-0.5 text-xs font-medium ${free || referralPremium ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
             >
-              {free ? 'Free' : trialEnded ? 'Trial ended' : STATUS_LABELS[data.status] ?? data.status}
+              {free ? 'Free' : referralPremium ? 'Premium' : trialEnded ? 'Trial ended' : STATUS_LABELS[data.status] ?? data.status}
             </span>
           )}
         </div>

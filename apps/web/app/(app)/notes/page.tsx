@@ -61,6 +61,9 @@ import { NotesEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import type { RefusedInput } from './MarkdownEditor'
 import { NewNoteButton } from './NewNoteButton'
+import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel'
+import { NotebookFilterPicker } from './NotebookFilterPicker'
+import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
 import { useWebKitStorageCap } from './webkit-storage'
 
 // The editor runs in the browser only. CodeMirror reads document.documentElement at load,
@@ -218,38 +221,6 @@ function formatNoteDate(date: Date, dateFormat: DateFormat, timeFormat: TimeForm
   }
   const sameYear = date.getFullYear() === now.getFullYear()
   return formatDate(date, dateFormat, sameYear ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' }, locale)
-}
-
-function NotebookChip({ label, color, selected, onClick }: {
-  label: string
-  /** Absent for the "All" chip. */
-  color?: string
-  selected: boolean
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={selected}
-      title={color ? label : undefined}
-      className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
-        selected
-          ? 'border-transparent bg-[rgb(var(--primary-strong))] text-white'
-          : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'
-      }`}
-    >
-      {color && (
-        <span
-          className="h-2 w-2 shrink-0 rounded-full"
-          style={{ backgroundColor: selected ? 'rgba(255, 255, 255, 0.85)' : color }}
-          aria-hidden="true"
-        />
-      )}
-      {/* Keep All beside one long name. Several chips can still scroll, and touch users need to see the full name. */}
-      <span className="max-w-[12rem] truncate [@media(any-pointer:coarse)]:whitespace-normal [@media(any-pointer:coarse)]:[overflow-wrap:anywhere]">{label}</span>
-    </button>
-  )
 }
 
 // memo: the page re-renders on every selection, focus and editor change, and without it each of those
@@ -1196,8 +1167,23 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  // 'all', or the id of the one notebook the list is narrowed to.
-  const [notebookFilter, setNotebookFilter] = useState('all')
+  // The notebooks the list is narrowed to, chosen in the sidebar or the phone picker; empty is all.
+  const narrowedListIds = useNotebookStore((s) => s.narrowedListIds)
+  const toggleNarrowed = useNotebookStore((s) => s.toggleNarrowed)
+  const addToNarrowing = useNotebookStore((s) => s.addToNarrowing)
+  const clearNarrowing = useNotebookStore((s) => s.clearNarrowing)
+  // A selection lasts for this visit to Notes.
+  // The selection lives in the store, which outlives this page. A create that finishes after the
+  // visit ended must not add to a later visit's selection.
+  const inThisVisit = useRef(true)
+  useEffect(() => {
+    inThisVisit.current = true
+    return () => {
+      inThisVisit.current = false
+      clearNarrowing()
+    }
+  }, [clearNarrowing])
+  const [filterPickerOpen, setFilterPickerOpen] = useState(false)
 
   // Hidden notebooks filter the list, newest edits first.
   const visibleNotes = useMemo(() => {
@@ -1207,25 +1193,30 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       .sort((a, b) => (b.updated_at.getTime() || 0) - (a.updated_at.getTime() || 0))
   }, [notes, notebooks])
 
-  // The order the chips and both notebook pickers list them in.
+  // The order the sidebar and every notebook picker list them in.
   const orderedNotebooks = useMemo(() => sortNotebooksForDisplay(notebooks, activeListId), [notebooks, activeListId])
   const visibleNotebooks = useMemo(() => orderedNotebooks.filter((notebook) => notebook.visible), [orderedNotebooks])
   const notebookById = useMemo(() => new Map(notebooks.map((notebook) => [notebook.id, notebook])), [notebooks])
-  const filteredNotebook = notebookFilter === 'all' ? null : notebookById.get(notebookFilter) ?? null
+  // The selection as the list shows it. The store drops a notebook that is hidden or gone.
+  const selectedNotebooks = useMemo(
+    () => visibleNotebooks.filter((notebook) => narrowedListIds.includes(notebook.id)),
+    [visibleNotebooks, narrowedListIds],
+  )
   // Rows name their notebook only while the list mixes several.
-  const showNotebookOnRows = filteredNotebook === null && visibleNotebooks.length > 1
+  const showNotebookOnRows = (selectedNotebooks.length || visibleNotebooks.length) > 1
 
-  // The notebook filter narrows first; search then runs over already-decrypted
+  // The selection narrows first; search then runs over already-decrypted
   // notes, so nothing about the query leaves the browser.
   const listedNotes = useMemo(() => {
-    const inNotebook = filteredNotebook
-      ? visibleNotes.filter((note) => note.notebookId === filteredNotebook.id)
+    const ids = new Set(selectedNotebooks.map((notebook) => notebook.id))
+    const inNotebook = ids.size > 0
+      ? visibleNotes.filter((note) => note.notebookId !== undefined && ids.has(note.notebookId))
       : visibleNotes
     // Accents, case and Unicode form are folded the same way on both sides.
     const needle = foldForSearch(query.trim())
     if (!needle) return inNotebook
     return inNotebook.filter((note) => noteMatchesFoldedQuery(note, needle))
-  }, [visibleNotes, filteredNotebook, query])
+  }, [visibleNotes, selectedNotebooks, query])
 
   const navigableNotes = useMemo(() => visibleNotes.filter((note) => (
     note.notebookId && notebookById.get(note.notebookId)?.visible
@@ -1248,11 +1239,11 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     [orderedNotebooks, selectedNote?.notebookId],
   )
   const canCopySelected = canEditSelected || (selectedNotebookGone && canWrite && copyTargets.length > 0)
-  // Where New note puts a note: the filtered notebook, the starred default,
+  // Where New note puts a note: one of the selected notebooks, else the starred default,
   // the open note's notebook, or the first shown writable notebook by name.
   const newNoteTarget = useMemo(
-    () => newNoteNotebook(notebooks, activeListId, { filterId: filteredNotebook?.id, openNotebookId: selectedNote?.notebookId }),
-    [notebooks, activeListId, filteredNotebook?.id, selectedNote?.notebookId],
+    () => newNoteNotebook(notebooks, activeListId, { filterIds: narrowedListIds, openNotebookId: selectedNote?.notebookId }),
+    [notebooks, activeListId, narrowedListIds, selectedNote?.notebookId],
   )
   // One create at a time: a second click, or the empty-state action, while one runs would add a second note.
   // The ref closes the gap before the state has rendered; the state turns the buttons off meanwhile.
@@ -1296,10 +1287,19 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     if (hasAccount) void reopenHeldNoteText()
   }, [hasAccount])
 
-  // A filter on a notebook that was hidden or deleted falls back to all notebooks.
+  // The picker goes while notes load, and must not come back by itself. Its button goes too,
+  // so the heading takes the focus.
   useEffect(() => {
-    if (notebookFilter !== 'all' && !visibleNotebooks.some((notebook) => notebook.id === notebookFilter)) setNotebookFilter('all')
-  }, [notebookFilter, visibleNotebooks])
+    if (!isLoading || !filterPickerOpen) return
+    setFilterPickerOpen(false)
+    focusHeading()
+  }, [isLoading, filterPickerOpen, focusHeading])
+  const showAllNotebooks = useCallback(() => {
+    clearNarrowing()
+    // The label and its button go with the selection.
+    focusHeading()
+  }, [clearNarrowing, focusHeading])
+  const closeCollectionSheet = useCallback(() => setCollectionSheetOpen(false), [])
 
   const handleCreate = useCallback(async (rowNotebookId?: string, fromList = false) => {
     const notebookId = rowNotebookId ?? newNoteTarget?.id
@@ -1328,6 +1328,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         // On a phone the notebooks sheet covers the editor.
         if (!panelInUse) setCollectionSheetOpen(false)
       }
+      // A note outside the selection would not be listed, so its notebook joins it.
+      if (inThisVisit.current) addToNarrowing(notebookId)
       setQuery('')
       setCopiedNoteId(null)
       setNewNoteId(panelInUse ? null : created.id)
@@ -1341,6 +1343,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         if (err.reason === 'queued') {
           // The note is added on reconnect, and must be listed then.
           if (rowNotebookId) showRowNotebook()
+          if (inThisVisit.current) addToNarrowing(notebookId)
           showWarningToast(message)
         } else showErrorToast(message)
       }
@@ -1348,7 +1351,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       createInFlight.current = false
       setCreating(false)
     }
-  }, [atLimitFor, canStartNote, createNote, newNoteTarget, setSelectedId, t])
+  }, [addToNarrowing, atLimitFor, canStartNote, createNote, newNoteTarget, setSelectedId, t])
 
   useEffect(() => {
     if (!canStartNote) return
@@ -1590,6 +1593,24 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       {atNoteLimit && <PremiumPrompt>Free includes up to 10 notes. Delete a note or upgrade to Premium to add another.</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
         <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
+          {/* Above every loaded state while notebooks are selected, so there is always a way back. */}
+          {!isLoading && (selectedNotebooks.length > 0 || visibleNotebooks.length > 1 || filterPickerOpen) && (
+            <>
+              {selectedNotebooks.length > 0 && (
+                <NotebookFilterLabel notebooks={selectedNotebooks} onClear={showAllNotebooks} />
+              )}
+              <NotebookFilterPicker
+                notebooks={visibleNotebooks}
+                selected={selectedNotebooks}
+                defaultId={activeListId}
+                open={filterPickerOpen}
+                onOpenChange={setFilterPickerOpen}
+                onToggle={toggleNarrowed}
+                onClear={clearNarrowing}
+                onFocusLost={focusHeading}
+              />
+            </>
+          )}
           {isLoading ? (
             <div className="space-y-2">
               {[1, 2, 3, 4].map((i) => (
@@ -1605,20 +1626,6 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             />
           ) : (
             <>
-              {visibleNotebooks.length > 1 && (
-                <div role="group" aria-label={t('notebookFilterLabel')} className="mb-2 flex gap-1.5 overflow-x-auto p-0.5">
-                  <NotebookChip label={t('allNotebooks')} selected={notebookFilter === 'all'} onClick={() => setNotebookFilter('all')} />
-                  {visibleNotebooks.map((notebook) => (
-                    <NotebookChip
-                      key={notebook.id}
-                      label={notebook.name}
-                      color={notebook.color}
-                      selected={notebookFilter === notebook.id}
-                      onClick={() => setNotebookFilter(notebook.id)}
-                    />
-                  ))}
-                </div>
-              )}
               <div className="relative mb-2">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
                 <input
@@ -1640,9 +1647,19 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                     actionLabel={t('newNote')}
                   />
                 ) : (
+                  // Nothing listed without a search: the selected notebooks hold no note.
                   <NotesEmptyState
-                    title={t('noNotesInNotebook', { name: filteredNotebook?.name ?? '' })}
-                    description={createNeedsConnection ? t('emptyOfflineDescription') : t('noNotesInNotebookDescription')}
+                    title={selectedNotebooks.length === 1
+                      ? t('noNotesInNotebook', { name: selectedNotebooks[0]!.name })
+                      : t('noNotesInSelected')}
+                    description={createNeedsConnection ? t('emptyOfflineDescription')
+                      // New note names no notebook without a subscription, or with none that can take a note.
+                      : !canWrite ? ''
+                      : !newNoteTarget ? t('noWritableNotebook')
+                      // "Here" only when the one selected notebook can take a note.
+                      : selectedNotebooks.length === 1 && canWriteNotebook(selectedNotebooks[0])
+                        ? t('noNotesInNotebookDescription')
+                        : t('noNotesInSelectedDescription')}
                     actionLabel={t('newNote')}
                     onAddNote={canCreateNote ? () => void handleCreate() : undefined}
                   />
@@ -1728,11 +1745,18 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         document.body,
       )}
 
-      <MobileCollectionSheet
-        type="notes"
-        open={collectionSheetOpen}
-        onClose={() => setCollectionSheetOpen(false)}
-      />
+      {/* Outside the list column: beside an open note a narrow screen hides that column, and a
+          hidden live region says nothing. */}
+      <NotebookFilterStatus notebooks={selectedNotebooks} pickerOpen={filterPickerOpen} />
+
+      {/* A choice of what the list shows closes the sheet; the sheet file is shared and unchanged. */}
+      <NotebookSheetCloseContext.Provider value={closeCollectionSheet}>
+        <MobileCollectionSheet
+          type="notes"
+          open={collectionSheetOpen}
+          onClose={closeCollectionSheet}
+        />
+      </NotebookSheetCloseContext.Provider>
     </div>
   )
 }

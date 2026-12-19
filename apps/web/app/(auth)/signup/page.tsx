@@ -75,6 +75,11 @@ const EMAIL_LINK_LIFETIME_MINUTES = 15
  */
 const EMAIL_RESEND_COOLDOWN_MS = 3 * 60_000
 
+/** Whole-euro amounts drop the ".00" on the plan screen; cents still show when present. */
+function wholeEuros(amountMinor: number, currency: string) {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
+}
+
 const methodOrder = (id: string) => ((({ 'BTC-CHAIN': 0, BTC: 0, 'BTC-LN': 1, 'XMR-CHAIN': 2 }) as Record<string, number>)[id] ?? 3)
 
 type EmailProofContext = {
@@ -1733,6 +1738,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const [provisionError, setProvisionError] = useState<string | null>(null)
   const [provisioning, setProvisioning] = useState(false)
   const operationRef = useRef(false)
+  /** The Premium quote requested when the plan screen opened, if still unused. */
+  const offerQuoteRef = useRef<Promise<boolean> | null>(null)
   const [usingSelfHostedServer, setUsingSelfHostedServer] = useState(false)
   const [planView, setPlanView] = useState<PlanView>('cards')
   const [wantsProductUpdates, setWantsProductUpdates] = useState(false)
@@ -1748,6 +1755,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const [premiumSelected, setPremiumSelected] = useState(false)
   const canChoose = freeAvailable === true && signupOptions?.premiumUpfront === true
   const [annualOffer, setAnnualOffer] = useState<AnnualOfferResponse | null>(null)
+  // The plan screen hides a quoted price once the quote expires; Get Premium now then asks again.
+  const [expiredQuote, setExpiredQuote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!annualOffer) return
+    const token = annualOffer.offer.offerToken
+    const timer = setTimeout(() => setExpiredQuote(token), Math.max(0, Math.min(Date.parse(annualOffer.offer.expiresAt) - Date.now(), 2 ** 31 - 1)) || 0)
+    return () => clearTimeout(timer)
+  }, [annualOffer])
   const [annualOfferRequestId, setAnnualOfferRequestId] = useState<string | null>(null)
   const [pendingAnnualClaim, setPendingAnnualClaim] = useState<PendingAnnualClaim | null>(null)
   // Reservation cancellation never resolves Etebase/account or provider authority.
@@ -2265,6 +2280,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setProvisionError(null)
       setPlanView('choice')
       setStep('plan')
+      quotePremium(email)
       return
     }
     const chooseFree = freeAvailable === true
@@ -2282,6 +2298,25 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     if (chooseFree) await handleCreateFree()
   }
 
+  /** A quote past its expiry must not show its price or be reused; a held selection keeps its own offer. */
+  function premiumQuoteStale() {
+    return (!annualOffer || !(Date.parse(annualOffer.offer.expiresAt) > Date.now()))
+      && !hasPaymentEvidence() && !claimAttemptedRef.current
+  }
+
+  /**
+   * Quotes Premium when the plan screen opens so its price shows. A quote reserves nothing; if it
+   * fails, Get Premium now asks again and shows the error there. Only one quote is ever in flight.
+   */
+  function quotePremium(email: string) {
+    if (offerQuoteRef.current || !premiumQuoteStale()) return
+    if (annualOffer) setAnnualOffer(null)
+    const quote: Promise<boolean> = loadAnnualOffer(email).catch(() => false).finally(() => {
+      if (offerQuoteRef.current === quote) offerQuoteRef.current = null
+    })
+    offerQuoteRef.current = quote
+  }
+
   /** Loads the annual offer for this verification request; false when the request was replaced. */
   async function loadAnnualOffer(email: string) {
     if (!annualOfferRequestId || !emailOwnershipToken) throw new Error('Your signup options are no longer available. Request a new email link.')
@@ -2290,7 +2325,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       emailOwnershipToken: referralOfferRead ? emailOwnershipToken : undefined,
     })
     if (emailContinuationRef.current?.context.requestId !== annualOfferRequestId) return false
-    if (canChoose && !offer.premiumUpfront) throw new Error('Premium is unavailable right now. Try again or continue for free.')
+    // A quote that arrives expired (slow response or clock skew) would show and charge stale terms.
+    if (canChoose && (!offer.premiumUpfront || !(Date.parse(offer.offer.expiresAt) > Date.now()))) throw new Error('Premium is unavailable right now. Try again or continue for free.')
     setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays !== 30)
     setAnnualOffer(offer)
     return true
@@ -2311,13 +2347,15 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       return
     }
     setPremiumSelected(true)
-    if (!annualOffer) {
+    if (premiumQuoteStale()) {
       operationRef.current = true
       setProvisioning(true)
       try {
         const email = normalizeEmailForComparison(recoveredSignupEmail ?? '')
         if (!email) throw new Error('Your verified email is unavailable. Request a new email link.')
-        if (!await loadAnnualOffer(email)) return
+        // Reuse the quote already in flight; otherwise ask for a fresh one.
+        const quote = offerQuoteRef.current
+        if (!(quote && await quote) && !await loadAnnualOffer(email)) return
       } catch (err) {
         if (mountedRef.current) setProvisionError(err instanceof Error ? err.message : 'Premium is unavailable right now. Try again or continue for free.')
         return
@@ -3064,9 +3102,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch justify-center md:flex-row">
+    <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch justify-center md:flex-row lg:has-[[data-plan-compare]]:max-w-4xl">
       <ProgressStepper currentStep={progressStep} steps={activeSteps} />
-      <div className={`mx-auto w-full max-w-md min-w-0 md:mx-0 md:flex-1 ${step === 'account' && (awaitingEmailProof || sendingEmail) ? 'flex flex-col justify-center' : ''}`}>
+      <div className={`mx-auto w-full max-w-md min-w-0 md:mx-0 md:flex-1 lg:has-[[data-plan-compare]]:max-w-none ${step === 'account' && (awaitingEmailProof || sendingEmail) ? 'flex flex-col justify-center' : ''}`}>
         <SignupRecoveryWarning />
         {navigation.notice && <p role="status" className="mb-4 text-sm text-[rgb(var(--muted))]">Finish or recover your current setup before changing account details. Your password has not been saved.</p>}
         {step === 'plan' && selectionCancellation && <section className="space-y-4" aria-label="Cancel selection">
@@ -3247,6 +3285,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             busy={provisioning}
             freeLocked={hasPaymentEvidence() || claimAttemptedRef.current}
             error={provisionError}
+            price={annualOffer?.premiumUpfront && expiredQuote !== annualOffer.offer.offerToken ? {
+              monthly: wholeEuros(annualOffer.offer.monthlyEquivalentMinor, annualOffer.offer.currency),
+              annual: wholeEuros(annualOffer.offer.annualAmountMinor, annualOffer.offer.currency),
+            } : null}
             onFree={() => { void handlePlanChoice(false) }}
             onPremium={() => { void handlePlanChoice(true) }}
             onBack={handlePlanBack}

@@ -113,7 +113,7 @@ def test_the_image_installs_only_checksum_pinned_alpine_packages_offline():
         f"{package}-{version}.apk /{target_arch}/{package}.apk"
         # Alpine publishes new package revisions separately for each architecture.
         for target_arch, apk_arch, busybox, sqlite in (
-            ("amd64", "x86_64", "1.37.0-r34", "3.54.1-r1"),
+            ("amd64", "x86_64", "1.37.0-r35", "3.54.1-r1"),
             ("arm64", "aarch64", "1.37.0-r32", "3.54.1-r0"),
         )
         for package, version in (

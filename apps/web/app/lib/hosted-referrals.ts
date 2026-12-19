@@ -33,7 +33,6 @@ export interface ReferralSummary {
   code: string | null
   pendingCount: number
   earnedCount: number
-  cap: number
 }
 
 export async function fetchReferralSummary(fetcher: BillingV2Fetch, create: boolean): Promise<ReferralSummary | null> {
@@ -44,9 +43,10 @@ export async function fetchReferralSummary(fetcher: BillingV2Fetch, create: bool
   })
   if (!response.ok) return null
   const body = await response.json()
-  if (typeof body?.eligible !== 'boolean' || body.cap !== 6
+  // Billing no longer limits referrals; older Billing still sends `cap`, which is ignored.
+  if (typeof body?.eligible !== 'boolean'
     || !(body.code === null || (body.eligible && isReferralCode(body.code)))
     || !Number.isSafeInteger(body.pendingCount) || body.pendingCount < 0
     || !Number.isSafeInteger(body.earnedCount) || body.earnedCount < 0) return null
-  return { eligible: body.eligible, code: body.code, cap: body.cap, pendingCount: body.pendingCount, earnedCount: body.earnedCount }
+  return { eligible: body.eligible, code: body.code, pendingCount: body.pendingCount, earnedCount: body.earnedCount }
 }

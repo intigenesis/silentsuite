@@ -7,7 +7,7 @@ vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => 
 vi.mock('@/app/lib/account-epoch', () => ({ getAccountEpoch: () => state.epoch }))
 
 const code = 'ABCDEFGHIJKLMNOP'
-const summary = { eligible: true, code: null, pendingCount: 2, earnedCount: 1, cap: 6 }
+const summary = { eligible: true, code: null, pendingCount: 2, earnedCount: 1 }
 
 beforeEach(() => {
   state.user = { id: 'alice' }
@@ -22,6 +22,8 @@ it('creates only on request, retries the request, and copies a fragment link or 
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
   render(<ReferralSettings account="alice" epoch={1} />)
   expect(await screen.findByText('2 pending · 1 earned')).toBeVisible()
+  expect(screen.getByText(/30 days of Premium for each one, 30 days after they pay/)).toBeVisible()
+  expect(screen.queryByText(/rolling year/)).not.toBeInTheDocument()
   expect(fetcher.mock.calls.map(([, options]) => options.method)).toEqual(['GET'])
   fireEvent.click(screen.getByRole('button', { name: 'Get invitation code' }))
   expect(await screen.findByRole('status')).toHaveTextContent('Try again')
@@ -51,4 +53,11 @@ it('keeps the previous settings experience on older Billing', async () => {
   const page = render(<ReferralSettings account="alice" epoch={1} />)
   await act(async () => {})
   expect(page.container).toBeEmptyDOMElement()
+})
+
+it('still reads older Billing that reports a yearly cap', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...summary, cap: 6 })))
+  render(<ReferralSettings account="alice" epoch={1} />)
+  expect(await screen.findByRole('button', { name: 'Get invitation code' })).toBeVisible()
+  expect(screen.queryByText(/6 times/)).not.toBeInTheDocument()
 })

@@ -14,17 +14,23 @@ Notes use the [Etebase Markdown notes](https://docs.etebase.com/type-specs/notes
 
 The setting is remembered for your account in this browser only, so turn it on in each browser where you want Notes. While it is off, the Notes page shows **Notes is experimental** with an **Open Experimental settings** link.
 
-If your account has no notebooks yet, turning on Notes creates one named **Personal Notes**. No notebook is created when you sign in.
+If your account has no notebooks yet, turning on Notes creates one named **Personal Notes**. In German it is named **Persönliche Notizen** and in Italian **Note personali**, following the language the app shows when it is created. A notebook that already exists keeps its name, and you can rename it like any other. No notebook is created when you sign in.
 
 Turning Notes off hides it again. It does not delete notes or stop them from syncing.
 
 ## Notebooks
 
-Notes are grouped into notebooks. Each notebook is its own encrypted collection, and you can share one the same way you share a calendar or task list. The sidebar, the chips and the notebook pickers list the default notebook first, then the others by name, with numbers in number order (Test2 before Test10).
+Notes are grouped into notebooks. Each notebook is its own encrypted collection, and you can share one the same way you share a calendar or task list. The sidebar and the notebook pickers list the default notebook first, then the others by name, with numbers in number order (Test2 before Test10).
 
-- With more than one visible notebook, a row of notebook chips above the list narrows it. **All** shows every visible notebook, and each row then names its notebook.
-- The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's name or color square to show or hide it. Its actions menu has **Rename**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
-- When the sidebar is collapsed, the folder button next to **New note** opens it. On a phone, that button opens the notebooks sheet.
+- In the sidebar, select a notebook's name to list only its notes. The row is marked, and a label above the list names the notebook.
+- To list several notebooks at once, Ctrl+click their names (Cmd+click on a Mac), press Ctrl+Enter (Cmd+Enter) on a name, or choose **Add to selection** in a notebook's actions menu. **Remove from selection** takes one out again.
+- To list everything again, select **All notebooks** at the top of the sidebar's list, the **X** (**Show all notebooks**) on the label, or the name of the only selected notebook.
+- On a phone, the button above the list says what the list shows, such as **All notebooks** or **Household and 2 more**. It opens a list of your shown notebooks where you select one or several, then **Done**. **Show all**, next to **Done**, clears the selection; it is off while nothing is selected.
+- While the list mixes notes from several notebooks, each row names its notebook.
+- The selection lasts until you leave Notes or reload the page. It is not saved anywhere.
+- The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's color square, or **Hide notebook** and **Show notebook** in its actions menu, to hide or show it. The menu also has **Rename**, **Add to selection** or **Remove from selection**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
+- A hidden notebook's notes are not listed or searched, and it is not offered for a new note or a move. It also leaves the selection. Selecting its name shows it again.
+- When the sidebar is collapsed, the folder button next to **New note** opens it. On a phone, that button opens the notebooks sheet; selecting a name or **All notebooks** there closes it, unless a notebook name is still in a field or being created there.
 - Each notebook you can write to also has a **+** button on its row, which creates a note in that notebook (see [Create a Note](#create-a-note)). Read-only notebooks have none.
 - A notebook's name and color sync to your other devices. Which notebooks are hidden, and which one is the default, is kept in this browser only: until you log out if you chose "Keep me signed in on this device" or use a self-hosted server, and otherwise only in the current tab.
 - A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app or the Android app; see [Delete a Notebook](#delete-a-notebook).
@@ -48,19 +54,27 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 
 The note saves automatically (see [Saving](#saving)). Creating a note needs a connection.
 
-New notes go to the notebook the list is narrowed to. With **All** selected, they go to the default notebook, or, if there is none, to the notebook of the note you are reading, or else to the first notebook by name, in the sidebar's order. Hidden and read-only notebooks are skipped.
+With notebooks selected, a new note goes to one of them:
+
+1. The default notebook, if it is selected.
+2. Otherwise the notebook of the note you are reading, if it is selected.
+3. Otherwise the first selected notebook by name.
+
+With all notebooks listed, or when none of the selected notebooks can take a note, it goes to the default notebook, or, if there is none, to the notebook of the note you are reading, or else to the first notebook by name, in the sidebar's order. Hidden and read-only notebooks are skipped.
+
+If notebooks are selected and a new note goes to another one, that notebook joins the selection, so the note is listed.
 
 To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebooks sheet with the folder button first; it closes once the note is created, unless you are typing a notebook name or confirming a delete in it then.
 
 - A hidden notebook is shown again.
-- The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
+- The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
 - The button is turned off while you are offline, without an active subscription on the hosted service, while notes are still loading and while another note is being created.
 
-**New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes"; on a phone the right one shows that notebook as its color dot. The name changes when you narrow the list or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
+**New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes"; on a phone the right one shows that notebook as its color dot. The name changes when you select notebooks or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All notebooks** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
 
 The right part opens a list of the notebooks you can write to (**New note in**), with a **Find a notebook** field. Choose one to create a single note there.
 
-- The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
+- The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
 - Hidden and read-only notebooks are not listed.
 - The right part is not shown when no notebook you can write to is shown, or without an active subscription on the hosted service.
 - Both parts are turned off while you are offline, while notes are still loading and while a note is being created. If the connection drops while the list is open, its notebooks are turned off and the list says why.
@@ -87,7 +101,7 @@ Images and other files cannot be added to a note yet. In these cases the note do
 
 Text files dropped on their own go in where you drop them. When you paste an image or a file that comes with text, such as its name or web address, the text goes in, as with any paste of text. Dragging an image from a web page works the same way in browsers that send its address as text, such as Firefox.
 
-Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note** and the list it opens, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
+Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note**, the label or phone button that names the selected notebooks, and the lists those buttons open, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar and the notebook menu are not marked this way.
 
 Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
@@ -287,7 +301,7 @@ The [Notes Markdown profile](https://github.com/silentsuite-io/silentsuite/blob/
 
 ## Search
 
-The search box above the list matches note titles and text, within the notebook the list is narrowed to. It runs on your device over notes that are already decrypted, so nothing about your search or your notes is sent to the server. Hidden notebooks are not searched.
+The search box above the list matches note titles and text, within the selected notebooks, or all shown ones when none is selected. It runs on your device over notes that are already decrypted, so nothing about your search or your notes is sent to the server. Hidden notebooks are not searched.
 
 Search ignores case and accents: "cafe" finds "Café", and "strasse" finds "Straße". It also matches "ø", "ł", "đ", "æ" and "œ" to "o", "l", "d", "ae" and "oe".
 

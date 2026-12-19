@@ -8,7 +8,12 @@ type SetupResult = 'ready' | 'read-only' | 'offline' | 'unavailable' | 'failed'
 const inFlight = new Map<string, Promise<SetupResult>>()
 const needsRefresh = new Set<string>()
 
-export function ensureFirstNotebook(fingerprint: string, retry: boolean): Promise<SetupResult> {
+/**
+ * Creates the account's first notebook when it has none. `name` is the
+ * notebook name in the user's language; it is stored as the notebook's name
+ * and is never changed afterwards. An existing notebook is never renamed.
+ */
+export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: string): Promise<SetupResult> {
   const epoch = getAccountEpoch()
   const notesAccess = captureAndroidNotesAccess('notes', fingerprint)
   const current = () => {
@@ -44,7 +49,7 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean): Promis
         }
       }
       needsRefresh.add(fingerprint)
-      const uid = await useEtebaseStore.getState().createCollection('notes', 'Personal Notes', '#f59e0b')
+      const uid = await useEtebaseStore.getState().createCollection('notes', name, '#f59e0b')
       if (!current()) return 'unavailable'
       if (!uid) return 'failed'
       needsRefresh.delete(fingerprint)

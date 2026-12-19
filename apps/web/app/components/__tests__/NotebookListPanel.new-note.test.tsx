@@ -16,6 +16,11 @@ const mockNotebookState = vi.hoisted(() => ({
     { id: 'notes-4', name: 'Read only', color: '#ef4444', visible: true, accessLevel: 0 },
   ],
   activeListId: 'notes-1',
+  // Nothing is selected: the narrowing has its own tests, on the real store.
+  narrowedListIds: [] as string[],
+  narrowTo: vi.fn(),
+  toggleNarrowed: vi.fn(),
+  clearNarrowing: vi.fn(),
   toggleVisibility: vi.fn(),
   setActiveList: vi.fn(),
   getNextColor: () => '#10b981',
