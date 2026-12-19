@@ -23,6 +23,7 @@ import {
   storeNoteCopyItem,
   uploadNoteCopyItem,
   useEtebaseStore,
+  waitingNoteCustodyText,
   writeHeldNoteRecord,
   type HeldNoteRecordRef,
   type LiveNoteRead,
@@ -335,28 +336,53 @@ const queuedNoteWatches = new Map<string, { check: () => void; stop: () => void 
 let runningQueuedNoteWatches = 0
 
 /**
- * What the queue holds of an edit of the note: one replay will send ('waiting'), one it holds
- * ('held'), neither ('none': sent or discarded), or nothing known ('unknown': no account, or
- * the queue cannot be read).
+ * What the queue holds of the edit `record` shows: one replay will send with the record's text
+ * ('waiting'), one replay will send with other text, as when another tab typed on it
+ * ('replaced'), one it holds ('held'), none ('none': sent or discarded), or nothing known
+ * ('unknown': no account, or the queue or the waiting record cannot be read).
  */
-async function queuedNoteEdit(id: string): Promise<'waiting' | 'held' | 'none' | 'unknown'> {
+async function queuedNoteEdit(id: string, record: StoredNote): Promise<'waiting' | 'replaced' | 'held' | 'none' | 'unknown'> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint })
   if (!guard) return 'unknown'
   try {
     const counts = queueCounts((await getAll(guard)).filter((entry) => entry.collectionType === 'notes' && entry.itemUid === id))
-    return counts.pendingQueueCount > 0 ? 'waiting' : counts.heldQueueCount > 0 ? 'held' : 'none'
+    if (counts.pendingQueueCount > 0) {
+      const text = await waitingNoteCustodyText(id, record)
+      // A record gone between the two reads, or one that cannot be opened, proves nothing.
+      return text === 'same' ? 'waiting' : text === 'other' ? 'replaced' : 'unknown'
+    }
+    return counts.heldQueueCount > 0 ? 'held' : 'none'
   } catch {
     return 'unknown'
   }
 }
 
 /**
+ * Whether the store shows the record of a save of this page typed over `record`: one still
+ * running, as a save that ended queued takes the watch over and one that ended otherwise is no
+ * longer a record over it.
+ */
+function saveRunsOver(record: StoredNote): boolean {
+  const shown = useNoteStore.getState().notes.find((note) => note.id === record.id)
+  if (!shown || shown === record) return false
+  // Each record maps to a row that existed before it, so the walk ends.
+  for (let earlier = optimisticNoteRecords.get(shown); earlier; earlier = optimisticNoteRecords.get(earlier)) {
+    if (earlier === record) return true
+  }
+  return false
+}
+
+/**
  * A queued record counts as queued only while the queue holds an edit of the note that replay
- * will send. Once replay sends or holds it, or it is discarded, the record and the queued records
- * it was typed over no longer count, and the next listing replaces them. A held edit did not
- * reach the server, so the server's copy as this page last had it takes its place at once
- * (showServerCopy): no later listing may come. A queue that cannot be read changes nothing.
+ * will send with the record's text. Once replay sends or holds it, it is discarded, or another
+ * tab replaces it with other text, the record and the queued records it was typed over no longer
+ * count, and the next listing replaces them. A held or replaced edit is not what the server has,
+ * so the server's copy as this page last had it takes its place at once (showServerCopy): no
+ * later listing may come. While a save of this page runs over the record, a held or replaced
+ * edit changes nothing yet: that save either joins the queued edit and takes the watch over, or
+ * its rollback shows the record again and asks the watch again. A queue that cannot be read
+ * changes nothing.
  * Checks on each queue change in this tab, when the tab is shown again (another tab may have
  * changed the queue), and whenever a listing keeps the record. One watch per note: a newer
  * queued record replaces it.
@@ -379,12 +405,12 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
       for (;;) {
         again = false
         if (!isCurrentAccountEpoch(accountEpoch) || !queuedNoteRecords.has(record)) return stop()
-        const edit = await queuedNoteEdit(id)
+        const edit = await queuedNoteEdit(id, record)
         if (stopped) return
-        if (edit === 'held' || edit === 'none') {
+        if (edit === 'none' || ((edit === 'held' || edit === 'replaced') && !saveRunsOver(record))) {
           if (isCurrentAccountEpoch(accountEpoch)) {
             for (let typed: StoredNote | undefined = record; typed; typed = optimisticNoteRecords.get(typed)) queuedNoteRecords.delete(typed)
-            if (edit === 'held') showServerCopy(record)
+            if (edit !== 'none') showServerCopy(record)
           }
           return stop()
         }
@@ -1808,6 +1834,8 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         const rollback = () => {
           if (!isCurrentAccountEpoch(accountEpoch)) return
           set((state) => ({ notes: state.notes.map((n) => (n === pending ? existing : n)) }))
+          // A queued record this save was typed over is shown again; its watch waited for this save.
+          queuedNoteWatches.get(id)?.check()
         }
         if (!useEtebaseStore.getState().account) {
           rollback()

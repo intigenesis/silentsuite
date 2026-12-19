@@ -1611,29 +1611,40 @@ export async function hasOutstandingNoteCustody(itemUid: string): Promise<boolea
 }
 
 /**
- * Whether the note has an edit queued on this device that replay will still send: custody that is
+ * What the note's edit queued on this device that replay will still send holds: custody that is
  * pending, not held (the note's own refused text is always held) and not a legacy entry, which
- * replay never sends. Unlike the check above, an unreadable queue answers false: this only lets a
- * label say the edit waits, so unknown claims nothing.
+ * replay never sends. 'same' when it holds the title and body of `draft`, 'other' for other text
+ * (another tab can replace a pending edit without changing the note ID), 'none' when no such edit
+ * is queued, and 'unknown' when there is no account or the queue or its record cannot be read.
  */
-export async function hasWaitingNoteCustody(itemUid: string, draft: { title: string; content: string }): Promise<boolean> {
+export async function waitingNoteCustodyText(itemUid: string, draft: { title: string; content: string }): Promise<'same' | 'other' | 'none' | 'unknown'> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint })
-  if (!guard) return false
+  if (!guard) return 'unknown'
   try {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-    // Another tab can replace a pending edit without changing the note ID.
     const entry = outstanding.find((entry) => entry.status === 'pending' && !entry.held && !isLegacyEntry(entry))
-    if (!entry?.sealed) return false
+    if (!entry) return 'none'
+    if (!entry.sealed) return 'unknown'
     const opened = await cacheOpenQueuePayload(entry.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
     assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-    if (opened.kind === 'not-ready' || opened.kind === 'unreadable') return false
+    if (opened.kind === 'not-ready' || opened.kind === 'unreadable') return 'unknown'
     const payload = parseSealedNotePayload(opened.plaintext)
-    return payload?.body.meta.name === draft.title && payload.body.content === draft.content
+    if (!payload) return 'unknown'
+    return payload.body.meta.name === draft.title && payload.body.content === draft.content ? 'same' : 'other'
   } catch {
-    return false
+    return 'unknown'
   }
+}
+
+/**
+ * Whether the note has an edit queued on this device that replay will still send, with the text
+ * of `draft`. Unlike the check above, an unreadable queue answers false: this only lets a label
+ * say the edit waits, so unknown claims nothing.
+ */
+export async function hasWaitingNoteCustody(itemUid: string, draft: { title: string; content: string }): Promise<boolean> {
+  return await waitingNoteCustodyText(itemUid, draft) === 'same'
 }
 
 /**

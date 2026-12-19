@@ -642,6 +642,100 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await queuedEntries()).toEqual([])
   })
 
+  it('shows the server copy, not this tab\'s older text, once another tab replaced the waiting edit, and sends the newer edit once', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    const letWritesThrough = writesFailOnNetwork()
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    // A tab opened while the edit waits shows it, and its user types on it.
+    expect(await listedInNewTab(item.uid)).toMatchObject({ content: TYPED_BODY, revision: null })
+    const outcome = await useEtebaseStore.getState().updateItem('notes', item.uid, NEWER_BODY, {
+      meta: { name: BASE_TITLE, mtime: 2000 },
+      persistEncryptedOfflineContent: true,
+      collectionUid: collection.uid,
+      sealIntent: 'note',
+      base: { title: BASE_TITLE, content: TYPED_BODY, revision: null },
+    } as any)
+    expect(outcome).toBe('queued')
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+    act(() => showTab())
+    await settle()
+    // This tab's text is no longer the edit that waits: the page shows the server's copy as last listed.
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+    expect(isQueuedNoteRecord(storedNote(item.uid))).toBe(false)
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+
+    // The newer edit is sent once at the next successful poll, and listed.
+    letWritesThrough()
+    const writes = server.transactions.length
+    expect(await successfulPoll()).toBe(1)
+    expect(server.transactions.length).toBe(writes + 1)
+    expect(await serverText(account, collection, item.uid)).toBe(NEWER_BODY)
+    expect(await queuedEntries()).toEqual([])
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: NEWER_BODY, label: '' })
+  })
+
+  it('keeps the waiting record while a save of this tab runs over it, and shows the server copy once that save is refused because another tab replaced the edit', async () => {
+    const { collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    writesFailOnNetwork()
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+    const waitingRecord = storedNote(item.uid)
+    expect(isQueuedNoteRecord(waitingRecord)).toBe(true)
+
+    // This tab's next save waits before it reads the queue.
+    const { updateItem } = useEtebaseStore.getState()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let arrived!: () => void
+    const atGate = new Promise<void>((resolve) => { arrived = resolve })
+    useEtebaseStore.setState({
+      updateItem: async (...args: Parameters<typeof updateItem>) => {
+        arrived()
+        await gate
+        return updateItem(...args)
+      },
+    } as any)
+    onTestFinished(() => {
+      release()
+      useEtebaseStore.setState({ updateItem } as any)
+    })
+    act(() => showTab())
+    fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+    hideTab()
+    await act(() => atGate)
+
+    // Meanwhile a tab opened while the edit waits types on it; this tab's watch reads the queue.
+    expect(await updateItem('notes', item.uid, NEWER_BODY, {
+      meta: { name: BASE_TITLE, mtime: 2000 },
+      persistEncryptedOfflineContent: true,
+      collectionUid: collection.uid,
+      sealIntent: 'note',
+      base: { title: BASE_TITLE, content: TYPED_BODY, revision: null },
+    } as any)).toBe('queued')
+    await settle()
+    // The save still runs: its record stays shown and the record it was typed over still counts as queued.
+    expect(storedNote(item.uid)).toMatchObject({ content: MORE_BODY })
+    expect(isQueuedNoteRecord(waitingRecord)).toBe(true)
+
+    // The save was typed on text the queue no longer holds, so it is refused and rolled back; the
+    // page then shows the server's copy as last listed, with no listing needed.
+    release()
+    await settle()
+    expect(storedNote(item.uid)).toMatchObject({ content: BASE_BODY, revision: item.etag })
+    expect(isQueuedNoteRecord(storedNote(item.uid))).toBe(false)
+    // The editor keeps the text it could not save.
+    expect(bodyBox().value).toBe(MORE_BODY)
+  })
+
   it('sends the newer edit another tab typed on the waiting one, not the older one, when it is stored after this tab\'s send read the queue', async () => {
     const { account, collection, item } = await openSavedNote()
     await saveFailsOnline(item, { body: TYPED_BODY })
