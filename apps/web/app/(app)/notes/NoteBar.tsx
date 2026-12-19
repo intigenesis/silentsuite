@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, 
 
 /**
  * The classes and parts that turn the top of an open note into one bar on a phone: Back beside
- * the title, with New note moved down beside Link contacts. The page builds it from its LAYOUT
+ * the title and the Preview toggle, with New note moved down beside Link contacts. The page builds it from its LAYOUT
  * entry, so the breakpoint follows the sidebar, and passes it to the editor.
  */
 export type OnePaneBar = {
@@ -14,6 +14,14 @@ export type OnePaneBar = {
   backSlot: string
   /** Where Back's slot starts: below the bar's top padding. It ends above the 8px bottom padding (`bottom-2`), so Back is centered on the title's line. */
   backTop: string
+  /** Whether the page is below the breakpoint now: Preview is drawn in the bar then, and in the editor's row otherwise. */
+  phone: boolean
+  /** Where the Preview toggle is drawn below the breakpoint: a host element the editor portals it into, at the right end of the bar. */
+  previewHost: HTMLElement | null
+  /** Where Preview's slot sits: hidden from the breakpoint up. */
+  previewSlot: string
+  /** Room for Preview to the right of the title. */
+  previewInset: string
   /** Keeps the bar at the top of the scroll area below the one-pane breakpoint. */
   bar: string
   /** Room for Back to the left of the title. */
@@ -51,6 +59,10 @@ export function useMatchMedia(query: string): boolean {
  * sticky bar above the screen (measured on Chrome for Android: offsetTop 259 px of a 439 px page).
  * This shifts the bar down by the difference. Nothing happens where the bar is not sticky, with
  * no keyboard, or while the page is pinch zoomed.
+ * Chrome for Android can finish moving the visual viewport without a last event: after Preview
+ * hid the editor with the keyboard up, the bar kept a 368 px shift for over five seconds with
+ * offsetTop back at 0. So each event is followed by two later reads (140 ms and 500 ms), which
+ * end on the settled position.
  */
 function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -67,17 +79,24 @@ function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
       shift = next
       element.style.transform = next > 0 ? `translateY(${next}px)` : ''
     }
+    let later: ReturnType<typeof setTimeout>[] = []
+    const onChange = () => {
+      update()
+      later.forEach(clearTimeout)
+      later = [setTimeout(update, 140), setTimeout(update, 500)]
+    }
     update()
-    viewport.addEventListener('resize', update)
-    viewport.addEventListener('scroll', update)
+    viewport.addEventListener('resize', onChange)
+    viewport.addEventListener('scroll', onChange)
     // Scrolling of the page or of #main-content moves the sticky position too.
-    document.addEventListener('scroll', update, { capture: true, passive: true })
-    window.addEventListener('resize', update)
+    document.addEventListener('scroll', onChange, { capture: true, passive: true })
+    window.addEventListener('resize', onChange)
     return () => {
-      viewport.removeEventListener('resize', update)
-      viewport.removeEventListener('scroll', update)
-      document.removeEventListener('scroll', update, { capture: true })
-      window.removeEventListener('resize', update)
+      later.forEach(clearTimeout)
+      viewport.removeEventListener('resize', onChange)
+      viewport.removeEventListener('scroll', onChange)
+      document.removeEventListener('scroll', onChange, { capture: true })
+      window.removeEventListener('resize', onChange)
       element.style.transform = ''
     }
   }, [ref])
@@ -91,6 +110,7 @@ function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
 export function NoteBar({ onePane, titleHost }: { onePane: OnePaneBar; titleHost: HTMLElement | null }) {
   const ref = useRef<HTMLDivElement>(null)
   const slotRef = useRef<HTMLDivElement>(null)
+  const previewSlotRef = useRef<HTMLDivElement>(null)
   usePinnedToVisualTop(ref)
   useLayoutEffect(() => {
     const slot = slotRef.current
@@ -98,15 +118,23 @@ export function NoteBar({ onePane, titleHost }: { onePane: OnePaneBar; titleHost
     slot.appendChild(titleHost)
     return () => titleHost.remove()
   }, [titleHost])
+  const previewHost = onePane.previewHost
+  useLayoutEffect(() => {
+    const slot = previewSlotRef.current
+    if (!slot || !previewHost) return
+    slot.appendChild(previewHost)
+    return () => previewHost.remove()
+  }, [previewHost])
   return (
     <div
       ref={ref}
       data-testid="note-bar"
       data-pinned-bar
-      className={`relative shrink-0 border-b border-[rgb(var(--border))] pb-2 ${onePane.bar} ${onePane.inset}`}
+      className={`relative shrink-0 border-b border-[rgb(var(--border))] pb-2 ${onePane.bar} ${onePane.inset} ${onePane.previewInset}`}
     >
       <div className={`absolute bottom-2 left-0 flex items-center ${onePane.backTop} ${onePane.backSlot}`}>{onePane.back}</div>
       <div ref={slotRef} />
+      <div ref={previewSlotRef} className={`absolute bottom-2 right-0 flex items-center ${onePane.backTop} ${onePane.previewSlot}`} />
     </div>
   )
 }

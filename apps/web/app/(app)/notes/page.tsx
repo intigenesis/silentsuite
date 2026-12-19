@@ -191,6 +191,8 @@ const LAYOUT = {
     // The bar reaches up into the gap above it and pads itself by as much, so it sticks flush with the top and nothing moves.
     bar: 'max-md:sticky max-md:-top-3 max-md:z-20 max-md:-mt-3 max-md:bg-[rgb(var(--background))] max-md:pt-3',
     inset: 'max-md:pl-[3.25rem]',
+    previewInset: 'max-md:pr-[3.25rem]',
+    previewSlot: 'md:hidden',
     pickerRow: 'max-md:flex-nowrap',
     picker: 'max-md:max-w-[8.5rem]',
     newNoteSlot: 'md:hidden',
@@ -207,6 +209,8 @@ const LAYOUT = {
     // From 768px the scroll area's padding is 16px, so the bar pads itself by 16px and reaches up 12px, the gap above it.
     bar: 'max-lg:sticky max-lg:z-20 max-lg:bg-[rgb(var(--background))] max-md:-top-3 max-md:-mt-3 max-md:pt-3 md:max-lg:-top-4 md:max-lg:-mt-3 md:max-lg:pt-4',
     inset: 'max-lg:pl-[3.25rem]',
+    previewInset: 'max-lg:pr-[3.25rem]',
+    previewSlot: 'lg:hidden',
     pickerRow: 'max-lg:flex-nowrap',
     picker: 'max-lg:max-w-[8.5rem]',
     newNoteSlot: 'lg:hidden',
@@ -885,6 +889,43 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // A WebKit tab can delete the browser storage that holds this text after seven days of Safari use.
   const storageWarning = useWebKitStorageCap() && saveState === 'failed'
 
+  // A toggle keeps its label; aria-pressed and the pressed style carry the state. Below the breakpoint it
+  // is drawn in the page's bar, as an icon, so it stays in reach while the note scrolls; it is one button
+  // either way, never a hidden copy.
+  const previewInBar = !!(onePane?.phone && onePane.previewHost)
+  // Crossing the breakpoint moves the button to another parent, which unmounts the one that had focus.
+  // React detaches the old ref while the old node is still in the page: if it held focus, the new button takes it.
+  const previewNode = useRef<HTMLButtonElement | null>(null)
+  const previewHadFocus = useRef(false)
+  const previewRef = useCallback((node: HTMLButtonElement | null) => {
+    if (node === null) {
+      previewHadFocus.current = document.activeElement === previewNode.current
+      return
+    }
+    previewNode.current = node
+    if (previewHadFocus.current) {
+      previewHadFocus.current = false
+      node.focus()
+    }
+  }, [])
+  const previewButton = (
+    <button
+      ref={previewRef}
+      type="button"
+      onClick={() => setPreview((value) => !value)}
+      aria-pressed={preview}
+      aria-label={t('preview')}
+      className={`touch-target rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
+        preview
+          ? 'border-emerald-500/40 bg-emerald-500/10'
+          : 'border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))]'
+      }`}
+    >
+      <Eye className="h-4 w-4" />
+      {!previewInBar && <span className="hidden sm:inline">{t('preview')}</span>}
+    </button>
+  )
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {/* The title is drawn in the page's bar, with Back beside it and the underline under both. A
@@ -904,6 +945,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
           />,
         titleHost,
       )}
+      {previewInBar && onePane?.previewHost && createPortal(previewButton, onePane.previewHost)}
       {/* Wraps when the column is narrow, so the buttons drop below the picker instead of overlapping it. */}
       <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${onePane?.pickerRow ?? ''}`}>
         <div
@@ -970,21 +1012,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
           </span>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {/* A toggle keeps its label; aria-pressed and the pressed style carry the state. */}
-          <button
-            type="button"
-            onClick={() => setPreview((value) => !value)}
-            aria-pressed={preview}
-            aria-label={t('preview')}
-            className={`touch-target gap-1.5 rounded-lg border px-3 text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
-              preview
-                ? 'border-emerald-500/40 bg-emerald-500/10'
-                : 'border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))]'
-            }`}
-          >
-            <Eye className="h-4 w-4" />
-            <span className="hidden sm:inline">{t('preview')}</span>
-          </button>
+          {!previewInBar && previewButton}
           {onDelete && (
             <button
               type="button"
@@ -1541,6 +1569,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     host.setAttribute('translate', 'no')
     return host
   })
+  // Where the Preview toggle is drawn below the breakpoint: at the right end of the bar, by a portal from the editor.
+  const [previewHost] = useState(() => (typeof document === 'undefined' ? null : document.createElement('div')))
   // Below the breakpoint New note moves beside Link contacts, as a second button rather than
   // a hidden copy, so wider screens have one.
   const isOnePane = useMatchMedia(isSidebarExpanded ? ONE_PANE_QUERY.lg : ONE_PANE_QUERY.md)
@@ -1607,6 +1637,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     backTop: layout.backTop,
     bar: layout.bar,
     inset: layout.inset,
+    previewInset: layout.previewInset,
+    previewSlot: layout.previewSlot,
+    phone: isOnePane,
+    previewHost,
     pickerRow: layout.pickerRow,
     picker: layout.picker,
     newNoteSlot: layout.newNoteSlot,

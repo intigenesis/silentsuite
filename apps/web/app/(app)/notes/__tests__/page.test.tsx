@@ -1295,6 +1295,90 @@ describe('NotesPage', () => {
       expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
     })
 
+    it('draws Preview in the bar below the breakpoint, as one icon button that toggles the mode', () => {
+      onePane(true)
+      open()
+      const bar = screen.getByTestId('note-bar')
+      // One control, not a hidden copy: the row below has none.
+      const all = screen.getAllByRole('button', { name: 'Preview' })
+      expect(all).toHaveLength(1)
+      const preview = within(bar).getByRole('button', { name: 'Preview' })
+      expect(all[0]).toBe(preview)
+      expect(preview).toHaveAttribute('aria-pressed', 'false')
+      // An icon at least 44 by 44, with no visible text, and the focus ring.
+      expect(preview).toHaveClass('touch-target', 'focus-visible:ring-2')
+      expect(preview.textContent).toBe('')
+      expect(preview.querySelector('svg')).not.toBeNull()
+      expect(screen.queryByTestId('note-preview')).toBeNull()
+      fireEvent.click(preview)
+      expect(preview).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByTestId('note-preview')).toBeInTheDocument()
+      expect(within(bar).getByRole('button', { name: 'Preview' })).toBe(preview)
+      fireEvent.click(preview)
+      expect(preview).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.queryByTestId('note-preview')).toBeNull()
+      // Room for it at the right of the title, and a slot that wide screens hide.
+      expect(bar).toHaveClass('max-md:pr-[3.25rem]')
+      expect(preview.parentElement!.parentElement).toHaveClass('absolute', 'right-0', 'max-md:top-3', 'bottom-2', 'md:hidden')
+    })
+
+    it('keeps Preview where it was from the breakpoint up: in the editor row, with its label, once', () => {
+      onePane(false)
+      open()
+      const all = screen.getAllByRole('button', { name: 'Preview' })
+      expect(all).toHaveLength(1)
+      expect(within(screen.getByTestId('note-bar')).queryByRole('button', { name: 'Preview' })).toBeNull()
+      expect(all[0]).toHaveClass('gap-1.5', 'px-3')
+      expect(all[0]).toHaveTextContent('Preview')
+      expect(all[0]!.querySelector('.sm\\:inline, [class*="sm:inline"]')).not.toBeNull()
+      fireEvent.click(all[0]!)
+      expect(all[0]).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('keeps focus on Preview when the screen crosses the breakpoint and the button moves', () => {
+      let phone = true
+      const listeners = new Set<() => void>()
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        get matches() { return query.includes('max-width') ? phone : !phone },
+        media: query,
+        addEventListener: (_name: string, listener: () => void) => listeners.add(listener),
+        removeEventListener: (_name: string, listener: () => void) => listeners.delete(listener),
+      }))
+      const resize = (next: boolean) => {
+        phone = next
+        act(() => listeners.forEach((listener) => listener()))
+      }
+      open()
+      const bar = screen.getByTestId('note-bar')
+      const inBar = within(bar).getByRole('button', { name: 'Preview' })
+      act(() => inBar.focus())
+      expect(inBar).toHaveFocus()
+      resize(false)
+      const inRow = screen.getByRole('button', { name: 'Preview' })
+      expect(inRow).not.toBe(inBar)
+      expect(within(bar).queryByRole('button', { name: 'Preview' })).toBeNull()
+      expect(inRow).toHaveFocus()
+      resize(true)
+      const again = within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Preview' })
+      expect(again).toHaveFocus()
+      // A button that did not have focus is not given it.
+      act(() => again.blur())
+      resize(false)
+      expect(screen.getByRole('button', { name: 'Preview' })).not.toHaveFocus()
+    })
+
+    it('lets a read-only note switch to its preview from the bar too', () => {
+      onePane(true)
+      loaded([note('n1', { title: 'Weekend plan', notebookId: 'shared' })], [{ id: 'shared', name: 'Shared', color: '#111', visible: true, accessLevel: 0 }])
+      useSidebarStore.setState({ isExpanded: false })
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      const preview = within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Preview' })
+      fireEvent.click(preview)
+      expect(preview).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByTestId('note-preview')).toBeInTheDocument()
+    })
+
     it('hides the heading row below the breakpoint but keeps the heading for screen readers', () => {
       onePane(true)
       open()
@@ -1435,7 +1519,8 @@ describe('NotesPage', () => {
       useSidebarStore.setState({ isExpanded: true })
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
-      expect(screen.getByTestId('note-bar')).toHaveClass('max-lg:sticky', 'max-lg:pl-[3.25rem]')
+      expect(screen.getByTestId('note-bar')).toHaveClass('max-lg:sticky', 'max-lg:pl-[3.25rem]', 'max-lg:pr-[3.25rem]')
+      expect(within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Preview' }).parentElement!.parentElement).toHaveClass('lg:hidden')
       expect(screen.getByTestId('note-bar')).toHaveClass('max-md:-top-3', 'max-md:-mt-3', 'max-md:pt-3', 'md:max-lg:-top-4', 'md:max-lg:-mt-3', 'md:max-lg:pt-4')
       // Back's slot starts below the bar's top padding at each width (12px below 768px, 16px from there) and ends above its bottom padding.
       const slot = within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Back to notes' }).parentElement!

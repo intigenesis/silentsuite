@@ -85,7 +85,7 @@ Select a note in the list to open it. The list shows the most recently edited no
 
 On a phone, an open note takes the whole screen, with these parts:
 
-- **Back and the title share one bar** at the top. The bar stays there while you scroll the note, also with the on-screen keyboard open. The first row, with the **Notes** heading, the notebooks button and **New note**, is hidden until you go back.
+- **Back, the title and Preview share one bar** at the top, with **Preview** as an eye icon at the right. The bar stays there while you scroll the note, also with the on-screen keyboard open, so you can switch to the preview from any line. The first row, with the **Notes** heading, the notebooks button and **New note**, is hidden until you go back.
 - **New note** sits beside **Link contacts**, under the notebook menu, while a note is open.
 
 The title shows one line, ending in "..." when it is longer. Select it to show the whole title over the rows below it. Select anywhere else, or press Escape or Enter, to close it again; typing in it opens it again. This also works for a read-only note and on a computer. Enter adds no line break to a title, and a line break you paste becomes a space.
@@ -270,7 +270,7 @@ Other apps that use the same notes format may overwrite a newer version without 
 
 ## Preview Markdown
 
-Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** and **Delete** show as icons only.
+Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** and **Delete** show as icons only. On a phone with a note open, **Preview** sits in the bar at the top, to the right of the title, and **Delete** stays in the row under it, beside the notebook menu.
 
 The preview supports standard Markdown, such as headings, lists, links, code blocks, and quotes, plus tables, task lists (`- [ ]` and `- [x]`), and strikethrough (`~~text~~`). Task list checkboxes are read-only in the preview; to check or clear one, change the `[ ]` or `[x]` in the text.
 
@@ -325,7 +325,7 @@ In the web app, you can link a note to one or more contacts. The note then lists
 To link contacts:
 
 1. Open the note.
-2. Select **Link contacts**, below the row with **Preview** and **Delete**.
+2. Select **Link contacts**, below the row with the notebook menu and **Delete** (and **Preview**, on a wide screen).
 3. Check the contacts to link. **Search contacts** narrows the list. The list shows contacts in address books that are not hidden, except those already linked to the note.
 4. Select the button that counts the contacts you checked, such as **Link 2 contacts**.
 

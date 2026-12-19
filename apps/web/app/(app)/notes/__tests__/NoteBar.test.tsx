@@ -23,12 +23,18 @@ function stubViewport(state: { offsetTop: number; scale: number }) {
   return { fire: (name: string) => act(() => listeners.get(name)?.forEach((listener) => listener())), listeners }
 }
 
+const previewHostElement = document.createElement('div')
+
 const onePane = (bar: string): OnePaneBar => ({
   back: <button type="button">Back</button>,
   backSlot: 'md:hidden',
   backTop: 'top-3',
   bar,
   inset: 'pl-12',
+  phone: true,
+  previewHost: previewHostElement,
+  previewSlot: 'md:hidden',
+  previewInset: 'pr-12',
   pickerRow: '',
   picker: '',
   newNoteSlot: '',
@@ -67,6 +73,50 @@ describe('NoteBar with the on-screen keyboard open', () => {
     const { element } = mount()
     fire('scroll')
     expect(element.style.transform).toBe('translateY(100px)')
+  })
+
+  it('reads again after the last event, when the viewport finished moving without one', () => {
+    vi.useFakeTimers()
+    try {
+      const state = { offsetTop: 160, scale: 1 }
+      const { fire } = stubViewport(state)
+      const { element } = mount()
+      fire('scroll')
+      expect(element.style.transform).toBe('translateY(100px)')
+      // The keyboard closes and the browser moves the viewport back, with no event after this one:
+      // first a moment later (the 140 ms read), and again if it is slower (the 500 ms read).
+      state.offsetTop = 0
+      expect(element.style.transform).toBe('translateY(100px)')
+      act(() => { vi.advanceTimersByTime(200) })
+      expect(element.style.transform).toBe('')
+      state.offsetTop = 160
+      fire('scroll')
+      expect(element.style.transform).toBe('translateY(100px)')
+      act(() => { vi.advanceTimersByTime(300) })
+      state.offsetTop = 0
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(element.style.transform).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops its later reads when it unmounts', () => {
+    vi.useFakeTimers()
+    try {
+      const state = { offsetTop: 160, scale: 1 }
+      const { fire } = stubViewport(state)
+      const { element, unmount } = mount()
+      fire('scroll')
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      unmount()
+      expect(vi.getTimerCount()).toBe(0)
+      state.offsetTop = 300
+      act(() => { vi.advanceTimersByTime(600) })
+      expect(element.style.transform).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('follows the visual viewport as it is panned, and settles instead of drifting', () => {
@@ -152,6 +202,14 @@ describe('NoteBar with the on-screen keyboard open', () => {
     const slot = getByRole('button', { name: 'Back' }).parentElement!
     expect(slot).toHaveClass('top-3', 'bottom-2', 'items-center')
     expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+  })
+
+  it('draws Preview into the host it is given, at the right end of the bar, on the title\'s line', () => {
+    const { element } = mount()
+    const slot = previewHostElement.parentElement!
+    expect(element).toContainElement(slot)
+    expect(slot).toHaveClass('absolute', 'right-0', 'top-3', 'bottom-2', 'items-center', 'md:hidden')
+    expect(element).toHaveClass('pr-12')
   })
 
   it('draws the title into the host it is given, beside Back', () => {
