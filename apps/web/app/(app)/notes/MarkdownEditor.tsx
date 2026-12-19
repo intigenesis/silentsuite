@@ -19,7 +19,6 @@ import {
   keymap,
   placeholder as placeholderExtension,
   runScopeHandlers,
-  ViewPlugin,
   type KeyBinding,
   type ViewUpdate,
 } from '@codemirror/view'
