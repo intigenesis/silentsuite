@@ -892,6 +892,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   // editor is read-only, and Save as a copy puts the text in another notebook.
   const unsavedInGoneNotebook = notebookGone && saveState === 'failed'
   const showsReportLink = saveState === 'failed' && !moveFailed && refusal === null && !notebookGone
+  // Move and the report link each need room beside the picker: the row and the group around the picker wrap for them.
+  const wrapsPickerRow = pendingTarget !== null || showsReportLink
   // A WebKit tab can delete the browser storage that holds this text after seven days of Safari use.
   const storageWarning = useWebKitStorageCap() && saveState === 'failed'
 
@@ -1005,10 +1007,10 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
       {actionsInBar && onePane?.previewHost && createPortal(actionsMenu ?? <span data-actions-off="" hidden />, onePane.previewHost)}
       {/* Wraps when the column is narrow, so the buttons drop below the picker instead of overlapping it.
           On a phone it stays on one line, unless Move or the report link is shown: then it wraps, as it does from md up. */}
-      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${pendingTarget !== null || showsReportLink ? '' : (onePane?.pickerRow ?? '')}`}>
+      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${wrapsPickerRow ? '' : (onePane?.pickerRow ?? '')}`}>
         <div
           // The longer queued label goes under the picker when the row has no room beside it.
-          className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 gap-y-1 ${saveState === 'queued' ? 'flex-wrap' : ''}`}
+          className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 gap-y-1 ${saveState === 'queued' || wrapsPickerRow ? 'flex-wrap' : ''}`}
           // Focus leaving the picker and Move drops the choice. A blur with no new focus
           // (a click on a button that takes no focus, as in Safari) keeps it, so Move still works.
           onBlur={(event) => {

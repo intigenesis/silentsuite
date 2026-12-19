@@ -1751,10 +1751,14 @@ describe('NotesPage', () => {
       fireEvent.change(screen.getByRole('combobox', { name: 'Notebook' }), { target: { value: 'nb-2' } })
       expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
       expect(rowOf()).not.toHaveClass('max-md:flex-nowrap')
+      // The group that holds the picker and Move wraps too, so Move drops under the picker and cannot cover it.
+      const groupOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.basis-56')!
+      expect(groupOf()).toHaveClass('flex-wrap')
       // Choosing the current notebook again hides Move and the row is as before.
       fireEvent.change(screen.getByRole('combobox', { name: 'Notebook' }), { target: { value: NOTEBOOK.id } })
       expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
       expect(rowOf()).toHaveClass('max-md:flex-nowrap')
+      expect(groupOf()).not.toHaveClass('flex-wrap')
       // A failed save shows the report link in the row.
       vi.useFakeTimers()
       storeMock.noteState.updateNote.mockResolvedValue(false)
@@ -1765,6 +1769,7 @@ describe('NotesPage', () => {
       expect(saveState()).toHaveTextContent('Not saved')
       expect(saveState().parentElement!.querySelector('a')).not.toBeNull()
       expect(rowOf()).not.toHaveClass('max-md:flex-nowrap')
+      expect(groupOf()).toHaveClass('flex-wrap')
     })
 
     it('keeps Back focused when the closing view gives way to the editor', () => {
