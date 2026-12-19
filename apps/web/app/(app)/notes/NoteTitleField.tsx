@@ -155,6 +155,8 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
         // Browser spellcheck and writing suggestions can send text to third-party
         // services; the body editor disables them too.
         spellCheck={false}
+        // Not in React's attribute types yet.
+        {...{ writingsuggestions: 'false' }}
         autoComplete="off"
         data-gramm="false"
         data-note-title

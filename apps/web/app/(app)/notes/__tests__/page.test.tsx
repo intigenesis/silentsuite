@@ -1434,6 +1434,12 @@ describe('NotesPage', () => {
       }
     })
 
+    it('keeps browser writing suggestions off the title', () => {
+      onePane(true)
+      open()
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveAttribute('writingsuggestions', 'false')
+    })
+
     it('lets a read-only note switch to its preview from the bar too', () => {
       onePane(true)
       loaded([note('n1', { title: 'Weekend plan', notebookId: 'shared' })], [{ id: 'shared', name: 'Shared', color: '#111', visible: true, accessLevel: 0 }])
