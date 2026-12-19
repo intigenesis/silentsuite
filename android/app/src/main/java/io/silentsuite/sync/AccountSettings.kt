@@ -200,6 +200,8 @@ constructor(internal val context: Context, internal val account: Account) {
         const val KEY_USERNAME = "user_name"
         private val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_ETEBASE_SESSION = "etebase_session"
+        /** Session renewal grant bound to [KEY_ETEBASE_SESSION]'s token ([SessionGrant]). */
+        const val KEY_ETEBASE_REFRESH = "etebase_refresh_token"
         const val KEY_POST_LOGIN_SETUP_STATE = "post_login_setup_state_v1"
         const val KEY_CREATION_ID = "post_login_creation_id"
         const val KEY_LIMITED_INTEGRATIONS = "post_login_limited_integrations_v1"

@@ -14,6 +14,7 @@ class _Context:
     def __init__(self, ca_count):
         self._ca_count = ca_count
         self.loaded = []
+        self.verify_flags = ssl.VerifyFlags(0)
 
     def cert_store_stats(self):
         return {"x509_ca": self._ca_count}
@@ -49,6 +50,8 @@ def test_default_context_verifies_certificates():
     assert isinstance(context, ssl.SSLContext)
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname is True
+    assert context.verify_flags & ssl.VERIFY_X509_STRICT
+    assert context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
 
 
 def test_frozen_linux_without_default_cas_loads_the_first_usable_host_bundle(
@@ -67,6 +70,8 @@ def test_frozen_linux_without_default_cas_loads_the_first_usable_host_bundle(
 
     assert result is context
     assert context.loaded == [str(usable)]
+    assert context.verify_flags & ssl.VERIFY_X509_STRICT
+    assert context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
 
 
 def test_frozen_linux_with_default_cas_is_unchanged(frozen_linux, tmp_path):

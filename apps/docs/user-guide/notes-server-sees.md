@@ -126,6 +126,8 @@ Android's store names its files by note and notebook ID. The web app keeps the k
 
 While you are signed in, the browser also holds your account's encryption key and the decrypted names of your notebooks. [What a Signed-In Browser Keeps](./encryption-explained.md#what-a-signed-in-browser-keeps) says where the key is kept and for how long, and that logging out removes both.
 
+With the [offline copy](./encryption-explained.md#the-offline-copy-experimental) (Experimental) on, the browser keeps your notes too, encrypted, and stores the notebook names encrypted with them.
+
 When a session ends without **Log out**:
 
 - The web app keeps these changes in the browser, with its copy of each item a change needs to be sent, encrypted with your account's own key instead, and sends none of it to the server. They are deleted 30 days later, the next time SilentSuite opens.

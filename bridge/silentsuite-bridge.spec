@@ -113,6 +113,38 @@ def find_radicale_data():
 etebase_binaries, etebase_datas = find_etebase_binaries()
 radicale_datas = find_radicale_data()
 
+
+
+def loaded_windows_module(name):
+    """Path of a DLL this process has loaded, or None."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetModuleFileNameW.restype = ctypes.c_uint32
+    kernel32.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    handle = kernel32.GetModuleHandleW(name)
+    if not handle:
+        return None
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = kernel32.GetModuleFileNameW(handle, buffer, len(buffer))
+    return buffer.value[:length] if length else None
+
+
+# From Python 3.15, Windows wheels may use the abi3t stable ABI (cryptography
+# does), whose extensions load python3t.dll. PyInstaller 6.22 cannot resolve that
+# DLL, so the frozen binary would fail to import them. Bundle the exact file the
+# build interpreter loaded for cryptography; scripts/check_frozen_etebase.py
+# checks it is bundled and identical.
+runtime_binaries = []
+if sys.platform == "win32":
+    import cryptography.hazmat.bindings._rust  # noqa: F401 (loads python3t.dll if abi3t)
+
+    stable_abi_t = loaded_windows_module("python3t.dll")
+    if stable_abi_t:
+        runtime_binaries.append((stable_abi_t, "."))
+
 # Tray/PIL excluded — requires Xlib/display, incompatible with headless CI.
 # tray.py handles ImportError gracefully at runtime.
 
@@ -126,7 +158,7 @@ a = Analysis(
     pathex=[
         "src",
     ],
-    binaries=etebase_binaries,
+    binaries=[*etebase_binaries, *runtime_binaries],
     datas=[
         *etebase_datas,
         *radicale_datas,
@@ -240,8 +272,6 @@ a = Analysis(
         "msgpack",
         "msgpack._cmsgpack",
         "peewee",
-        "playhouse",
-        "playhouse.sqlite_ext",
         "appdirs",
 
         # jaraco namespace packages — required by pkg_resources at runtime

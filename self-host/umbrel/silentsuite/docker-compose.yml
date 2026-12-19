@@ -25,13 +25,13 @@ services:
         restart: true
 
   web:
-    image: ghcr.io/silent-suite/silentsuite-web-selfhost:v0.5.20-beta@sha256:5156f5d9b67db5c7a6dcdf51c603b104e4c3ec6e2789ad2a6552431fd66e8088
+    image: ghcr.io/silentsuite-io/silentsuite-web-selfhost:v0.5.26-beta@sha256:ad1bfe6c08a6b2d54f7162ac38eaf828b3c5d066ea488a94bd3a82ce2e755a53
     restart: on-failure
 
   init:
     # One-shot preparation of this app's bind-mounted server directories: ownership for the
     # server image's own user and a private INI with the database password. No network.
-    image: ghcr.io/silent-suite/silentsuite-server:v0.5.20-beta@sha256:6a5ab47d21feeed4fc05379258e8c2686e1fa67138dbd6570900eea732b0c7bb
+    image: ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9
     user: "0:0"
     network_mode: none
     restart: "no"
@@ -44,7 +44,7 @@ services:
       - ${APP_DATA_DIR}/data/server-config:/config
 
   server:
-    image: ghcr.io/silent-suite/silentsuite-server:v0.5.20-beta@sha256:6a5ab47d21feeed4fc05379258e8c2686e1fa67138dbd6570900eea732b0c7bb
+    image: ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9
     restart: on-failure
     # Package-only startup wrapper: the same collectstatic/migrations/two-worker uvicorn
     # lifecycle as the shared image entrypoint, with access logging disabled and a

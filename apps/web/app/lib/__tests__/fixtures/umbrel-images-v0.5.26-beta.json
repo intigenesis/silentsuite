@@ -1,0 +1,30 @@
+{
+  "buildArgs": {
+    "NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED": "false",
+    "NEXT_PUBLIC_ETEBASE_SERVER_URL": "",
+    "NEXT_PUBLIC_OWNER_REGISTRATION": "true",
+    "NEXT_PUBLIC_SELF_HOSTED": "true",
+    "NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED": "false"
+  },
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "schemaVersion": 1,
+  "server": {
+    "amd64Digest": "sha256:c55c69853a4211fba4b1f704151c8b853ff3a838f72da5f639e9485e50131f7e",
+    "arm64Digest": "sha256:3ecb4f2663c7a537f090d303f76f5c50ce39c2284f9400acc9910c77509e032c",
+    "expectedRevision": "bfcd6ff5ceb1379c4782ef4a4503d54e541def2d",
+    "imageRepository": "ghcr.io/silentsuite-io/silentsuite-server",
+    "indexDigest": "sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9"
+  },
+  "sourceCommit": "bfcd6ff5ceb1379c4782ef4a4503d54e541def2d",
+  "tag": "v0.5.26-beta",
+  "web": {
+    "amd64Digest": "sha256:bbb03b11e42f8e3ad925778ebcc3f649f0f1bee54a04e7f4e74494674cee8700",
+    "arm64Digest": "sha256:fff82b00e80d951ebf211679b4644147cbc2caf66f86f34caf3a8662c97ec451",
+    "expectedRevision": "bfcd6ff5ceb1379c4782ef4a4503d54e541def2d",
+    "imageRepository": "ghcr.io/silentsuite-io/silentsuite-web-selfhost",
+    "indexDigest": "sha256:ad1bfe6c08a6b2d54f7162ac38eaf828b3c5d066ea488a94bd3a82ce2e755a53"
+  }
+}

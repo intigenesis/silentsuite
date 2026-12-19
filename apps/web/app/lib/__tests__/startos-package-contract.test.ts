@@ -69,8 +69,8 @@ describe('StartOS package manifest', () => {
 
   it('uses released SilentSuite images whose tag equals the package upstream version', () => {
     const tag = `v${upstreamVersion()}`
-    expect(imageRef('serverImage')).toMatch(new RegExp(`^ghcr\\.io/silent-suite/silentsuite-server:${tag}@`))
-    expect(imageRef('webImage')).toMatch(new RegExp(`^ghcr\\.io/silent-suite/silentsuite-web-selfhost:${tag}@`))
+    expect(imageRef('serverImage')).toMatch(new RegExp(`^ghcr\\.io/silentsuite-io/silentsuite-server:${tag}@`))
+    expect(imageRef('webImage')).toMatch(new RegExp(`^ghcr\\.io/silentsuite-io/silentsuite-web-selfhost:${tag}@`))
     expect(imageRef('postgresImage')).toMatch(/^postgres:16\.\d+-alpine@/)
   })
 

@@ -72,3 +72,8 @@ describe('server-disclosed concise terms', () => {
     expect(noCardTrialConsequence(base)).toBeNull()
   })
 })
+
+it('shows the first-payment guarantee on prepaid retries', () => {
+  render(<AnnualTermsSummary disclosure={{ ...base, kind: 'prepaid', prepaid: true, autoRenew: false, renewalAmountMinor: null, refundWindowDays: 14 }} />)
+  expect(screen.getByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+})

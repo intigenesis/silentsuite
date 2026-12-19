@@ -482,10 +482,28 @@ describe('PaymentChoicePanel owned-flow recovery without a fresh offer', () => {
     expect(screen.queryByText(/with bitcoin, lightning and monero/i)).not.toBeInTheDocument()
   })
 
-  it('does not offer resume for a flow whose authority or frozen terms are not proven', async () => {
+  it('resumes frozen 14-day card terms after rollback without opening a new checkout', async () => {
+    const disclosure = { ...cardDisclosure(), refundWindowDays: 14 }
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
       const { path } = route(input)
-      if (path === '/subscription/payment-flows/current') return response({ flow: { ...ownedCard, disclosure: { ...cardDisclosure(), refundWindowDays: 14 } } })
+      if (path === '/subscription/payment-flows/current') return response({ flow: { ...ownedCard, disclosure } })
+      if (path === '/subscription/offers/v2') return response(annualOffer)
+      if (path === '/subscription/payment-flows/v2/resume') return response({ contractVersion: 2, kind: 'stripe', authorityId: serverFlowId, clientSecret: 'pi_resumed', disclosure })
+      return response({}, false)
+    })
+    renderPanel()
+    expect(await screen.findByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /resume card payment/i }))
+    expect(await screen.findByTestId('stripe-payment-form')).toHaveAttribute('data-submit-label', 'Pay €36.00')
+    expect(called('/subscription/payment-flows/v2/resume')).toHaveLength(1)
+    expect(called('/subscription/offers/v2/activate')).toHaveLength(0)
+    expect(called('/subscription/payment-flows/v2')).toHaveLength(0)
+  })
+
+  it('does not offer resume for a flow with an unsupported refund window', async () => {
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const { path } = route(input)
+      if (path === '/subscription/payment-flows/current') return response({ flow: { ...ownedCard, disclosure: { ...cardDisclosure(), refundWindowDays: 15 } } })
       if (path === '/subscription/offers/v2') return response(annualOffer)
       return response({}, false)
     })

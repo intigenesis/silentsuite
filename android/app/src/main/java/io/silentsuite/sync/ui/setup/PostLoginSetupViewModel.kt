@@ -19,6 +19,7 @@ import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.HostedPlan
+import io.silentsuite.sync.SessionRenewal
 import io.silentsuite.sync.birthdays.BirthdayCollections
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.ActiveAccountManager
@@ -175,7 +176,12 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                         allows = { hold -> GuardedRecoveryRemoval.allowsOnDevice(appContext, account, hold) },
                         exact = { GuardedRecoveryRemoval.exactOnDevice(appContext, account, creationId) },
                         remove = { done ->
-                            val cleared = NotesRemovalNotice.clearAfter(appContext, done)
+                            // Its removal never asks the authenticator, so it ends the session itself.
+                            SessionRenewal.endSession(appContext, account, creationId)
+                            val cleared = NotesRemovalNotice.clearAfter(appContext) { removed ->
+                                if (!removed) SessionRenewal.signOutAbandoned(account.name, creationId)
+                                done(removed)
+                            }
                             AndroidCompat.removeAccount(manager, account, cleared)
                         },
                         onMain = { Handler(Looper.getMainLooper()).post(it) },

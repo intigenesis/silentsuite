@@ -79,7 +79,7 @@ services:
             en_US: SilentSuite web app and sync server (put your HTTPS proxy in front of it)
 
   silentsuite-web:
-    image: ghcr.io/silent-suite/silentsuite-web-selfhost:v0.5.22-beta@sha256:0684fdde0c71e5b849c10f5f4992b307cabf19f311fa865d9cda5939e1bc4cb2
+    image: ghcr.io/silentsuite-io/silentsuite-web-selfhost:v0.5.26-beta@sha256:ad1bfe6c08a6b2d54f7162ac38eaf828b3c5d066ea488a94bd3a82ce2e755a53
     container_name: silentsuite-web
     restart: unless-stopped
     networks:
@@ -90,7 +90,7 @@ services:
   # refuses to touch anything when an existing database lacks a valid set, and rewrites
   # the derived files (server config, database password copy, visible password copy).
   silentsuite-init:
-    image: ghcr.io/silent-suite/silentsuite-server:v0.5.22-beta@sha256:e6db5a437a7c5ec6d64289037ab1dce19616ea5feee9cee068fe91c2a39130a0
+    image: ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9
     container_name: silentsuite-init
     user: "0:0"
     network_mode: none
@@ -252,7 +252,7 @@ services:
   # init), exports only the two it needs, then runs the image's lifecycle: collectstatic,
   # migrations, two-worker uvicorn with access logging off and private file creation.
   silentsuite-server:
-    image: ghcr.io/silent-suite/silentsuite-server:v0.5.22-beta@sha256:e6db5a437a7c5ec6d64289037ab1dce19616ea5feee9cee068fe91c2a39130a0
+    image: ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9
     container_name: silentsuite-server
     restart: unless-stopped
     entrypoint:
@@ -390,7 +390,7 @@ x-casaos:
 
       This app runs the SilentSuite web app and sync server with PostgreSQL. Use it from the browser, the SilentSuite Android app, or the SilentSuite desktop Bridge, which serves your data locally to CalDAV and CardDAV apps such as Thunderbird. The server itself has no CalDAV or CardDAV endpoint.
 
-      This package uses the published SilentSuite 0.5.22-beta images. It has been tested by booting the stack in CI on amd64 and arm64, not yet on a real CasaOS or ZimaOS device, and not yet with the mobile and desktop clients.
+      This package uses the published SilentSuite 0.5.26-beta images. It has been tested by booting the stack in CI on amd64 and arm64, not yet on a real CasaOS or ZimaOS device, and not yet with the mobile and desktop clients.
   tips:
     before_install:
       en_US: |
@@ -403,7 +403,7 @@ x-casaos:
   repo: https://github.com/silentsuite-io/silentsuite
   docs: https://github.com/silentsuite-io/silentsuite/blob/main/self-host/casaos/README.md
   support: https://github.com/silentsuite-io/silentsuite/issues
-  version: "0.5.22-beta"
-  update_at: "2026-11-25"
+  version: "0.5.26-beta"
+  update_at: "2026-12-19"
   release_notes:
-    en_US: First version in the app store, with SilentSuite 0.5.22-beta.
+    en_US: First version in the app store, with SilentSuite 0.5.26-beta.

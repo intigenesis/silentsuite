@@ -18,14 +18,15 @@ classifiers = [
     "License :: OSI Approved :: GNU Affero General Public License v3",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Office/Business :: Groupware",
 ]
 dependencies = [
-    "etebase>=0.32.0,<0.33",
+    "etebase==0.32.0",
     "radicale==3.9.2",
-    "peewee>=3.14.0,<4.0.0",
+    "peewee>=3.14.0,<5",
     "msgpack>=1.0.0",
-    # vobject 0.9.11 breaks the NICKNAME list round trip (tests/test_vcard_nickname_list.py); lift once it passes.
+    # vobject 0.9.11 and 0.9.12 break the NICKNAME list round trip (tests/test_vcard_nickname_list.py); lift once it passes.
     "vobject>=0.9.6,<0.9.11",
     # Time zones for scheduling-share busy time (also a vobject dependency).
     "pytz>=2024.1",

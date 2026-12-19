@@ -268,12 +268,10 @@ def _init_cache_database(db_path=None):
         if normalized_current == normalized_requested:
             return database, False
 
-    from playhouse.sqlite_ext import SqliteExtDatabase
-
     _ensure_private_cache_dir(path)
 
     with _private_umask():
-        database = SqliteExtDatabase(
+        database = pw.SqliteDatabase(
             path,
             timeout=5.0,
             pragmas={

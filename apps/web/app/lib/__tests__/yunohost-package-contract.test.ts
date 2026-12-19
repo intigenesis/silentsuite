@@ -11,10 +11,10 @@ const repoRoot = resolve(__dirname, '../../../../..')
 const packageDir = resolve(repoRoot, 'self-host/yunohost/silentsuite_ynh')
 const umbrelCompose = resolve(repoRoot, 'self-host/umbrel/silentsuite/docker-compose.yml')
 const workflowPath = resolve(repoRoot, '.github/workflows/ci-yunohost-candidate.yml')
-// Vendored copy of the v0.5.20-beta release asset umbrel-images.json, byte for byte.
-const imagesFixture = resolve(__dirname, 'fixtures/umbrel-images-v0.5.20-beta.json')
+// Vendored copy of the v0.5.26-beta release asset umbrel-images.json, byte for byte.
+const imagesFixture = resolve(__dirname, 'fixtures/umbrel-images-v0.5.26-beta.json')
 // GitHub's digest for that release asset (SHA256SUMS.txt only lists the Bridge binaries).
-const IMAGES_ASSET_SHA256 = '2aa1302ba38e02bb18f8ec796e78e1ff2ba1684c62ec302ad0780db3d8860d3b'
+const IMAGES_ASSET_SHA256 = '749d74de2fdf3c04970fe7d2474cb8031d1d4b52476430c86b1c422f0129b5ec'
 
 function readRequired(path: string): string {
   expect(existsSync(path), `missing ${relative(repoRoot, path)}`).toBe(true)
@@ -75,10 +75,10 @@ const scriptNames = ['_common.sh', 'install', 'upgrade', 'remove', 'backup', 're
 const scripts = () => scriptNames.map((name) => ({ name, text: pkg(`scripts/${name}`) }))
 
 describe('YunoHost package manifest', () => {
-  it('is a packaging v2 / helpers 2.1 manifest for one amd64 instance of 0.5.20-beta', () => {
+  it('is a packaging v2 / helpers 2.1 manifest for one amd64 instance of 0.5.26-beta', () => {
     expect(get('packaging_format')).toBe(2)
     expect(get('id')).toBe('silentsuite')
-    expect(get('version')).toBe('0.5.20-beta~ynh1')
+    expect(get('version')).toBe('0.5.26-beta~ynh1')
     expect(get('integration.helpers_version')).toBe('2.1')
     expect(get('integration.architectures')).toEqual(['amd64'])
     expect(get('integration.multi_instance')).toBe(false)
@@ -142,7 +142,7 @@ describe('YunoHost package image pins', () => {
 
   it('vendors the release asset umbrel-images.json unchanged', () => {
     expect(createHash('sha256').update(fixtureBytes()).digest('hex')).toBe(IMAGES_ASSET_SHA256)
-    expect(fixture().tag).toBe('v0.5.20-beta')
+    expect(fixture().tag).toBe('v0.5.26-beta')
   })
 
   it('pins each per-arch manifest digest from the release asset', () => {

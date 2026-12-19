@@ -19,6 +19,7 @@ import at.bitfire.ical4android.InvalidCalendarException
 import at.bitfire.vcard4android.ContactsStorageException
 import com.etebase.client.Item
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.SessionRenewal
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.birthdays.BirthdayCalendar
@@ -127,7 +128,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         val token = sessionToken.tokenFor(origin) ?: return
         val calendar = cachedCollection.col.uid
         SchedulingBusyAdd.afterUpload(calendar, uploaded.map { it.second },
-            SchedulingControlHttp(httpClient.okHttpClient, origin, token),
+            SchedulingControlHttp(SessionRenewal.client(context, settings, httpClient.okHttpClient, accountCreationId), origin, token),
             currentToken = { colMgr.fetch(calendar).stoken },
             overwritten = { itemMgr.fetchUpdates(uploaded.map { it.first }.toTypedArray(), null).data.isNotEmpty() })
     }

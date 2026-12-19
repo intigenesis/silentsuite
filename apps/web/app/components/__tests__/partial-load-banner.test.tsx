@@ -108,6 +108,27 @@ describe('PartialLoadBanner', () => {
     expect(syncState.simulateSyncCycle).toHaveBeenCalledTimes(1)
   })
 
+  it('wraps the icon and message as one item with a minimum line length, so the actions move below them on a narrow screen', () => {
+    authState.isAuthenticated = true
+    syncState.partialLoad = true
+    etebaseState.domainLoadState = { calendar: 'failed', contacts: 'failed', tasks: 'failed', notes: 'failed' }
+    const { container } = renderWithIntl(<PartialLoadBanner />)
+
+    const message = screen.getByText(/couldn't be loaded just now/i)
+    const item = message.parentElement
+    const row = item?.parentElement
+    // flex-1 alone has a basis of 0, so at 320 px the message shrank to one word per line beside the two
+    // actions instead of the actions moving to a second row. A basis of the icon, the gap and 12rem keeps
+    // the message readable and lets flex-wrap move the actions down; the icon is in the same item, so
+    // it never wraps onto a row of its own.
+    expect(item).toHaveClass('min-w-0', 'flex-[1_1_13.5rem]')
+    expect(item).toContainElement(container.querySelector('svg'))
+    expect(message.className).not.toContain('flex-[')
+    expect(row).toHaveClass('flex-wrap')
+    expect(row).toContainElement(screen.getByRole('button', { name: /retry sync/i }))
+    expect(item).not.toContainElement(screen.getByRole('button', { name: /retry sync/i }))
+  })
+
   it('uses contrasting foregrounds in both light and dark modes', () => {
     authState.isAuthenticated = true
     syncState.partialLoad = true

@@ -22,6 +22,18 @@ if [ "$#" -gt 0 ]; then
     exec "$@"
 fi
 
+# Opt-in (ETEBASE_SELF_HOST_SETUP=true): configuration comes from environment variables,
+# and the server waits for PostgreSQL and keeps or generates its key, installation
+# password and signing key under /data before the usual steps. Files it creates are
+# private (umask 077). Without the switch this block is skipped and nothing changes.
+case "$(printf '%s' "${ETEBASE_SELF_HOST_SETUP:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|1|yes)
+        umask 077
+        echo "[entrypoint] self-host setup from environment variables..."
+        python -m etebase_server.self_host_setup
+        ;;
+esac
+
 echo "[entrypoint] collecting static assets..."
 python manage.py collectstatic --noinput --verbosity 0
 

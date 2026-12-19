@@ -1645,6 +1645,10 @@ function typedSince(id: string, authorized: MountedNoteEditor | undefined, perio
   return !current.isClean() || (current === authorized && current.periodGen() !== period)
 }
 
+// Shown when a save failed for a reason the server or this browser reported, never for a refusal
+// or an offline save. The text stays in the editor, held as not saved.
+const NOTE_SAVE_FAILED_TOAST = 'Note not saved: the server did not confirm the change. Your text is still here.'
+
 /** A move this store refused before anything was written; `toast` says why and that nothing moved. */
 class NoteMoveRefusedError extends Error {
   constructor(name: string, message: string, readonly toast: string) {
@@ -1934,7 +1938,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
           console.error('[note-store] Failed to sync note update to Etebase', getSafeErrorDetails(err))
           // A refused session token (401) ends the session and keeps this text (#1267): no try-again toast.
-          if (!isSyncSessionRefusal(err) || !await endSessionOnSyncRefusal(err)) showErrorToast('Failed to save note. Please try again.')
+          if (!isSyncSessionRefusal(err) || !await endSessionOnSyncRefusal(err)) showErrorToast(NOTE_SAVE_FAILED_TOAST)
           rollback()
           return false
         }
@@ -1968,7 +1972,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
         console.error('[note-store] Failed to sync note update to Etebase', getSafeErrorDetails(err))
-        if (!isSyncSessionRefusal(err) || !await endSessionOnSyncRefusal(err)) showErrorToast('Failed to save note. Please try again.')
+        if (!isSyncSessionRefusal(err) || !await endSessionOnSyncRefusal(err)) showErrorToast(NOTE_SAVE_FAILED_TOAST)
         return false
       }
     },
@@ -2026,7 +2030,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
         console.error('[note-store] Failed to sync note deletion to Etebase', getSafeErrorDetails(err))
-        showErrorToast('Failed to delete note. Please try again.')
+        showErrorToast('Note not deleted: the delete could not be completed. The note is still in your list.')
         return false
       }
     },
@@ -2095,7 +2099,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
         console.error('[note-store] Failed to move note', getSafeErrorDetails(err))
-        showErrorToast(err instanceof NoteMoveRefusedError ? err.toast : 'Failed to move note. Please try again.')
+        showErrorToast(err instanceof NoteMoveRefusedError ? err.toast : 'Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.')
         return null
       }
     },

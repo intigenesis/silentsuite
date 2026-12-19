@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import peewee as pw
 import pytest
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge import config
 from silentsuite_bridge import local_cache as local_cache_module
@@ -69,7 +69,7 @@ def test_sync_collection_report_emits_literal_404_for_remote_deletion(
     caplog,
 ):
     app = _application(tmp_path, monkeypatch)
-    database = SqliteExtDatabase(
+    database = SqliteDatabase(
         config.DATABASE_FILE,
         pragmas={"foreign_keys": 1},
     )

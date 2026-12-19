@@ -5,14 +5,14 @@
 #=================================================
 
 # shellcheck disable=SC2034  # read through ${!name} in _silentsuite_image_ref
-# Released v0.5.20-beta images, pinned per architecture. These digests are the
+# Released v0.5.26-beta images, pinned per architecture. These digests are the
 # amd64Digest/arm64Digest values of the release asset umbrel-images.json.
-server_repo="ghcr.io/silent-suite/silentsuite-server"
-server_digest_amd64="sha256:74e078a5d01b565152db6abe5ecb3ed7a3148055c8835e7128e636ef53bc5253"
-server_digest_arm64="sha256:b7fdd0494cd709366c7648bfa1976721ef12829af44a56ab5a0c8ede789266cb"
-web_repo="ghcr.io/silent-suite/silentsuite-web-selfhost"
-web_digest_amd64="sha256:3793c9e037c26d7b7e396cafd903362047aa8b7e2c6c6479eaa3d78d93bd0ef1"
-web_digest_arm64="sha256:f67dab2687f3fb3632606ce695cdeb770e61870ee45cb4039042b2f600b3c7d7"
+server_repo="ghcr.io/silentsuite-io/silentsuite-server"
+server_digest_amd64="sha256:c55c69853a4211fba4b1f704151c8b853ff3a838f72da5f639e9485e50131f7e"
+server_digest_arm64="sha256:3ecb4f2663c7a537f090d303f76f5c50ce39c2284f9400acc9910c77509e032c"
+web_repo="ghcr.io/silentsuite-io/silentsuite-web-selfhost"
+web_digest_amd64="sha256:bbb03b11e42f8e3ad925778ebcc3f649f0f1bee54a04e7f4e74494674cee8700"
+web_digest_arm64="sha256:fff82b00e80d951ebf211679b4644147cbc2caf66f86f34caf3a8662c97ec451"
 
 # Transient identity and directory for the download, removed after each fetch.
 fetch_user="silentsuite-fetch"

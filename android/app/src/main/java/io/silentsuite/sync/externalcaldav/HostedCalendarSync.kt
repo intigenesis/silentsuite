@@ -17,6 +17,7 @@ import at.bitfire.ical4android.Event
 import com.etebase.client.FetchOptions
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import io.silentsuite.sync.SessionRenewal
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
@@ -124,7 +125,8 @@ internal object HostedCalendarSync {
         val username = settings.username()
         val binding = UUID.nameUUIDFromBytes("$generation\u0000$origin\u0000$username".toByteArray())
         val current = SyncRunGuard(context, account, generation) {
-            guard.mayWrite() && settings.etebaseSession == session && settings.uri?.toString()?.toHttpUrlOrNull() == principal &&
+            // A renewal keeps the row and generation; a sign-in replacement still stops the run.
+            guard.mayWrite() && SessionRenewal.sameSession(session, settings.etebaseSession) && settings.uri?.toString()?.toHttpUrlOrNull() == principal &&
                 settings.username() == username
         }
         HttpClient.Builder(context, settings, interactiveCertificates = false, networkLogging = false).build().use { http ->
@@ -135,7 +137,8 @@ internal object HostedCalendarSync {
             // The SDK exposes no token getter. Use a bounded authenticated request even
             // for accounts with no native calendars and never persist the captured token.
             sdk.collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
-            val api = HostedDavHttp(http.okHttpClient, origin, requireNotNull(capture.tokenFor(origin)))
+            val api = HostedDavHttp(SessionRenewal.client(context, settings, http.okHttpClient, generation), origin,
+                requireNotNull(capture.tokenFor(origin)))
             val drafts = HostedDrafts(cache.hostedDraftsDirectory, binding, sdk.collectionManager,
                 cache.replicaDirectory(principal.toString(), generation)) { uid ->
                 cache.collectionGet(sdk.collectionManager, uid).col

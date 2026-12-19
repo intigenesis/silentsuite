@@ -156,8 +156,8 @@ jobs:
           new="$PACKAGE/docker-compose.yml"
           old="$RUNNER_TEMP/previous-release.yml"
           sed \
-            -e 's|silentsuite-web-selfhost:v0.5.22-beta@sha256:[0-9a-f]*|silentsuite-web-selfhost:v0.5.20-beta@sha256:5156f5d9b67db5c7a6dcdf51c603b104e4c3ec6e2789ad2a6552431fd66e8088|' \
-            -e 's|silentsuite-server:v0.5.22-beta@sha256:[0-9a-f]*|silentsuite-server:v0.5.20-beta@sha256:6a5ab47d21feeed4fc05379258e8c2686e1fa67138dbd6570900eea732b0c7bb|' \
+            -e 's|ghcr.io/silentsuite-io/silentsuite-web-selfhost:v0.5.26-beta@sha256:[0-9a-f]*|ghcr.io/silent-suite/silentsuite-web-selfhost:v0.5.20-beta@sha256:5156f5d9b67db5c7a6dcdf51c603b104e4c3ec6e2789ad2a6552431fd66e8088|' \
+            -e 's|ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:[0-9a-f]*|ghcr.io/silent-suite/silentsuite-server:v0.5.20-beta@sha256:6a5ab47d21feeed4fc05379258e8c2686e1fa67138dbd6570900eea732b0c7bb|' \
             "$new" > "$old"
           ! cmp -s "$old" "$new"
           python -I scripts/casaos-package-update-check.py "$old" "$new" update

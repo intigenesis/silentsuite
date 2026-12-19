@@ -322,7 +322,8 @@ class UnsyncedNotesSignOutPolicyTest {
                 plain.contains(".setMessage(R.string.account_delete_confirmation_text)"))
         assertTrue("the plain question's own button asks for the sign-out", plain.contains(
             ".setPositiveButton(R.string.navigation_drawer_logout) { _, _ ->\n                signOutModel.begin()\n"))
-        assertTrue(stringText("account_delete_confirmation_text").contains("server session stays valid until it expires"))
+        // Sign-out now also ends the server session, so the text must not claim it stays valid.
+        assertTrue(stringText("account_delete_confirmation_text").let { it.contains("Your server data is kept.") && !it.contains("server session") })
         val answer = body(activity, "internal fun onUnsyncedNotesAnswer(")
         assertTrue("an answer for another account is reported as an end without a sign-out", answer.contains(
             "if (signOutModel.identity() != identity) {\n            $hook\n            return\n        }"))

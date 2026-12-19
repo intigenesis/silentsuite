@@ -14,6 +14,11 @@ const mockNotebookState = {
     { id: 'notes-3', name: 'Shared', color: '#10b981', visible: true, accessLevel: 2 },
   ],
   activeListId: 'notes-1',
+  // Nothing is selected: the narrowing has its own tests, on the real store.
+  narrowedListIds: [] as string[],
+  narrowTo: vi.fn(),
+  toggleNarrowed: vi.fn(),
+  clearNarrowing: vi.fn(),
   toggleVisibility: vi.fn(),
   setActiveList: vi.fn(),
   getNextColor: vi.fn(() => '#10b981'),
@@ -300,7 +305,7 @@ describe('NotebookListPanel', () => {
     expect(hasReturned()).toBe(true)
     expect(useToastStore.getState().toasts).toEqual([expect.objectContaining({
       variant: 'error',
-      message: 'Failed to create notebook. Please try again.',
+      message: 'Notebook not created: the server did not confirm it.',
     })])
     expect(screen.getByLabelText('Notebook name')).toHaveValue('Recipes')
 

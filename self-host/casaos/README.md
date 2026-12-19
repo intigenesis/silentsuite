@@ -5,7 +5,7 @@
 repository builds both the ZimaOS store and the legacy CasaOS store. Until the app is listed
 there, nothing here is installable from the store.
 
-The app runs five containers from the published SilentSuite 0.5.22-beta images:
+The app runs five containers from the published SilentSuite 0.5.26-beta images:
 
 | Container | What it does |
 |---|---|

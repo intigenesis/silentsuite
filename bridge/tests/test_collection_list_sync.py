@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import msgpack
 import pytest
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge import birthdays, local_cache
 from silentsuite_bridge.local_cache import (
@@ -19,7 +19,7 @@ from silentsuite_bridge.local_cache import (
 
 
 def _database(path):
-    database = SqliteExtDatabase(str(path), pragmas={"foreign_keys": 1})
+    database = SqliteDatabase(str(path), pragmas={"foreign_keys": 1})
     db.database_proxy.initialize(database)
     database.create_tables(
         [

@@ -32,18 +32,18 @@ ETEBASE_BUILD_INPUTS = BRIDGE_ROOT / "requirements-etebase-build.in"
 ETEBASE_BUILD_SYSTEM = {"maturin"}
 ETEBASE_BUILD_COMMAND = (
     "uv pip compile requirements-etebase-build.in --python-platform x86_64-apple-darwin "
-    "--python-version 3.12 --only-binary :all: --generate-hashes -o requirements-etebase-build.txt"
+    "--python-version 3.15 --only-binary :all: --generate-hashes -o requirements-etebase-build.txt"
 )
 
 PYPROJECT_SOURCE = "silentsuite-bridge (pyproject.toml)"
 INPUTS_SOURCE = "-r requirements-lock.in"
 COMPILE_COMMAND = (
     "uv pip compile pyproject.toml requirements-lock.in --extra dev --extra tray "
-    "--overrides requirements-lock-overrides.txt --universal --python-version 3.12 "
+    "--overrides requirements-lock-overrides.txt --universal --python-version 3.15 "
     "--only-binary :all: --generate-hashes -o requirements-lock.txt"
 )
 
-# The five release lanes in .github/workflows/build-bridge.yml, all CPython 3.12.
+# The five release lanes in .github/workflows/build-bridge.yml, all CPython 3.15.3.
 RELEASE_LANES = {
     "linux-x86_64": {"sys_platform": "linux", "platform_system": "Linux", "platform_machine": "x86_64"},
     "linux-arm64": {"sys_platform": "linux", "platform_system": "Linux", "platform_machine": "aarch64"},
@@ -59,8 +59,8 @@ def lane_environment(lane: str) -> dict[str, str]:
         {
             "implementation_name": "cpython",
             "platform_python_implementation": "CPython",
-            "python_version": "3.12",
-            "python_full_version": "3.12.16",
+            "python_version": "3.15",
+            "python_full_version": "3.15.3",
             "os_name": "nt" if lane.startswith("windows") else "posix",
         }
     )
@@ -216,7 +216,7 @@ def test_lock_matches_pyproject():
         ('requires = ["hatchling"]', 'requires = ["hatchling>=2"]'),
         ('"appdirs>=1.4.3",', '"appdirs>=1.4.3",\n    "click>=8",'),
         ('"radicale==3.9.2"', '"radicale==3.9.3"'),
-        ('"etebase>=0.32.0,<0.33"', '"etebase>=0.32.1,<0.33"'),
+        ('"etebase==0.32.0"', '"etebase==0.32.1"'),
         ('"ruff>=0.1.0",', ""),
         ('"pytest>=7.0"', "\"pytest>=7.0 ; sys_platform == 'linux'\""),
     ],

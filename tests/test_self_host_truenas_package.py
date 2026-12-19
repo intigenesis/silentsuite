@@ -37,8 +37,8 @@ def test_the_catalog_identity_matches_the_directory():
 def test_web_and_server_are_one_published_release():
     server = VALUES["images"]["image"]
     web = VALUES["images"]["web_image"]
-    assert server["repository"] == "ghcr.io/silent-suite/silentsuite-server"
-    assert web["repository"] == "ghcr.io/silent-suite/silentsuite-web-selfhost"
+    assert server["repository"] == "ghcr.io/silentsuite-io/silentsuite-server"
+    assert web["repository"] == "ghcr.io/silentsuite-io/silentsuite-web-selfhost"
     server_tag, web_tag = server["tag"].split("@")[0], web["tag"].split("@")[0]
     assert server_tag == web_tag
     assert re.fullmatch(r"v\d+\.\d+\.\d+-beta(\.\d+)?", server_tag)

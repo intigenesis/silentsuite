@@ -87,7 +87,10 @@ internal class HostedPlan {
         return http.newBuilder().addInterceptor { chain ->
             val original = chain.request()
             val auth = original.header("Authorization")
-            if (auth == null || !auth.matches(token) || EtebaseClientCertificates.origin(original.url) != origin)
+            // Session endpoints carry no plan state. A session renewal's logout passes here while
+            // another thread may hold this plan's monitor and wait for that renewal.
+            if (auth == null || !auth.matches(token) || EtebaseClientCertificates.origin(original.url) != origin ||
+                original.url.encodedPath.contains("/api/v1/authentication/"))
                 return@addInterceptor chain.proceed(original)
             refresh(planClient, auth)
             // A 503 is explicit uncertainty. Do not send queued writes against stale access.
@@ -120,7 +123,7 @@ internal class HostedPlan {
         if (!hosted(settings.uri?.toString())) return Selection.FAILED
         HttpClient.Builder(context, settings).build().use { client ->
             val capture = SessionTokenCapture()
-            val http = bounded(client.okHttpClient)
+            val http = SessionRenewal.client(context, settings, bounded(client.okHttpClient))
             val sdk = EtebaseLocalCache.getEtebase(context, http.newBuilder().addInterceptor(capture).build(), settings)
             val manager = sdk.collectionManager
             // The server denies reads of paused incoming shares. Check their pinned local copy;

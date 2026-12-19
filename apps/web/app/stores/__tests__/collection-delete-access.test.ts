@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 // Only a collection admin may delete a collection: deleting it removes it for
 // the owner and every member. Etebase access: 0 read-only, 1 admin, 2 read/write.
@@ -55,6 +55,24 @@ describe('deleteCollection access', () => {
 
     expect(deleted).toBe(true)
     expect(coreMock.deleteCollection).toHaveBeenCalledTimes(1)
+  })
+
+  it('untracks the deleted collection from the engine published while the delete ran', async () => {
+    install(collection('cal-admin', 1))
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+    let finishDelete!: () => void
+    coreMock.deleteCollection.mockImplementation(() => new Promise<void>((resolve) => { finishDelete = resolve }))
+    const deleting = useEtebaseStore.getState().deleteCollection('calendar', 'cal-admin')
+    await vi.waitFor(() => expect(coreMock.deleteCollection).toHaveBeenCalledTimes(1))
+    // The engine starts tracking every collection the store listed, then is published.
+    const engine = { trackCollection: vi.fn(), untrackCollection: vi.fn() }
+    useEtebaseStore.setState({ syncEngine: engine } as any)
+    onTestFinished(() => { useEtebaseStore.setState({ syncEngine: null } as any) })
+    finishDelete()
+
+    expect(await deleting).toBe(true)
+    expect(useEtebaseStore.getState().collections.calendar.map((c: any) => c.uid)).toEqual(['cal-own'])
+    expect(engine.untrackCollection).toHaveBeenCalledWith('cal-admin')
   })
 })
 

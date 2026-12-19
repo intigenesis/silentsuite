@@ -1228,7 +1228,8 @@ def test_bridge_build_container_inputs_are_pinned_and_verified():
     source_build = script.index("bash scripts/build_linux_etebase.sh")
     package = script.index("pyinstaller silentsuite-bridge.spec")
     check = script.index("check_frozen_etebase.py dist/silentsuite-bridge --verify-linux-openssl")
-    assert verify < install < source_build < package < check
+    tls_check = script.index("python scripts/check_linux_etebase_tls.py")
+    assert verify < install < source_build < package < check < tls_check
 
 
 ALLOWED_RELEASE_SECRETS = {

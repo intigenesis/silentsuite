@@ -30,7 +30,7 @@ const storeMock = vi.hoisted(() => ({
     restoreBlocked: false,
     domainLoadState: { calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded', preferences: 'loaded' },
   },
-  notebookState: { lists: [] as Notebook[], activeListId: 'all' },
+  notebookState: { lists: [] as Notebook[], activeListId: 'all', narrowedListIds: [] as string[], toggleNarrowed: () => {}, addToNarrowing: () => {}, clearNarrowing: () => {} },
   syncState: { isOnline: true },
   authState: { canWrite: () => true },
 }))

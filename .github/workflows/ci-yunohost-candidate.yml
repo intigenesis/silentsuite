@@ -1,7 +1,7 @@
 name: CI YunoHost Candidate
 
 # Checks the YunoHost package in self-host/yunohost/silentsuite_ynh against the published
-# v0.5.20-beta images. Nothing is published; every credential is a synthetic per-run value.
+# v0.5.26-beta images. Nothing is published; every credential is a synthetic per-run value.
 
 on:
   pull_request:

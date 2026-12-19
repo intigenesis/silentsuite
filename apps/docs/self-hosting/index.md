@@ -17,6 +17,7 @@ Run the SilentSuite sync server on your own infrastructure. Your data stays on y
 | [Architecture](./architecture.md) | How the services fit together |
 | [Troubleshooting](./troubleshooting.md) | Common issues and how to fix them |
 | [Uninstalling](./uninstalling.md) | How to remove SilentSuite |
+| Home server apps | [Umbrel](./umbrel.md), [CasaOS and ZimaOS](./casaos.md), [Dokploy](./dokploy.md), [YunoHost](./yunohost.md), [Synology, QNAP, OpenMediaVault and Portainer](./nas.md) |
 
 ---
 

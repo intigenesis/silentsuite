@@ -538,7 +538,8 @@ function buildInitialDomainPublish(
   }
 }
 
-const androidTrackedCollections = new WeakMap<object, Set<string>>()
+/** The collections each engine tracks here: tracking one again would reset its sync token. */
+const engineTrackedCollections = new WeakMap<object, Set<string>>()
 
 function trackCollectionWithSyncEngine(
   syncEngine: any | null,
@@ -549,20 +550,44 @@ function trackCollectionWithSyncEngine(
 ): boolean {
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
   if (!syncEngine || !androidDomainVisible(type)) return false
-  if (isAndroidBundle) {
-    const tracked = androidTrackedCollections.get(syncEngine) ?? new Set<string>()
-    if (tracked.has(collectionUid)) return true
-    tracked.add(collectionUid)
-    androidTrackedCollections.set(syncEngine, tracked)
-  }
+  const tracked = engineTrackedCollections.get(syncEngine) ?? new Set<string>()
+  if (tracked.has(collectionUid)) return true
+  tracked.add(collectionUid)
+  engineTrackedCollections.set(syncEngine, tracked)
   syncEngine.trackCollection(collectionType as CollectionType, collectionUid)
   return true
 }
 
 function untrackCollectionWithSyncEngine(syncEngine: any | null, collectionUid: string): void {
   if (!syncEngine) return
-  androidTrackedCollections.get(syncEngine)?.delete(collectionUid)
+  engineTrackedCollections.get(syncEngine)?.delete(collectionUid)
   syncEngine.untrackCollection(collectionUid)
+}
+
+/**
+ * The store publishes an engine only after its first poll, and the engine tracks the collections
+ * it was started with. A collection the store listed meanwhile (a create, a discovery) found no
+ * engine to track it, and discovery skips a collection the store already lists, so no poll would
+ * ever read it; one the store dropped meanwhile (a delete, a discovery) found none to untrack it.
+ * Right before the publish, the engine untracks what the store no longer lists (`listed`) and
+ * tracks every listed collection of a visible type; the ones it already tracks are left as they are.
+ * The engine is started and not yet published, so no teardown can reach it. Both callers check the
+ * account epoch right before this synchronous call, so no run is known to throw here; the stop is
+ * defensive, as `startSyncEngine` stops an engine whose start fails.
+ */
+function trackListedCollections(syncEngine: any, listed: Record<CollectionTypeKey, any[]>, accountEpoch: number): void {
+  try {
+    const listedUids = new Set(Object.values(listed).flatMap((collections) => collections.map((collection) => collection.uid)))
+    for (const uid of [...(engineTrackedCollections.get(syncEngine) ?? [])]) {
+      if (!listedUids.has(uid)) untrackCollectionWithSyncEngine(syncEngine, uid)
+    }
+    for (const [key, colType] of COLLECTION_DEFINITIONS) {
+      for (const collection of listed[key]) trackCollectionWithSyncEngine(syncEngine, key, colType, collection.uid, accountEpoch)
+    }
+  } catch (err) {
+    syncEngine.stop()
+    throw err
+  }
 }
 
 /**
@@ -4189,6 +4214,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         engine.stop()
         return
       }
+      trackListedCollections(engine, get().collections, accountEpoch)
       set({ syncEngine: engine, isInitialized: true })
       diagnostics.persist()
       logger.debug('[etebase-store] SyncEngine started')
@@ -4223,7 +4249,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   createCollection: async (type: CollectionTypeKey, name: string, color?: string, options?: { suppressErrorToast?: boolean }) => {
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
-    const { account, syncEngine, collections: existing } = get()
+    const { account, collections: existing } = get()
     if (type !== 'preferences' && useAuthStore.getState().hostedPlan === 'free') {
       const usage = currentUsage()
       const owned = existing[type].filter(c => usage?.ownedCollections.includes(c.uid) ?? c.accessLevel === 1)
@@ -4259,6 +4285,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         ...collections,
         [type]: [...collections[type], collection],
       }
+      // The engine the store holds now: one published while the create ran was started without it.
+      const syncEngine = get().syncEngine
       const tracked = trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
       // A collection listing already out may answer without it.
       collectionCreated(type, collection.uid, accountEpoch, tracked ? syncEngine : null)
@@ -4276,7 +4304,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   deleteCollection: async (type: CollectionTypeKey, collectionUid: string, options) => {
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
-    const { account, collections, domainLoadState, syncEngine, accountFingerprint } = get()
+    const { account, collections, domainLoadState, accountFingerprint } = get()
     const collection = resolveCollection(collections, type, collectionUid)
     if (!account || !collection) {
       logger.warn(`[etebase-store] Cannot delete ${type} collection ${collectionUid}: missing account or collection`)
@@ -4334,7 +4362,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         ...get().collections,
         [type]: get().collections[type].filter((existing) => existing.uid !== collection.uid),
       }
-      untrackCollectionWithSyncEngine(syncEngine, collection.uid)
+      // The engine the store holds now: one published while the delete ran tracks the collection too.
+      untrackCollectionWithSyncEngine(get().syncEngine, collection.uid)
       set({
         collections: newCollections,
         itemCache: newItemCache,
@@ -4405,7 +4434,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const restored: CollectionTypeKey[] = []
     if (!isAndroidBundle || !syncEngine) return restored
     const accountEpoch = getAccountEpoch()
-    const tracked = androidTrackedCollections.get(syncEngine)
+    const tracked = engineTrackedCollections.get(syncEngine)
     for (const [type, colType] of COLLECTION_DEFINITIONS) {
       for (const { uid } of collections[type]) {
         if (!androidDomainVisible(type)) {
@@ -4464,6 +4493,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const cleanupPromises: Promise<unknown>[] = []
       const incomplete: Partial<DomainLoadState> = {}
       let removedCollectionCount = 0
+      // The engine the store holds now, as this listing is applied: one published while it was out
+      // tracks only what the store listed then.
+      const engineNow = get().syncEngine
 
       for (const [type, colType] of COLLECTION_DEFINITIONS) {
         if (scope && type !== scope) continue
@@ -4508,7 +4540,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         for (const collectionUid of removedUids) {
           assertCurrentAccountEpoch(accountEpoch)
           removedCollectionCount++
-          untrackCollectionWithSyncEngine(syncEngine, collectionUid)
+          untrackCollectionWithSyncEngine(engineNow, collectionUid)
           removedCollections.add(collectionUid)
           cleanupPromises.push(removeQueuedMutationsForCollection(type, collectionUid, true, accountEpoch, accountFingerprint))
           const remove = () => removeItemsFromDomainStore(type, collectionUid, undefined, accountEpoch)
@@ -4517,10 +4549,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
         for (const collection of activeCollections[type]) {
           if (previousUids.has(collection.uid)) continue
-          // A kept collection this engine tracked from its create keeps its sync token: tracking it
-          // again resets it. One created before this engine existed is tracked here.
-          if (keptUids.has(collection.uid) && trackedSinceCreate(collection.uid, syncEngine)) continue
-          trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
+          // A kept collection this engine already tracks keeps its sync token: tracking it again
+          // resets it.
+          if (keptUids.has(collection.uid) && trackedSinceCreate(collection.uid, engineNow)) continue
+          trackCollectionWithSyncEngine(engineNow, type, colType, collection.uid, accountEpoch)
         }
       }
 
@@ -4579,6 +4611,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             engine.stop()
             throw new AccountBoundaryChangedError()
           }
+          trackListedCollections(engine, get().collections, accountEpoch)
           set({ syncEngine: engine })
         } catch (err) {
           if (isCurrentAccountEpoch(accountEpoch) && !get().syncEngine) pendingSyncEngineStart = pendingStart

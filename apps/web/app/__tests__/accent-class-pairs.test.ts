@@ -10,7 +10,7 @@
 // inside another file's tinted container) are listed in CROSS_FILE_PAIRS below.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import ts from 'typescript'
 import resolveConfig from 'tailwindcss/resolveConfig'
 import { describe, expect, it } from 'vitest'
@@ -137,7 +137,8 @@ function scanFile(path: string): Pair[] {
   // A component that takes a className and is given one elsewhere in the file (e.g. cva's
   // buttonVariants({ className })) is reached through alternatives() of that expression.
   const pairs: Pair[] = []
-  const name = relative(WEB, path)
+  // Keys use forward slashes on every platform; relative() gives backslashes on Windows.
+  const name = relative(WEB, path).split(sep).join('/')
   const walk = (node: ts.Node, inheritedText: ClassColour[], inheritedBg: ClassColour[]) => {
     let text = inheritedText
     let bg = inheritedBg

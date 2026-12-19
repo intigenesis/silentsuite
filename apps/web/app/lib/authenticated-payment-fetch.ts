@@ -15,8 +15,9 @@ let refreshing: { account: string | null; epoch: number; promise: Promise<boolea
  * ambiguity never reaches refresh or request replay. Each panel captures its
  * original identity; even a completed refresh cannot replay across accounts.
  */
-export function createAuthenticatedPaymentFetch(account: string | null, epoch: number): BillingV2Fetch {
-  const current = () => getAccountEpoch() === epoch && (useAuthStore.getState().user?.id ?? null) === account
+export function createAuthenticatedPaymentFetch(account: string | null, epoch: number, allowed: () => boolean = () => true): BillingV2Fetch {
+  // `allowed` lets a caller stop a replay too, e.g. once an Experimental switch is turned off.
+  const current = () => allowed() && getAccountEpoch() === epoch && (useAuthStore.getState().user?.id ?? null) === account
   return async (input, init) => {
     if (!current()) throw new Error('Payment account changed. Reopen payment settings.')
     const response = await fetch(input, init)

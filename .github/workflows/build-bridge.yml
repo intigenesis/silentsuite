@@ -113,13 +113,16 @@ jobs:
           persist-credentials: false
 
       # -----------------------------------------------------------------------
-      # 3. Python 3.12
+      # 3. Python 3.15.3
       # -----------------------------------------------------------------------
-      - name: Set up Python 3.12
+      # An exact patch release, so an interpreter change is a reviewed edit. The
+      # smoke test checks the frozen binary carries this interpreter's runtime.
+      # The linux-arm64 container image below pins the same version.
+      - name: Set up Python 3.15.3
         if: matrix.os-label != 'linux-arm64'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.3"
 
       # -----------------------------------------------------------------------
       # 4. Rust for native lanes that build SDK wheels from source
@@ -249,9 +252,10 @@ jobs:
             exit 1
           fi
           if [[ "${{ matrix.os-label }}" == "linux-x86_64" ]]; then
-            python scripts/check_frozen_etebase.py "$BINARY" --verify-linux-openssl
+            python scripts/check_frozen_etebase.py "$BINARY" --verify-linux-openssl --python 3.15.3
+            python scripts/check_linux_etebase_tls.py
           else
-            python scripts/check_frozen_etebase.py "$BINARY"
+            python scripts/check_frozen_etebase.py "$BINARY" --python 3.15.3
           fi
           echo "Smoke test passed."
 
@@ -313,7 +317,7 @@ jobs:
         timeout-minutes: 45
         shell: bash
         env:
-          ARM_IMAGE: arm64v8/python:3.12.16-slim-trixie@sha256:b2d51a2cc64ddc1b9acdab76aaac1708f1c80fded8ad2e4b76638ec0bc403565
+          ARM_IMAGE: arm64v8/python:3.15.3-slim-trixie@sha256:07ba02fbbf6c80f3738010a279142f2655655bf15de9c43d5ae258dd5c9ddc77
         run: |
           test "$(uname -m)" = aarch64
           docker run --rm -i --platform linux/arm64 \
@@ -367,7 +371,8 @@ jobs:
               echo "ERROR: frozen binary could not list accounts (etebase did not load)" >&2
               exit 1
             fi
-            python scripts/check_frozen_etebase.py dist/silentsuite-bridge --verify-linux-openssl
+            python scripts/check_frozen_etebase.py dist/silentsuite-bridge --verify-linux-openssl --python 3.15.3
+            python scripts/check_linux_etebase_tls.py
             echo "=== Rename + checksum (inside container to avoid permission issues) ==="
             mv dist/silentsuite-bridge dist/${{ matrix.asset-name }}
             (cd dist && sha256sum "${{ matrix.asset-name }}" > "${{ matrix.asset-name }}.sha256")

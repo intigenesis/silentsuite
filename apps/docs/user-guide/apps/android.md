@@ -117,7 +117,7 @@ Open **Settings → Experimental** for your account and turn on **Calendar, Task
 The setting is off by default.
 These screens require a hosted SilentSuite account.
 
-Opening the web app offline shows no items until you reconnect. Creating and
+Opening these screens offline shows no items until you reconnect. Creating and
 editing items and changing Favorites need a connection. Deletions saved
 offline are sent when you’re back online with the web app open. You can view
 existing contact photos in these screens. To add or change a photo, use the
@@ -129,6 +129,18 @@ Turn on **Web home** under **Settings → Experimental** to open your
 account’s web home from the launcher. It is off by default. It requires a
 hosted SilentSuite account and a separate web sign-in, which the app can
 remember on this device.
+
+The web home can keep an offline copy (Experimental). It is off by default. In
+the web home, open **Settings → Experimental** and turn on **Keep an offline
+copy on this device**.
+
+- **Where the switch appears:** only in the web home, and only while the app remembers your web sign-in.
+- **What it holds:** the sections you use in the web home.
+- **Sections you turn off later:** a section you set to **Only sync to Android** stays in the copy, not shown, until you remove the copy.
+- **Who can read it:** anyone who can open the app on this device.
+- **Password changes:** changing your password does not stop that while the device can't reach the server, for example when it stays offline.
+- **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Turning the clock back before opening the app gets past this.
+- **Removal:** turning the switch off or choosing **Sign out of web app** removes the copy.
 
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.
@@ -276,7 +288,7 @@ With the default settings, an edit you save on mobile data waits for Wi-Fi unles
 
 ## Sign Out
 
-Android sign-out stops sync and removes the selected account from this device. The corresponding session on the server remains valid until it expires or is revoked separately.
+Android sign-out stops sync and removes the selected account from this device. It also ends the session on the server when the server can be reached.
 
 Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
 

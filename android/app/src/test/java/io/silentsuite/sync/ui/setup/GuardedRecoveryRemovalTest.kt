@@ -131,10 +131,19 @@ class GuardedRecoveryRemovalTest {
             "allows = { hold -> GuardedRecoveryRemoval.allowsOnDevice(appContext, account, hold) },\n" +
             "                        exact = { GuardedRecoveryRemoval.exactOnDevice(appContext, account, creationId) },"))
         // Its removal never asks the authenticator, so it takes the refusal notification away itself.
+        // For the same reason it ends the server session itself, only once the guards allowed this exact removal,
+        // and lifts the sign-out marker again when the row stays.
         assertTrue(begin, begin.contains("remove = { done ->\n" +
-            "                            val cleared = NotesRemovalNotice.clearAfter(appContext, done)\n" +
+            "                            // Its removal never asks the authenticator, so it ends the session itself.\n" +
+            "                            SessionRenewal.endSession(appContext, account, creationId)\n" +
+            "                            val cleared = NotesRemovalNotice.clearAfter(appContext) { removed ->\n" +
+            "                                if (!removed) SessionRenewal.signOutAbandoned(account.name, creationId)\n" +
+            "                                done(removed)\n" +
+            "                            }\n" +
             "                            AndroidCompat.removeAccount(manager, account, cleared)\n"))
         assertEquals("the one removal of the row is the guarded one", 1,
             Regex("""AndroidCompat\.removeAccount\(""").findAll(model).count())
+        assertEquals("the session ends only inside the guarded removal", 1,
+            Regex("""SessionRenewal\.endSession\(""").findAll(model).count())
     }
 }

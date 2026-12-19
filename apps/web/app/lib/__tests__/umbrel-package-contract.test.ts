@@ -12,10 +12,10 @@ const workflowPath = resolve(repoRoot, '.github/workflows/ci-umbrel-candidate.ym
 
 const POSTGRES_DIGEST = '81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e'
 const NGINX_UNPRIVILEGED_DIGEST = 'f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03'
-// Released v0.5.20-beta images: release tag and multi-arch index digest kept together.
-const RELEASE_VERSION = '0.5.20-beta'
-const WEB_IMAGE = 'ghcr.io/silent-suite/silentsuite-web-selfhost:v0.5.20-beta@sha256:5156f5d9b67db5c7a6dcdf51c603b104e4c3ec6e2789ad2a6552431fd66e8088'
-const SERVER_IMAGE = 'ghcr.io/silent-suite/silentsuite-server:v0.5.20-beta@sha256:6a5ab47d21feeed4fc05379258e8c2686e1fa67138dbd6570900eea732b0c7bb'
+// Released v0.5.26-beta images: release tag and multi-arch index digest kept together.
+const RELEASE_VERSION = '0.5.26-beta'
+const WEB_IMAGE = 'ghcr.io/silentsuite-io/silentsuite-web-selfhost:v0.5.26-beta@sha256:ad1bfe6c08a6b2d54f7162ac38eaf828b3c5d066ea488a94bd3a82ce2e755a53'
+const SERVER_IMAGE = 'ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9'
 const PINNED_ACTIONS: Record<string, string> = {
   'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
   'docker/setup-buildx-action': 'bb05f3f5519dd87d3ba754cc423b652a5edd6d2c',
@@ -98,7 +98,7 @@ describe('Umbrel package', () => {
     expect(copy).not.toMatch(/\bssh\b|docker logs|\.env\b|bootstrap|token/i)
   })
 
-  it('declares the released upstream version 0.5.20-beta', () => {
+  it('declares the released upstream version 0.5.26-beta', () => {
     expect(manifest().version).toBe(RELEASE_VERSION)
   })
 
