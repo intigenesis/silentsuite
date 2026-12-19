@@ -86,12 +86,16 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
   // A keyboard can send Enter as a composition key that keydown does not name, so the line
   // break is also refused where the browser reports what it is about to insert. React's
   // onBeforeInput is built from other events and never sees this, hence the native listener.
+  // Done on such a keyboard arrives only as this line break, so it folds the title as Enter does.
   useEffect(() => {
     const field = fieldRef.current
     if (!field) return
     const refuseBreak = (event: Event) => {
       const type = (event as InputEvent).inputType
-      if (type === 'insertLineBreak' || type === 'insertParagraph') event.preventDefault()
+      if (type === 'insertLineBreak' || type === 'insertParagraph') {
+        event.preventDefault()
+        setFolded(true)
+      }
     }
     field.addEventListener('beforeinput', refuseBreak)
     return () => field.removeEventListener('beforeinput', refuseBreak)
