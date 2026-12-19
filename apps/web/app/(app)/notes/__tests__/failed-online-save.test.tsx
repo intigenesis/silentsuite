@@ -624,6 +624,35 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await queuedEntries()).toEqual([])
   })
 
+  it('allows no fourth automatic send for more typing on an edit that still waits after the three were spent', async () => {
+    const { account, collection, item } = await openSavedNote()
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    const letWritesThrough = writesFailOnNetwork()
+    // The three automatic sends each lose their connection: the edit still waits, not held.
+    for (let n = 0; n < 3; n++) expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+    // More typing joins the waiting edit.
+    act(() => showTab())
+    fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+    hideTab()
+    await settle()
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+
+    // Writes go through again, but the next successful poll sends nothing.
+    letWritesThrough()
+    const writes = server.transactions.length
+    expect(await successfulPoll()).toBe(0)
+    expect(server.transactions.length).toBe(writes)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    // The edit is one a replay sends, as Sync now or a reload does.
+    expect(await replayWholeQueue()).toBe(1)
+    expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+    expect(await queuedEntries()).toEqual([])
+  })
+
   it('keeps the typed text and the waiting label when typing not saved yet joins an edit the third failed send held, through a listing of the row it was typed on', async () => {
     const { account, collection, item } = await openSavedNote({ withBanner: true })
     await saveFailsOnline(item, { body: TYPED_BODY })
