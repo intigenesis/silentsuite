@@ -4,6 +4,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Re
 
 const LINE_BREAKS = /[\r\n]+/g
 
+/** Makes the open field as tall as its text; the CSS max-height holds it to the room there is. */
+function fitHeight(field: HTMLTextAreaElement) {
+  field.style.height = 'auto'
+  field.style.height = `${field.scrollHeight}px`
+}
+
 /**
  * The note's title. At rest it is one line that ends in an ellipsis when the title is longer.
  * Focusing it, which is what a tap does, opens it over the row below, so no control moves, and
@@ -43,6 +49,9 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
       if (!field) return
       const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight
       setMaxHeight(Math.max(88, Math.floor(bottom - field.getBoundingClientRect().top - 12)))
+      // A width-only resize changes neither the value nor the room above the keyboard, so the
+      // layout effect below does not run: the lines the new width needs are fitted here.
+      fitHeight(field)
     }
     update()
     viewport?.addEventListener('resize', update)
@@ -71,8 +80,7 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
       field.scrollTop = 0
       return
     }
-    field.style.height = 'auto'
-    field.style.height = `${field.scrollHeight}px`
+    fitHeight(field)
   }, [open, value, maxHeight, fieldRef])
 
   // A keyboard can send Enter as a composition key that keydown does not name, so the line
