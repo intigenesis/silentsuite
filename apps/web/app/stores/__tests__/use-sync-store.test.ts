@@ -1093,4 +1093,17 @@ describe('a replay owed by a note save that failed while the browser was online'
     await syncNow()
     expect(replay).not.toHaveBeenCalled()
   })
+
+  // A Retry that started before the account changed ends after a failed save of the new account owed sends.
+  it('a Retry for an earlier account epoch leaves the sends the current one owes', async () => {
+    const earlier = getAccountEpoch()
+    bumpAccountEpoch()
+    noteSaveFailsOnline()
+    waiting(1)
+    replayFails()
+
+    heldEditRetried('notes', earlier)
+    await expect(poll()).resolves.toBe(0)
+    expect(replay).toHaveBeenCalledTimes(1)
+  })
 })
