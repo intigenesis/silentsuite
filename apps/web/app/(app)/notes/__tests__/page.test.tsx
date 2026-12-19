@@ -1467,6 +1467,34 @@ describe('NotesPage', () => {
       expect(headerNewNote()).not.toHaveFocus()
     })
 
+    // jsdom applies no CSS, so a browser's refusal to focus a hidden button is simulated: the header's notebook part takes no focus.
+    const headerListOpener = () => screen.getAllByRole('button', { name: /Choose the notebook for a new note/ }).find((button) => !button.closest('.md\\:hidden'))!
+    const closeHeaderListThatCannotTakeFocus = () => {
+      const opener = headerListOpener()
+      fireEvent.click(opener)
+      const search = screen.getByRole('searchbox', { name: 'Find a notebook' })
+      act(() => search.focus())
+      vi.spyOn(opener, 'focus').mockImplementation(() => {})
+      fireEvent.keyDown(search, { key: 'Escape' })
+      expect(screen.queryByRole('searchbox', { name: 'Find a notebook' })).toBeNull()
+      expect(opener).not.toHaveFocus()
+    }
+
+    it('moves focus to Back when the header\'s New note list closes after its button hid behind an open note on one pane', () => {
+      resizable()
+      open()
+      closeHeaderListThatCannotTakeFocus()
+      expect(screen.getByRole('button', { name: 'Back to notes' })).toHaveFocus()
+    })
+
+    it('moves focus to the heading when the header\'s New note list closes without its button taking focus on two panes', () => {
+      const resize = resizable()
+      open()
+      resize(false)
+      closeHeaderListThatCannotTakeFocus()
+      expect(heading()).toHaveFocus()
+    })
+
     it.each([
       ['Cancel', (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))],
       ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],

@@ -1660,6 +1660,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     const active = document.activeElement
     if (active === null || active === document.body) newNoteRef.current?.focus()
   })
+  // The header's New note is hidden while a note replaces the heading on one pane. A list that closes
+  // then cannot give its button focus, so Back, in the bar on the same screen, takes it, as when the
+  // layout effect above moves focus off the heading row.
+  const focusHeaderNewNoteLost = useCallback(() => {
+    if (noteReplacesHeading && isOnePane) backRef.current?.focus()
+    else focusHeading()
+  }, [noteReplacesHeading, isOnePane, focusHeading])
   const renderNewNoteButton = (mainRef: RefObject<HTMLButtonElement | null>, onFocusLost: () => void = focusHeading, compact = false) => (
     <NewNoteButton
       mainRef={mainRef}
@@ -1769,7 +1776,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               <Folder className="h-5 w-5" />
             </button>
           )}
-          {renderNewNoteButton(newNoteRef)}
+          {renderNewNoteButton(newNoteRef, focusHeaderNewNoteLost)}
         </div>
       </div>
 

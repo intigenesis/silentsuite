@@ -93,8 +93,11 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
 
   const focusOpener = () => {
     const opener = openerRef.current
-    if (opener && !opener.disabled) opener.focus()
-    else onFocusLost()
+    if (opener && !opener.disabled) {
+      opener.focus()
+      // A browser refuses to focus a button that is hidden, as the page header's is on a phone with a note open.
+      if (document.activeElement !== opener) onFocusLost()
+    } else onFocusLost()
   }
   const close = () => {
     // Collapsed on the page before focus returns: a screen reader reads the state as focus arrives.
