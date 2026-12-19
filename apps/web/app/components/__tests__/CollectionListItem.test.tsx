@@ -672,3 +672,43 @@ describe('CollectionListItem focus after a rename', () => {
     expect(document.activeElement).toBe(elsewhere)
   })
 })
+
+describe('CollectionListItem default star in the menu', () => {
+  // The row's own star and the Contacts favorites already use this pair. amber-500 on the menu surface
+  // is about 2:1 in light mode, under the 3:1 a meaningful icon needs (WCAG 1.4.11).
+  function openMenu(isDefault: boolean) {
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault={isDefault}
+        canDelete
+        itemLabel="notebook"
+        defaultLabel="Default notebook"
+        deleteLabel="Delete notebook"
+        onToggleVisibility={vi.fn()}
+        onRename={vi.fn()}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
+  }
+
+  it('draws the default star in the app amber pair', () => {
+    openMenu(true)
+    const star = screen.getByRole('menuitem', { name: 'Default notebook' }).querySelector('svg')
+    expect(star).toHaveClass('fill-current', 'text-amber-800', 'dark:text-amber-400')
+    expect(star).not.toHaveClass('text-amber-500')
+  })
+
+  it('leaves the star of a notebook that can be made the default muted', () => {
+    openMenu(false)
+    const star = screen.getByRole('menuitem', { name: 'Set as default' }).querySelector('svg')
+    expect(star?.getAttribute('class')).toContain('text-[rgb(var(--muted))]')
+    expect(star).not.toHaveClass('fill-current')
+    expect(star?.getAttribute('class')).not.toContain('amber')
+  })
+})

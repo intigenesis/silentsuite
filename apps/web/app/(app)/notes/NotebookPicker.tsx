@@ -379,7 +379,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
               </span>
               {notebook.id === defaultId && (
                 <>
-                  <Star className="h-3 w-3 shrink-0 fill-current text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                  <Star className="h-3 w-3 shrink-0 fill-current text-amber-800 dark:text-amber-400" aria-hidden="true" />
                   <span className="sr-only">{t('defaultNotebook')}</span>
                 </>
               )}

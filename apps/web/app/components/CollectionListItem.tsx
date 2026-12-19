@@ -402,7 +402,7 @@ export function CollectionListItem({
             disabled={isDefault}
             className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))] disabled:cursor-default disabled:text-[rgb(var(--muted))]"
           >
-            <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-500' : 'text-[rgb(var(--muted))]'}`} />
+            <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`} />
             {isDefault ? defaultLabel : t('setDefault')}
           </button>
           <button
