@@ -1,6 +1,11 @@
 """Check that a frozen Bridge binary carries the etebase native module this build tested.
 
-Usage: python scripts/check_frozen_etebase.py <frozen-binary> [--verify-linux-openssl]
+Usage: python scripts/check_frozen_etebase.py <frozen-binary> --python X.Y.Z [--verify-linux-openssl]
+       python scripts/check_frozen_etebase.py --installed-linux-openssl
+
+The second form checks only the installed etebase extension (static OpenSSL
+marker and linkage), for environments that test the locally built wheel without
+freezing it, such as the SDK continuity lanes.
 
 Run in the release build environment after PyInstaller. It reads the binary's
 PyInstaller archive and asserts that the bundled etebase extension is the one
@@ -13,7 +18,18 @@ match. On macOS it rewrites load paths and re-signs the copy it bundles, so ther
 machine code (the __TEXT,__text section) must match instead. Linux release builds
 also check the OpenSSL version and linkage in the packaged Etebase ELF and
 the GLIBC requirements of the standalone executable and every bundled ELF.
+
+It also checks the bundled Python runtime: the build interpreter must be the pinned
+--python version, and the bundled CPython library, _ssl extension and any separately
+bundled OpenSSL library must be the build interpreter's own files. Windows and macOS
+use the OpenSSL that ships with the python.org-based interpreter, so there its
+version must be on the 3.5 LTS line or newer. On Linux, Python's ssl module uses the
+build host's distribution OpenSSL, so its version is only printed. This proves the
+binary carries the interpreter this job installed; it does not check where that
+interpreter download came from (the pinned setup-python action does).
 """
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -25,9 +41,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import etebase.etebase_python as native
-from PyInstaller.archive.readers import CArchiveReader
+
+if TYPE_CHECKING:
+    from PyInstaller.archive.readers import CArchiveReader
 
 
 def macho_text(data: bytes) -> bytes:
@@ -53,6 +72,103 @@ def macho_text(data: bytes) -> bytes:
 
 def fingerprint(data: bytes) -> str:
     return hashlib.sha256(macho_text(data) if sys.platform == "darwin" else data).hexdigest()
+
+
+def macho_slices(data: bytes) -> list[bytes]:
+    """The thin Mach-O images in ``data``: itself, or each slice of a universal binary."""
+    magic, count = struct.unpack_from(">II", data, 0)
+    if magic != 0xCAFEBABE:
+        return [data]
+    slices = []
+    for index in range(count):
+        _, _, offset, size, _ = struct.unpack_from(">iiIII", data, 8 + index * 20)
+        slices.append(data[offset : offset + size])
+    return slices
+
+
+def runtime_fingerprints(data: bytes) -> set[str]:
+    """Fingerprints that survive PyInstaller's bundling (re-signing and thinning on macOS)."""
+    if sys.platform != "darwin":
+        return {hashlib.sha256(data).hexdigest()}
+    return {hashlib.sha256(macho_text(image)).hexdigest() for image in macho_slices(data)}
+
+
+# Bundled runtime files whose provenance is checked, by file name.
+_RUNTIME_NAME = re.compile(
+    r"^(?:_ssl\..*(?:pyd|so)|lib(?:ssl|crypto)[-.].*|python3(?:\d+|t)?\.dll|libpython3\.\d+.*\.(?:so|dylib).*|Python)$"
+)
+
+
+def loaded_windows_module(name: str) -> Path | None:
+    """Path of a DLL this process has loaded, or None (same lookup as the spec)."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+    kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetModuleFileNameW.restype = ctypes.c_uint32
+    kernel32.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    handle = kernel32.GetModuleHandleW(name)
+    if not handle:
+        return None
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = kernel32.GetModuleFileNameW(handle, buffer, len(buffer))
+    return Path(buffer.value[:length]) if length else None
+
+
+def build_runtime_files() -> dict[str, list[Path]]:
+    """The build interpreter's runtime files, by base name."""
+    import ssl  # noqa: F401 (loads _ssl and, on Linux, the libssl it links)
+
+    roots = {Path(sys.base_prefix)}
+    paths: set[Path] = set()
+    if sys.platform == "linux":
+        # Libraries outside the prefix (the distribution's libssl) are found where
+        # this process loaded them from.
+        for line in Path("/proc/self/maps").read_text().splitlines():
+            parts = line.split(None, 5)
+            if len(parts) == 6 and parts[5].startswith("/"):
+                paths.add(Path(parts[5]))
+    if sys.platform == "win32":
+        import cryptography.hazmat.bindings._rust  # noqa: F401 (loads python3t.dll if abi3t)
+
+        for name in ("python3.dll", "python3t.dll"):
+            loaded = loaded_windows_module(name)
+            if loaded:
+                paths.add(loaded)
+    for root in roots:
+        for directory, _, names in os.walk(root):
+            paths.update(Path(directory) / name for name in names if _RUNTIME_NAME.match(name))
+    found: dict[str, list[Path]] = {}
+    for path in paths:
+        if _RUNTIME_NAME.match(path.name) and path.is_file():
+            found.setdefault(path.name, []).append(path)
+    return found
+
+
+def check_python_runtime(archive: CArchiveReader, expected: str) -> None:
+    import ssl
+
+    if platform.python_version() != expected:
+        sys.exit(f"ERROR: build interpreter is Python {platform.python_version()}, not the pinned {expected}")
+    print(f"build interpreter Python {platform.python_version()}, {ssl.OPENSSL_VERSION}")
+    if sys.platform in ("win32", "darwin") and ssl.OPENSSL_VERSION_INFO[:2] < (3, 5):
+        sys.exit(f"ERROR: the interpreter's {ssl.OPENSSL_VERSION} is older than the OpenSSL 3.5 LTS line")
+    local = build_runtime_files()
+    checked = []
+    for name, (_, _, _, _, kind) in archive.toc.items():
+        base = name.replace("\\", "/").rsplit("/", 1)[-1]
+        # "n" entries are symbolic links (macOS framework layout), not file contents.
+        if kind == "n" or not _RUNTIME_NAME.match(base):
+            continue
+        bundled = runtime_fingerprints(archive.extract(name))
+        candidates = local.get(base, [])
+        if not any(bundled <= runtime_fingerprints(path.read_bytes()) for path in candidates):
+            sys.exit(f"ERROR: bundled {name} does not match the build interpreter's {base} ({candidates})")
+        checked.append(base)
+    if not any(base.startswith("_ssl.") for base in checked):
+        sys.exit("ERROR: no bundled _ssl extension found")
+    print(f"bundled Python runtime files match the build interpreter: {sorted(checked)}")
 
 
 def check_linux_openssl(installed: Path, frozen: bytes) -> None:
@@ -110,9 +226,24 @@ def check_linux_glibc(binary: Path, archive: CArchiveReader) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary")
+    parser.add_argument("binary", nargs="?")
+    parser.add_argument("--python", help="the pinned interpreter version, e.g. 3.15.3")
     parser.add_argument("--verify-linux-openssl", action="store_true")
+    parser.add_argument("--installed-linux-openssl", action="store_true")
     args = parser.parse_args()
+    if args.installed_linux_openssl:
+        if sys.platform != "linux" or args.binary or args.verify_linux_openssl:
+            parser.error("--installed-linux-openssl takes no binary and requires Linux")
+        installed = Path(native.__file__)
+        check_linux_openssl(installed, installed.read_bytes())
+        print(f"installed {installed} is the locally built static-OpenSSL etebase")
+        return
+    if not args.binary or not args.python:
+        parser.error("a frozen binary and --python are required")
+    # Imported here so the --installed-linux-openssl form also runs where
+    # PyInstaller is not installed (the SDK continuity stacks).
+    from PyInstaller.archive.readers import CArchiveReader
+
     if args.verify_linux_openssl and sys.platform != "linux":
         parser.error("--verify-linux-openssl requires a Linux release build")
     binary = args.binary
@@ -145,6 +276,14 @@ def main() -> None:
         check_linux_glibc(Path(binary), archive)
     if sys.platform == "win32" and not any(Path(name).name.lower() == "python3.dll" for name in archive.toc):
         sys.exit("ERROR: python3.dll (needed by the abi3 etebase extension) is not bundled")
+    if sys.platform == "win32":
+        import cryptography.hazmat.bindings._rust  # noqa: F401 (loads python3t.dll if abi3t)
+
+        if loaded_windows_module("python3t.dll") and not any(
+            Path(name).name.lower() == "python3t.dll" for name in archive.toc
+        ):
+            sys.exit("ERROR: python3t.dll (needed by abi3t extensions such as cryptography's) is not bundled")
+    check_python_runtime(archive, args.python)
     print("frozen etebase extension check passed")
 
 

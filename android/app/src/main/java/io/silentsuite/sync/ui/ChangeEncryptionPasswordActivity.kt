@@ -137,7 +137,14 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
                                 AccountManager.get(applicationContext)) == null)
                             return@withContext false
-                        settings.etebaseSession = etebase.save(null)
+                        val saved = etebase.save(null)
+                        synchronized(io.silentsuite.sync.SessionRenewal.pairLock(account.name)) {
+                            // The password change revoked this session's renewal grant on the server.
+                            // Clear it before the new session lands; the next expiry asks to sign in.
+                            AccountSettings.writeVerified(AccountManager.get(applicationContext), account,
+                                AccountSettings.KEY_ETEBASE_REFRESH, null)
+                            settings.etebaseSession = saved
+                        }
                         true
                     }
                 }

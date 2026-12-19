@@ -175,11 +175,19 @@ def _check_directory(directory, create):
             raise ValueError
 
 
+def _is_reserved(path):
+    # Python 3.15 removed Path.is_reserved(); os.path.isreserved() replaces it
+    # from 3.13 on Windows. Like the old check, look at the file name only (the
+    # parent directory was checked above). Keep the fallback for 3.12 source installs.
+    isreserved = getattr(os.path, "isreserved", None)
+    return isreserved(path.name) if isreserved else path.is_reserved()
+
+
 @contextmanager
 def _private_file(path, *, transient=False):
     """Preflight before starting, then publish a complete file without replacing anything."""
     _check_directory(path.parent, create=not transient)
-    if os.name == "nt" and (path.is_reserved() or ":" in path.name):
+    if os.name == "nt" and (_is_reserved(path) or ":" in path.name):
         raise ValueError
     if path.name in ("", "..") or os.path.lexists(path):
         raise FileExistsError

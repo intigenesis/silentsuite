@@ -2405,11 +2405,14 @@ describe('#744 the rendered note editor saves only through its captured base', (
       document.dispatchEvent(new harness.window.Event('visibilitychange'))
       await settle()
       expect(label()).toBe('')
+      // This tab's text is no longer what waits: the other tab's edit typed on it does. The page
+      // shows the server's copy, which is the row the edit was typed on, as a listing would.
+      expect([titleBox().value, bodyBox().value]).toEqual([BASE_TITLE, BASE_BODY])
       fireEvent.click(otherRow())
       await settle()
       fireEvent.click(queuedRow())
       await settle()
-      expect([titleBox().value, label()]).toEqual([QUEUED_TITLE, ''])
+      expect([titleBox().value, bodyBox().value, label()]).toEqual([BASE_TITLE, BASE_BODY, ''])
     })
 
     it('stops saying the edit waits when this tab is shown again and another tab held it', async () => {
@@ -2428,6 +2431,23 @@ describe('#744 the rendered note editor saves only through its captured base', (
       await settle()
 
       expect(label()).toBe('')
+    })
+
+    it('keeps the typed text when this tab is shown again and the waiting edit cannot be read', async () => {
+      const { item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // Another tab's change leaves a record that opens but is no note edit: nothing shows which text waits.
+      const sealed = await sealQueuePayload(JSON.stringify({ v: 9, kind: 'note' }), `${FINGERPRINT}|notes|${item.uid}`, queueGuard().accountEpoch)
+      expect(sealed).not.toBeNull()
+      await changeInAnotherTab(item.uid, { sealed })
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new harness.window.Event('visibilitychange'))
+      await settle()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect([titleBox().value, bodyBox().value]).toEqual([QUEUED_TITLE, BASE_BODY])
     })
 
     it('stops saying the edit waits once it is discarded', async () => {

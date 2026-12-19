@@ -210,7 +210,13 @@ class CreateAccountFragment : DialogFragment() {
                 AccountSettings.KEY_URI to config.url?.toString(),
                 AccountSettings.KEY_USERNAME to config.userName,
                 AccountSettings.KEY_SETTINGS_VERSION to AccountSettings.CURRENT_VERSION.toString(),
-                AccountSettings.KEY_ETEBASE_SESSION to config.etebaseSession
+                AccountSettings.KEY_ETEBASE_SESSION to config.etebaseSession,
+                // After the session: a new row has no grant to clear, and the grant is bound to this token.
+                AccountSettings.KEY_ETEBASE_REFRESH to config.refreshGrant?.let { grant ->
+                    config.etebaseSession?.let { session ->
+                        io.silentsuite.sync.SessionGrant.encodeFor(session, io.silentsuite.sync.SessionBlob.token(session), grant)
+                    }
+                }
             )
             val coordinator = AccountCreationCoordinator(object : AccountCreationCoordinator.Seams {
                 override fun rowExists() = accountManager.getAccountsByType(App.accountType).contains(account)

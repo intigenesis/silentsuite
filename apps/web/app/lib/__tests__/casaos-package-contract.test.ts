@@ -11,9 +11,9 @@ const packageDir = resolve(repoRoot, 'self-host/casaos/SilentSuite')
 const composePath = resolve(packageDir, 'docker-compose.yml')
 const workflowPath = resolve(repoRoot, '.github/workflows/ci-casaos-package.yml')
 
-const RELEASE_VERSION = '0.5.22-beta'
-const WEB_IMAGE = 'ghcr.io/silent-suite/silentsuite-web-selfhost:v0.5.22-beta@sha256:0684fdde0c71e5b849c10f5f4992b307cabf19f311fa865d9cda5939e1bc4cb2'
-const SERVER_IMAGE = 'ghcr.io/silent-suite/silentsuite-server:v0.5.22-beta@sha256:e6db5a437a7c5ec6d64289037ab1dce19616ea5feee9cee068fe91c2a39130a0'
+const RELEASE_VERSION = '0.5.26-beta'
+const WEB_IMAGE = 'ghcr.io/silentsuite-io/silentsuite-web-selfhost:v0.5.26-beta@sha256:ad1bfe6c08a6b2d54f7162ac38eaf828b3c5d066ea488a94bd3a82ce2e755a53'
+const SERVER_IMAGE = 'ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9'
 const POSTGRES_IMAGE = 'postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e'
 const ROUTER_IMAGE = 'nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03'
 const DATA_ROOT = '/DATA/AppData/$AppID/'

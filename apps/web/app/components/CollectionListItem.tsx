@@ -89,6 +89,8 @@ export function CollectionListItem({
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const colorInputRef = useRef<HTMLInputElement>(null)
+  // Set when Enter or Escape ends a rename, so focus goes to the actions button once the field is gone.
+  const restoreFocusAfterRename = useRef(false)
 
   useEffect(() => {
     if (!isRenaming) setDraftName(name)
@@ -98,6 +100,11 @@ export function CollectionListItem({
     if (isRenaming) {
       nameInputRef.current?.focus()
       nameInputRef.current?.select()
+    } else if (restoreFocusAfterRename.current) {
+      // The field unmounted with focus, which would drop to the page. Focusing after the unmount, not
+      // in the key handler, keeps the field's blur from running finishRename a second time.
+      restoreFocusAfterRename.current = false
+      menuButtonRef.current?.focus()
     }
   }, [isRenaming])
 
@@ -222,8 +229,17 @@ export function CollectionListItem({
             onChange={(event) => setDraftName(event.target.value)}
             onBlur={finishRename}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') finishRename()
-              if (event.key === 'Escape') cancelRename()
+              if (event.key === 'Enter') {
+                // Chromium and Firefox send the Enter keypress to whatever holds focus once keydown is
+                // done, so without this it would press the actions button the focus just moved to.
+                event.preventDefault()
+                restoreFocusAfterRename.current = true
+                finishRename()
+              }
+              if (event.key === 'Escape') {
+                restoreFocusAfterRename.current = true
+                cancelRename()
+              }
             }}
             aria-label={t('renameNamed', { name })}
             className={`w-full rounded bg-transparent text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
@@ -283,7 +299,18 @@ export function CollectionListItem({
         {selection && !visible && <span id={hiddenHintId} hidden>{t('show', { name })}</span>}
       </div>
 
-      <div className={`flex ${newItem === undefined ? 'w-10' : 'w-14'} shrink-0 items-center justify-end gap-0.5 max-md:w-auto`}>
+      {/*
+        Fixed width, so the names have the same room on every row but the default one. From md up the
+        two 24 px buttons and their 4 px gap take 52 px, which the 56 px box holds; the default star needs
+        16 px more, so only that row gets the wider box and its name truncates 16 px sooner. A row with no New
+        note button (read-only), and Calendar, Contacts and Tasks, have one button: star, gap and button make
+        40 px.
+      */}
+      <div
+        className={`flex ${
+          newItem === undefined ? 'w-10' : isDefault && newItem ? 'w-14 md:w-[4.5rem]' : 'w-14'
+        } shrink-0 items-center justify-end gap-0.5 md:gap-1 max-md:w-auto`}
+      >
         {isDefault && (
           <Star
             className="h-3 w-3 fill-current text-amber-800 dark:text-amber-400"
@@ -298,7 +325,7 @@ export function CollectionListItem({
               newItem.onClick()
             }}
             disabled={newItem.disabled}
-            className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[rgb(var(--muted))]"
+            className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[rgb(var(--muted))]"
             aria-label={newItem.label}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -308,7 +335,12 @@ export function CollectionListItem({
           ref={menuButtonRef}
           type="button"
           onClick={() => setMenuOpen((open) => !open)}
-          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
+          onKeyDown={(event) => {
+            // A held Enter that ended a rename keeps repeating into this button, which would open the
+            // menu and then pick its first item. Only the first keydown of a press may activate it.
+            if (event.key === 'Enter' && event.repeat) event.preventDefault()
+          }}
+          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={t('openActions', { name })}
@@ -370,7 +402,7 @@ export function CollectionListItem({
             disabled={isDefault}
             className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))] disabled:cursor-default disabled:text-[rgb(var(--muted))]"
           >
-            <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-500' : 'text-[rgb(var(--muted))]'}`} />
+            <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`} />
             {isDefault ? defaultLabel : t('setDefault')}
           </button>
           <button

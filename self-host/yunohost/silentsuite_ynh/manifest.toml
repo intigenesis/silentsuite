@@ -7,7 +7,7 @@ name = "SilentSuite"
 description.en = "End-to-end encrypted calendar, contacts, tasks and notes"
 description.fr = "Agenda, contacts, tâches et notes chiffrés de bout en bout"
 
-version = "0.5.20-beta~ynh1"
+version = "0.5.26-beta~ynh1"
 
 maintainers = []
 

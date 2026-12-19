@@ -483,12 +483,18 @@ class UnsyncedNotesRemovalContractTest {
         val authenticator = code(File(main, "io/silentsuite/sync/syncadapter/AccountAuthenticatorService.kt"))
         val override = authenticator.substringAfter("override fun getAccountRemovalAllowed(", "")
             .substringBefore("\n    }\n")
+        // Only after a yes, session renewal is ended for the row (it never changes the answer).
         assertEquals("response: AccountAuthenticatorResponse?, account: Account?): Bundle =\n" +
             "            Bundle(1).apply {\n" +
-            "                putBoolean(AccountManager.KEY_BOOLEAN_RESULT, " +
-            "WebCalendarRemoval.allowsSystemRemoval(context, account) {\n" +
+            "                val allowed = WebCalendarRemoval.allowsSystemRemoval(context, account) {\n" +
             "                    NotesRemovalAnswer.allowedOnDevice(context, account)\n" +
-            "                })\n" +
+            "                }\n" +
+            "                \n" +  // the reader drops the comment on this line
+            "                if (allowed && account != null && account.type == io.silentsuite.sync.App.accountType) runCatching {\n" +
+            "                    AccountManager.get(context).getUserData(account, io.silentsuite.sync.AccountSettings.KEY_CREATION_ID)\n" +
+            "                        ?.let { io.silentsuite.sync.SessionRenewal.endSession(context, account, it) }\n" +
+            "                }\n" +
+            "                putBoolean(AccountManager.KEY_BOOLEAN_RESULT, allowed)\n" +
             "            }", override.trimEnd())
         assertEquals(1, Regex("""NotesRemovalAnswer\.""").findAll(authenticator).count())
         // And no other code asks the device's answer, so only Android's own question gets it.

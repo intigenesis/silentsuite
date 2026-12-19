@@ -30,7 +30,7 @@ IMAGE_TYPE = "application/vnd.oci.image.manifest.v1+json"
 
 def test_all_three_web_stages_pin_one_base_generation():
     text = (ROOT / "Dockerfile.web").read_text(encoding="utf-8")
-    assert re.findall(r"^FROM (\S+)", text, re.MULTILINE) == [BASE] * 3
+    assert re.findall(r"^FROM (\S+)", text, re.MULTILINE) == [BASE, BASE, "scratch", BASE]
     assert "LABEL org.opencontainers.image.revision=$VCS_REF" in text
     assert "ENV SILENTSUITE_PUBLIC_BUILD_SHA=$VCS_REF" in text
 
@@ -44,6 +44,33 @@ def test_smoke_and_candidate_setup_lock_both_cp312_wheels():
     smoke = (ROOT / "scripts/umbrel-candidate-smoke.sh").read_text(encoding="utf-8")
     assert "python3.12 -m venv" in smoke
     assert "python-version: '3.12'" in (ROOT / ".github/workflows/ci-umbrel-candidate.yml").read_text(encoding="utf-8")
+
+
+def test_runner_upgrades_busybox_offline_from_checksum_pinned_alpine_packages():
+    """The base ships BusyBox r31; install the patched signed packages without network."""
+
+    text = (ROOT / "Dockerfile.web").read_text(encoding="utf-8")
+    assert "FROM scratch AS web-alpine-apks\n" in text
+    adds = re.findall(r"^ADD .+$", text, re.MULTILINE)
+    expected_sources = [
+        f"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/{apk_arch}/{package}-{version}.apk /{target_arch}/{package}.apk"
+        # Alpine publishes new package revisions separately for each architecture.
+        for target_arch, apk_arch, version in (("amd64", "x86_64", "1.37.0-r35"), ("arm64", "aarch64", "1.37.0-r32"))
+        for package in ("busybox", "busybox-binsh", "ssl_client")
+    ]
+    assert len(adds) == len(expected_sources)
+    for instruction, source in zip(adds, expected_sources):
+        assert re.fullmatch(r"ADD --checksum=sha256:[0-9a-f]{64} " + re.escape(source), instruction)
+    runner = text.split(" AS runner\n", 1)[1]
+    assert "ARG TARGETARCH\n" in runner
+    instructions = re.sub(r"\\\n[ \t]*", "", runner)
+    apk_runs = re.findall(r"^RUN\b.*\bapk\b.*$", instructions, re.MULTILINE)
+    assert apk_runs == [
+        "RUN --network=none --mount=type=bind,from=web-alpine-apks,source=/,target=/mnt/apks "
+        "apk add --no-network --repositories-file /dev/null "
+        '"/mnt/apks/${TARGETARCH}/busybox.apk" "/mnt/apks/${TARGETARCH}/busybox-binsh.apk" '
+        '"/mnt/apks/${TARGETARCH}/ssl_client.apk"'
+    ]
 
 
 class SafeRedirect(urllib.request.HTTPRedirectHandler):

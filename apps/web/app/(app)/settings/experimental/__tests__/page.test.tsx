@@ -11,6 +11,8 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { readReferralExperiment } from '@/app/lib/hosted-referrals'
+import type { AppLocale } from '@/i18n/locale'
 
 
 const calls = vi.hoisted(() => ({
@@ -36,8 +38,8 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
   })) }
 })
 
-function renderSettings() {
-  return renderWithIntl(<><ExperimentalSettingsPage /><BottomNav /></>)
+function renderSettings(locale: AppLocale = 'en') {
+  return renderWithIntl(<><ExperimentalSettingsPage /><BottomNav /></>, { locale })
 }
 
 beforeEach(() => {
@@ -125,6 +127,16 @@ describe('Experimental Notes opt-in', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     expect(calls.create).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[AppLocale, string, string]>([
+    ['de', 'Notizen aktivieren', 'Persönliche Notizen'],
+    ['it', 'Attiva Note', 'Note personali'],
+  ])('creates the first notebook in %s with the translated name', async (locale, label, name) => {
+    renderSettings(locale)
+    fireEvent.click(screen.getByRole('switch', { name: label }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: label })).toBeChecked())
+    expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', name, '#f59e0b')
   })
 
   it('reuses existing notebooks even for a read-only account', async () => {
@@ -400,4 +412,31 @@ it('omits live calendar updates on iOS', () => {
   calls.ios = true
   renderSettings()
   expect(screen.queryByRole('switch', { name: 'Live calendar updates' })).toBeNull()
+})
+
+describe('Experimental invitation card', () => {
+  it('is off by default and turning it on is saved for this browser', async () => {
+    renderSettings()
+    const toggle = await screen.findByRole('switch', { name: 'Invite a friend' })
+    expect(toggle).not.toBeChecked()
+    expect(readReferralExperiment()).toBe(false)
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    expect(readReferralExperiment()).toBe(true)
+    fireEvent.click(toggle)
+    expect(readReferralExperiment()).toBe(false)
+  })
+
+  it('is left out for a custom server and on iOS', async () => {
+    localStorage.setItem('silentsuite-server-url', 'https://dav.example.test')
+    const { unmount } = renderSettings()
+    await act(async () => {})
+    expect(screen.queryByRole('switch', { name: 'Invite a friend' })).toBeNull()
+    unmount()
+    localStorage.clear()
+    calls.ios = true
+    renderSettings()
+    await act(async () => {})
+    expect(screen.queryByRole('switch', { name: 'Invite a friend' })).toBeNull()
+  })
 })

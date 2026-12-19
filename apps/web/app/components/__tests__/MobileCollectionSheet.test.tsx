@@ -98,10 +98,77 @@ describe('MobileCollectionSheet', () => {
     expect(sheet.className).toContain('z-[60]')
     expect(backdrop.getAttribute('aria-hidden')).toBe('true')
     expect(backdrop.className).toContain('z-[60]')
-    expect(sheet.className).toContain('pb-[env(safe-area-inset-bottom)]')
+    // The safe-area padding sits on the scrolling body, so the last row clears the home indicator.
+    const scroller = screen.getByTestId('note-panel').closest('.overflow-y-auto')
+    expect(scroller?.className).toContain('pb-[env(safe-area-inset-bottom)]')
+    // ...and only there: the sheet itself no longer scrolls, so it carries no bottom padding of its own.
+    expect(sheet.className).not.toContain('pb-[env(safe-area-inset-bottom)]')
     // vh is the baseline; dvh only where the engine supports it, so older engines still get a height cap.
     expect(sheet.className).toContain('max-h-[80vh]')
     expect(sheet.className).toContain('supports-[height:1dvh]:max-h-[80dvh]')
+  })
+
+  it('keeps the header outside the scrolling body, so rows can never be drawn over it or scrolled under it', () => {
+    renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
+    const sheet = screen.getByRole('dialog', { name: 'Notebooks' })
+    const header = screen.getByText('Notebooks').parentElement!
+    const scroller = screen.getByTestId('note-panel').closest('.overflow-y-auto')!
+    // Before, the sheet itself scrolled and the header was sticky inside it. Rows are position: relative with
+    // no z-index, so they painted over the header's title and Close once the sheet scrolled. A header that
+    // is not in the scroller cannot be painted over by a row.
+    expect(scroller).not.toBe(sheet)
+    expect(sheet.contains(scroller)).toBe(true)
+    expect(scroller.contains(header)).toBe(false)
+    expect(sheet.className).toMatch(/(^|\s)flex(\s|$)/)
+    expect(sheet.className).toMatch(/(^|\s)flex-col(\s|$)/)
+    expect(sheet.className).toMatch(/(^|\s)max-h-\[80vh\](\s|$)/)
+    expect(sheet.className).toMatch(/(^|\s)overflow-hidden(\s|$)/)
+    expect(scroller.className).toMatch(/(^|\s)min-h-0(\s|$)/)
+    expect(scroller.className).toMatch(/(^|\s)flex-1(\s|$)/)
+    expect(header.className).toMatch(/(^|\s)shrink-0(\s|$)/)
+    expect(header.className).not.toMatch(/(^|\s)sticky(\s|$)/)
+    expect(header.className).toContain('bg-[rgb(var(--background))]')
+    expect(header.contains(screen.getByLabelText('Close notebooks'))).toBe(true)
+  })
+
+  it('scrolls a keyboard-focused control fully into view inside the scrolling body, and leaves the header alone', async () => {
+    const scrollIntoView = vi.fn()
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+      const field = screen.getByLabelText('Rename task list')
+      await waitFor(() => expect(screen.getByLabelText('Close collections')).toHaveFocus())
+      // Focus on the header's Close button is outside the scroller and needs no scrolling.
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      act(() => field.focus())
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      expect(scrollIntoView.mock.instances[0]).toBe(field)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
+  it('leaves a pointer-focused control where it is, and an engine without :focus-visible to the browser', () => {
+    renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+    const row = screen.getByRole('button', { name: 'Open row menu' })
+    const scrolled = vi.fn()
+    row.scrollIntoView = scrolled
+    // A clicked button is not :focus-visible; :focus would also match it.
+    const focusVisible = vi.spyOn(row, 'matches').mockReturnValue(false)
+
+    fireEvent.focusIn(row)
+    expect(scrolled).not.toHaveBeenCalled()
+    focusVisible.mockImplementationOnce(() => { throw new DOMException('Unsupported selector', 'SyntaxError') })
+    fireEvent.focusIn(row)
+    expect(scrolled).not.toHaveBeenCalled()
+    focusVisible.mockReturnValue(true)
+    fireEvent.focusIn(row)
+    expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' })
+    expect(focusVisible).toHaveBeenCalledWith(':focus-visible')
   })
 
   it('calls onClose when the close button is clicked', () => {

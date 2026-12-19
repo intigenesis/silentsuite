@@ -3,7 +3,7 @@
 import { useCallback, useState, useEffect, useId } from 'react'
 import { useTranslations } from 'next-intl'
 import { AlertTriangle, CloudOff, RefreshCw, Trash2 } from 'lucide-react'
-import { useSyncStore } from '@/app/stores/use-sync-store'
+import { heldEditRetried, useSyncStore } from '@/app/stores/use-sync-store'
 import {
   casStub,
   clearFailed,
@@ -205,6 +205,8 @@ export function PendingSyncBanner() {
     const notesAccess = captureAndroidNotesAccess(notice.collectionType, guard.accountFingerprint)
     if (!notesAccess()) return
     if (!await casStub(notice.id, notice.rev, { held: undefined, retryCount: 0 }, { ...guard, notesAccess })) return
+    // A note edit this replay cannot send is sent at a later poll or Sync now (use-sync-store).
+    heldEditRetried(notice.collectionType, guard.accountEpoch)
     await replayOfflineQueue()
     simulateSyncCycle()
   })

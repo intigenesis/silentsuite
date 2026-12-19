@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from etebase import etebase_python
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge.local_cache import (
     _ensure_cache_tables,
@@ -59,7 +59,7 @@ def _idle_page(stoken, *, memberships=False):
 
 class _World:
     def __init__(self, tmp_path):
-        self.database = SqliteExtDatabase(
+        self.database = SqliteDatabase(
             str(tmp_path / "isolation.sqlite"), pragmas={"foreign_keys": 1}
         )
         db.database_proxy.initialize(self.database)

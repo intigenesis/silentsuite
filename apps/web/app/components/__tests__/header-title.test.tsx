@@ -5,7 +5,7 @@ import en from '@/messages/en.json'
 import it_ from '@/messages/it.json'
 import { Header } from '../header'
 
-const nav = vi.hoisted(() => ({ pathname: '/tasks', android: false }))
+const nav = vi.hoisted(() => ({ pathname: '/tasks', android: false, plan: null as 'free' | 'premium' | null }))
 
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }))
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
@@ -15,7 +15,10 @@ vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
 vi.mock('@/app/components/theme-toggle', () => ({ ThemeToggle: () => null }))
 vi.mock('@/app/components/SyncIndicator', () => ({ SyncIndicator: () => null }))
 vi.mock('@/app/components/SignOutDialog', () => ({ SignOutDialog: () => null }))
-vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: () => ({ user: { email: 'long.address@example.test' }, logout: vi.fn() }) }))
+vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: (select?: (state: object) => unknown) => {
+  const state = { user: { email: 'long.address@example.test' }, logout: vi.fn(), hostedPlan: nav.plan }
+  return select ? select(state) : state
+} }))
 vi.mock('@/app/lib/local-only-changes', () => ({
   captureSignOutAccount: vi.fn(),
   isSignOutAccountCurrent: vi.fn(),
@@ -34,6 +37,28 @@ describe('Header route title', () => {
   beforeEach(() => {
     document.title = ''
     nav.android = false
+    nav.plan = null
+  })
+
+  it('offers Upgrade to Premium only to Free accounts outside the store apps', () => {
+    nav.plan = 'free'
+    const free = renderHeader('en')
+    const link = screen.getByRole('link', { name: 'Upgrade to Premium' })
+    expect(link).toHaveAttribute('href', '/settings/subscription')
+    expect(screen.getByText('Upgrade')).toHaveClass('hidden', '[@container(min-width:24rem)]:inline', '[@container(min-width:38rem)]:hidden')
+    free.unmount()
+
+    for (const plan of ['premium', null] as const) {
+      nav.plan = plan
+      const view = renderHeader('en')
+      expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
+      view.unmount()
+    }
+    nav.plan = 'free'
+    nav.android = true
+    renderHeader('en')
+    expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull()
   })
 
   it.each([

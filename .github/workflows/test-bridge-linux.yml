@@ -55,10 +55,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python 3.12
+      # The release interpreter. The Bridge Tests job above stays on 3.12, the
+      # oldest version pyproject.toml supports for source installs.
+      - name: Set up Python 3.15.3
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.3"
 
       # Same hash-locked install as the release build, so a pull request that
       # changes the lock also proves it installs.
@@ -69,6 +71,11 @@ jobs:
           python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r requirements-lock.txt
           python -m pip install --disable-pip-version-check --no-deps --no-build-isolation --check-build-dependencies -e .
           python -m pip check
+
+      # The whole suite against the exact dependency set the release binaries use.
+      - name: Run tests (locked release dependencies)
+        working-directory: bridge
+        run: python -m pytest tests/ -v --tb=short
 
       - name: Build binary
         working-directory: bridge
@@ -85,7 +92,7 @@ jobs:
           SILENTSUITE_PACKAGED_BINARY="$PWD/dist/silentsuite-bridge" \
             python -m pytest tests/test_agent_pair.py::test_pair_entrypoint -v --tb=short
           SILENTSUITE_DATA_DIR="$(mktemp -d)" dist/silentsuite-bridge --list-accounts | grep -F "No accounts configured."
-          python scripts/check_frozen_etebase.py dist/silentsuite-bridge
+          python scripts/check_frozen_etebase.py dist/silentsuite-bridge --python 3.15.3
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -19,7 +19,7 @@ from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from etebase import CollectionAccessLevel
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge import birthdays
 from silentsuite_bridge.local_cache import (
@@ -1185,7 +1185,7 @@ def test_cache_refresh_discovers_collections_before_syncing_the_written_calendar
 
 
 def _database(path):
-    database = SqliteExtDatabase(str(path), pragmas={"foreign_keys": 1})
+    database = SqliteDatabase(str(path), pragmas={"foreign_keys": 1})
     db.database_proxy.initialize(database)
     database.create_tables([
         models.Config, models.User, models.CollectionEntity, models.ItemEntity, models.HrefMapper,

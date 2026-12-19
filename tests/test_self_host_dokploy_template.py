@@ -118,9 +118,9 @@ class Pins(unittest.TestCase):
         services = compose()["services"]
         version = meta()["version"]
         self.assertEqual(services["silentsuite-web"]["image"].split("@")[0],
-                         f"ghcr.io/silent-suite/silentsuite-web-selfhost:{version}")
+                         f"ghcr.io/silentsuite-io/silentsuite-web-selfhost:{version}")
         self.assertEqual(services["silentsuite-server"]["image"].split("@")[0],
-                         f"ghcr.io/silent-suite/silentsuite-server:{version}")
+                         f"ghcr.io/silentsuite-io/silentsuite-server:{version}")
         self.assertEqual(services["silentsuite-init"]["image"], services["silentsuite-server"]["image"])
 
     def test_infrastructure_images_follow_the_umbrel_package(self):

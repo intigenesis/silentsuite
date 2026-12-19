@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import vobject
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge import __main__ as bridge_main
 from silentsuite_bridge import config
@@ -164,7 +164,7 @@ def _service(database, user, remote):
 
 def _bridge(tmp_path, monkeypatch):
     app = _application(tmp_path, monkeypatch)
-    database = SqliteExtDatabase(
+    database = SqliteDatabase(
         config.DATABASE_FILE,
         pragmas={"foreign_keys": 1},
     )

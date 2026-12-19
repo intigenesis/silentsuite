@@ -1,10 +1,10 @@
 images:
   image:
-    repository: ghcr.io/silent-suite/silentsuite-server
-    tag: "v0.5.22-beta@sha256:e6db5a437a7c5ec6d64289037ab1dce19616ea5feee9cee068fe91c2a39130a0"
+    repository: ghcr.io/silentsuite-io/silentsuite-server
+    tag: "v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9"
   web_image:
-    repository: ghcr.io/silent-suite/silentsuite-web-selfhost
-    tag: "v0.5.22-beta@sha256:0684fdde0c71e5b849c10f5f4992b307cabf19f311fa865d9cda5939e1bc4cb2"
+    repository: ghcr.io/silentsuite-io/silentsuite-web-selfhost
+    tag: "v0.5.26-beta@sha256:ad1bfe6c08a6b2d54f7162ac38eaf828b3c5d066ea488a94bd3a82ce2e755a53"
   router_image:
     repository: ghcr.io/nginx/nginx-unprivileged
     tag: "1.30.6-alpine@sha256:ea4fd7ab5a8dc6348c18240bd3546f355f8373cd8f112580f7d8bd8ff5a74772"

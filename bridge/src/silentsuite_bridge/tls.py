@@ -11,6 +11,13 @@ empty value counts as set), the default CA file supplied no certificates and
 the default CA directory has no certificates OpenSSL can look up, the host's
 CA bundle is loaded from its usual path. Verification itself is never
 relaxed.
+
+Every context also sets VERIFY_X509_STRICT and VERIFY_X509_PARTIAL_CHAIN, the
+defaults of ssl.create_default_context() since Python 3.13. The releases run
+3.15, which sets them anyway; setting them here keeps a source install on 3.12
+to the same certificate rules as the released binaries. Keep them: clearing
+STRICT would accept certificates that break RFC 5280 (for example a missing
+Authority Key Identifier).
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ SYSTEM_CA_FILES = (
 def https_context(ca_files=None) -> ssl.SSLContext:
     """Return a default verifying context, with the host CA bundle if needed."""
     context = ssl.create_default_context()
+    context.verify_flags |= ssl.VERIFY_X509_STRICT | ssl.VERIFY_X509_PARTIAL_CHAIN
     if not getattr(sys, "frozen", False):
         return context
     if sys.platform != "darwin" and not sys.platform.startswith("linux"):

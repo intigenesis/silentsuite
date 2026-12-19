@@ -9,7 +9,7 @@ import { useTranslations } from 'next-intl'
 import { androidPageDomain, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
+import { Crown, LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -39,6 +39,7 @@ export function Header() {
   const android = useTranslations('AndroidSettings')
   const chrome = useTranslations('SharedChrome')
   const { user, logout } = useAuthStore()
+  const hostedPlan = useAuthStore(s => s.hostedPlan)
   const [menuOpen, setMenuOpen] = useState(false)
   // Changes only on this device that a sign-out would delete, counted for this account.
   const [signOutCheck, setSignOutCheck] = useState<{ account: SignOutAccount; changes: LocalOnlyChanges | null } | null>(null)
@@ -146,6 +147,19 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-1">
+        {/* Store builds never link to web payment. */}
+        {hostedPlan === 'free' && !isAndroidBundle && !isIOSStore && (
+          <DesktopBrowserLink
+            href="/settings/subscription"
+            aria-label={chrome('upgradePremium')}
+            className="mr-1 flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md bg-emerald-700 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 md:min-h-8"
+          >
+            <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+            {/* Icon only on the narrowest phones, so the page title keeps its room. */}
+            <span className="hidden [@container(min-width:24rem)]:inline [@container(min-width:38rem)]:hidden">{chrome('upgradePremiumShort')}</span>
+            <span className="hidden [@container(min-width:38rem)]:inline">{chrome('upgradePremium')}</span>
+          </DesktopBrowserLink>
+        )}
         {(!domain || presentation[domain]) && <SyncIndicator />}
         <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
           <Lock className="h-3 w-3 text-success-500" />

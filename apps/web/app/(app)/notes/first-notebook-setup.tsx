@@ -10,6 +10,7 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 
 export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   const t = useTranslations('AndroidNotes')
+  const firstNotebookName = useTranslations('Notes')('firstNotebookName')
   const needsNotebook = useEtebaseStore(state => state.isInitialized && !state.restoreBlocked &&
     state.domainLoadState.notes === 'loaded' && state.collections.notes.length === 0)
   const canWrite = useAuthStore(state => state.canWrite())
@@ -19,11 +20,11 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
   useEffect(() => {
     if (!needsNotebook || !canWrite || !online) return
     let active = true
-    void ensureFirstNotebook(fingerprint, false).then(result => {
+    void ensureFirstNotebook(fingerprint, false, firstNotebookName).then(result => {
       if (active) setFailed(result === 'failed')
     })
     return () => { active = false }
-  }, [fingerprint, needsNotebook, canWrite, online])
+  }, [fingerprint, needsNotebook, canWrite, online, firstNotebookName])
 
   if (!needsNotebook || !canWrite) return null
   if (!online) return <p role="status">{t('setupOffline')}</p>
@@ -34,7 +35,7 @@ export function FirstNotebookSetup({ fingerprint }: { fingerprint: string }) {
       <ReportFailureLink code="notebook_setup_failed" />
       <button type="button" className="touch-target underline" onClick={() => {
         setFailed(false)
-        void ensureFirstNotebook(fingerprint, true).then(result => setFailed(result === 'failed'))
+        void ensureFirstNotebook(fingerprint, true, firstNotebookName).then(result => setFailed(result === 'failed'))
       }}>{t('retry')}</button>
     </div>
   )

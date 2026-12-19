@@ -38,10 +38,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python 3.12
+      - name: Set up Python 3.15.3
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.3"
 
       - name: Run static installer/docs regression tests
         shell: pwsh
@@ -64,11 +64,12 @@ jobs:
         run: |
           python -m pytest tests/test_creds_replace.py -v --tb=short
 
-      - name: Run pairing, CLI and sharing tests
+      - name: Run pairing, CLI, sharing and TLS tests
         working-directory: bridge
         run: >-
           python -m pytest tests/test_agent_pair.py tests/test_main_cli_options.py
-          tests/test_outbound_sharing.py tests/test_sharing_approvals.py -v --tb=short
+          tests/test_outbound_sharing.py tests/test_sharing_approvals.py
+          tests/test_tls.py tests/test_tls_strict.py -v --tb=short
 
       # Runs once the store's source module exists; a missing test file then
       # fails the step (pytest exits 4).
@@ -213,10 +214,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python 3.12
+      - name: Set up Python 3.15.3
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.15.3"
 
       - name: Install bridge package
         working-directory: bridge

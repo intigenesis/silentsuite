@@ -52,14 +52,15 @@ describe('hosted customer invitations', () => {
   })
 
   it('rejects invalid eligibility, codes and counts before display', async () => {
-    const summary = { eligible: true, code, cap: 6, pendingCount: 2, earnedCount: 1 }
-    for (const change of [{ eligible: false }, { code: 'invalid' }, { pendingCount: -1 }, { earnedCount: 0.1 }, { cap: 7 }]) {
+    const summary = { eligible: true, code, pendingCount: 2, earnedCount: 1 }
+    for (const change of [{ eligible: false }, { code: 'invalid' }, { pendingCount: -1 }, { earnedCount: 0.1 }]) {
       expect(await fetchReferralSummary(async () => Response.json({ ...summary, ...change }), false)).toBeNull()
     }
     const fetcher = vi.fn(async () => Response.json(summary))
     expect(await fetchReferralSummary(fetcher, true)).toEqual(summary)
     expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/subscription\/referrals\/code$/),
       expect.objectContaining({ method: 'POST', credentials: 'include', cache: 'no-store' }))
+    expect(await fetchReferralSummary(async () => Response.json({ ...summary, cap: 6 }), false)).toEqual(summary)
   })
 
   it('shows only the referral and paid-through date supplied by Billing', () => {

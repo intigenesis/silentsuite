@@ -354,7 +354,8 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
             val url = settings.uri?.toString()
             val generation = if (HostedPlan.hosted(url))
                 settings.accountManager.getUserData(settings.account, AccountSettings.KEY_CREATION_ID) else null
-            val http = if (generation.isNullOrBlank()) httpClient else HostedPlan.forId(generation).observe(httpClient)
+            val observed = if (generation.isNullOrBlank()) httpClient else HostedPlan.forId(generation).observe(httpClient)
+            val http = SessionRenewal.client(context, settings, observed)
             val client = EtebaseClientCertificates.client(context, http, url)
             // On first login AccountManager.setUserData hasn't always landed by the time
             // the next activity reads it back, so accept an in-memory override from the

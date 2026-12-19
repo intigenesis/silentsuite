@@ -55,12 +55,18 @@ class NotesRemovalNoticeTest {
 
     @Test fun `sign-out and setup recovery take the notification away after their own removal`() {
         val signOut = File("src/main/java/io/silentsuite/sync/ui/AndroidCurrentAccountSignOut.kt").readText()
+        // Session renewal wraps the callback only to lift its sign-out marker when the row stays.
         assertTrue(signOut.contains(
-            "AndroidCompat.removeAccount(manager, row, NotesRemovalNotice.clearAfter(context, callback))"))
+            "AndroidCompat.removeAccount(manager, row, NotesRemovalNotice.clearAfter(context) { removed ->"))
+        assertTrue(signOut.contains(
+            "if (!removed) io.silentsuite.sync.SessionRenewal.signOutAbandoned(row.name, main.creationId)\n" +
+            "            callback(removed)\n        })"))
         // The other removal there is of an address book row, which holds no Notes.
         assertEquals(2, Regex("""AndroidCompat\.removeAccount\(""").findAll(signOut).count())
         assertTrue(signOut.contains("AndroidCompat.removeAccount(manager, child!!) { confirmed ->"))
         val recovery = File("src/main/java/io/silentsuite/sync/ui/setup/PostLoginSetupViewModel.kt").readText()
-        assertTrue(recovery.contains("NotesRemovalNotice.clearAfter(appContext, done)"))
+        assertTrue(recovery.contains("val cleared = NotesRemovalNotice.clearAfter(appContext) { removed ->\n" +
+            "                                if (!removed) SessionRenewal.signOutAbandoned(account.name, creationId)\n" +
+            "                                done(removed)\n"))
     }
 }

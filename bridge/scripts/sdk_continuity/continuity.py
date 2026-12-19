@@ -2,7 +2,7 @@
 
 Driven by .github/workflows/bridge-sdk-continuity.yml against a throwaway server and a
 synthetic account. It runs under whichever stack is installed (old: Python 3.10 with
-etebase 0.31.5 or the macOS arm64 0.31.9 git build; new: Python 3.12 with etebase 0.32.0)
+etebase 0.31.5 or the macOS arm64 0.31.9 git build; new: Python 3.15.3 with etebase 0.32.0)
 and goes through the Bridge's own code: local_cache.Etebase restores the stored session
 and syncs, and the Radicale storage collection serves, writes and tokenises DAV state.
 

@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from unittest.mock import MagicMock, PropertyMock
 
 import pytest
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge import config
 from silentsuite_bridge import local_cache as local_cache_module
@@ -48,7 +48,7 @@ def _good_content(uid):
 
 def _dav_setup(tmp_path, monkeypatch, col_type="etebase.vcard", suffix=".vcf", bad_content=BAD_CONTENT):
     app = _application(tmp_path, monkeypatch)
-    database = SqliteExtDatabase(config.DATABASE_FILE, pragmas={"foreign_keys": 1})
+    database = SqliteDatabase(config.DATABASE_FILE, pragmas={"foreign_keys": 1})
     db.database_proxy.initialize(database)
     database.create_tables(
         [

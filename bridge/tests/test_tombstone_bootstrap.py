@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge.local_cache import (
     _ensure_cache_tables,
@@ -51,7 +51,7 @@ COLLECTION_TYPES = pytest.mark.parametrize(
 
 @pytest.fixture()
 def cache_db(tmp_path):
-    database = SqliteExtDatabase(
+    database = SqliteDatabase(
         str(tmp_path / "tombstone-bootstrap.sqlite"),
         pragmas={"foreign_keys": 1},
     )

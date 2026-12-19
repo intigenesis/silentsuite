@@ -2,9 +2,9 @@
 #
 # PyPI etebase 0.32.0 has no macOS x86_64 wheel, so the Intel macOS build compiles
 # it from the hash-pinned PyPI sdist (requirements-etebase-sdist.txt). The lock
-# therefore leaves PyPI etebase out on that platform only. Keep this range equal
-# to the etebase range in pyproject.toml; tests/test_requirements_lock.py checks that.
-etebase>=0.32.0,<0.33 ; sys_platform != 'darwin' or platform_machine != 'x86_64'
+# therefore leaves PyPI etebase out on that platform only. Keep this pin equal
+# to the etebase pin in pyproject.toml; tests/test_requirements_lock.py checks that.
+etebase==0.32.0 ; sys_platform != 'darwin' or platform_machine != 'x86_64'
 #
 # Current cryptography wheels also omit Intel macOS. On this lane run
 # scripts/build_intel_cryptography.sh against its hash-pinned sdist.

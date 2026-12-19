@@ -438,16 +438,16 @@ def test_uid_conflict_uses_rendered_uid_after_older_write(dav_world):
 
 
 def test_cache_creation_sets_explicit_five_second_timeout(dav_world, monkeypatch, tmp_path):
-    import playhouse.sqlite_ext
+    import peewee
 
-    original = playhouse.sqlite_ext.SqliteExtDatabase.__init__
+    original = peewee.SqliteDatabase.__init__
     observed = []
 
     def create(database, *args, **kwargs):
         observed.append(kwargs.get("timeout"))
         original(database, *args, **kwargs)
 
-    monkeypatch.setattr(playhouse.sqlite_ext.SqliteExtDatabase, "__init__", create)
+    monkeypatch.setattr(peewee.SqliteDatabase, "__init__", create)
     try:
         database, initialized = local_cache._init_cache_database(str(tmp_path / "separate.sqlite"))
         assert initialized

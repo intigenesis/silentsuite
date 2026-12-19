@@ -99,7 +99,12 @@ internal class AndroidCurrentAccountSignOut(
             callback(false)
             return
         }
-        AndroidCompat.removeAccount(manager, row, NotesRemovalNotice.clearAfter(context, callback))
+        // Before the row goes: no renewal starts in the removal window, and the grant dies on the server.
+        io.silentsuite.sync.SessionRenewal.endSession(context, row, main.creationId)
+        AndroidCompat.removeAccount(manager, row, NotesRemovalNotice.clearAfter(context) { removed ->
+            if (!removed) io.silentsuite.sync.SessionRenewal.signOutAbandoned(row.name, main.creationId)
+            callback(removed)
+        })
     }
 
     override fun mainGenerationAbsent(main: ExactAccountIdentity): Boolean {

@@ -11,7 +11,8 @@ and PostgreSQL 16. The router serves the web app and the sync API from one HTTPS
 
 ## Install
 
-Until the blueprint is in the Dokploy catalogue, import it by hand:
+The blueprint is in the Dokploy template catalogue: in a project, choose **Create Service >
+Template** and pick SilentSuite. To install this copy instead, import it by hand:
 
 1. In this repository, run `python3 scripts/dokploy-template-render.py import` and copy the
    output. It is the same base64 "Import" text the Dokploy template site produces.

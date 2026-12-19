@@ -19,7 +19,7 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 }))
 vi.mock('@/app/lib/offline-queue', () => ({
   getPendingCount: async () => 0, getFailedCount: async () => 0, getHeldCount: async () => 0,
-  onCountChange: () => () => {},
+  onCountChange: () => () => {}, onEnqueue: () => () => {},
 }))
 
 describe('foreground calendar sync', () => {

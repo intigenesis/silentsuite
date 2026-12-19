@@ -3,7 +3,7 @@
 # An installed Bridge keeps an Account.save() session and cache_save() collection/item
 # blobs in its SQLite cache. This proves that data written by the previous stack (Python
 # 3.10 with etebase 0.31.5, or the 0.31.9 git build on macOS arm64) works under this
-# commit's stack (Python 3.12, etebase 0.32.0), and that the previous stack still works
+# commit's stack (Python 3.15.3, etebase 0.32.0), and that the previous stack still works
 # on the same data afterwards (rollback). Everything runs through the Bridge's own cache
 # and DAV storage code (bridge/scripts/sdk_continuity/continuity.py) against a throwaway
 # self-host server built from this commit's Dockerfile.server, with a synthetic account.
@@ -184,13 +184,25 @@ jobs:
         with:
           python-version: '3.10'
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        id: py312
+        id: py315
         with:
-          python-version: '3.12'
+          python-version: '3.15.3'
       - name: Old and new stacks
         run: |
           bash bridge/scripts/sdk_continuity/stack.sh OLD_PY "$RUNNER_TEMP/venv-old" "${{ steps.py310.outputs.python-path }}" old/bridge
-          bash bridge/scripts/sdk_continuity/stack.sh NEW_PY "$RUNNER_TEMP/venv-new" "${{ steps.py312.outputs.python-path }}" bridge
+          bash bridge/scripts/sdk_continuity/stack.sh NEW_PY "$RUNNER_TEMP/venv-new" "${{ steps.py315.outputs.python-path }}" bridge
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.96.0'
+      # The Linux release binaries ship etebase built here against a static,
+      # pinned OpenSSL, not the PyPI wheel. Swap it into the new stack the same
+      # way, so the session, cache, sync and rollback checks below run on it.
+      - name: New stack uses the locally built Linux etebase
+        working-directory: bridge
+        run: |
+          set -euo pipefail
+          PATH="$(dirname "$NEW_PY"):$PATH" bash scripts/build_linux_etebase.sh
+          "$NEW_PY" scripts/check_frozen_etebase.py --installed-linux-openssl
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
         with:
           name: continuity-server-state
@@ -294,9 +306,9 @@ jobs:
           python-version: '3.10'
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         if: '!matrix.qemu'
-        id: py312
+        id: py315
         with:
-          python-version: '3.12'
+          python-version: '3.15.3'
       - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
         if: matrix.lane == 'macos-x86_64'
         with:
@@ -308,7 +320,7 @@ jobs:
         run: |
           set -euo pipefail
           ETEBASE_BUILD="$RUNNER_TEMP/etebase-build"
-          "${{ steps.py312.outputs.python-path }}" -m venv "$ETEBASE_BUILD/venv"
+          "${{ steps.py315.outputs.python-path }}" -m venv "$ETEBASE_BUILD/venv"
           "$ETEBASE_BUILD/venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r requirements-etebase-build.txt
           # maturin's build backend runs the maturin executable from PATH.
           PATH="$ETEBASE_BUILD/venv/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=10.13 MATURIN_PEP517_ARGS="--locked" "$ETEBASE_BUILD/venv/bin/python" -m pip wheel --disable-pip-version-check --no-deps --no-build-isolation --check-build-dependencies --require-hashes --no-binary=etebase -w "$RUNNER_TEMP/new-wheel" -r requirements-etebase-sdist.txt
@@ -323,7 +335,7 @@ jobs:
           set -euo pipefail
           new_wheel="$(ls "$RUNNER_TEMP"/new-wheel/etebase-*.whl 2>/dev/null || true)"
           old_wheel="$(ls "$RUNNER_TEMP"/old-wheel/etebase-*.whl 2>/dev/null || true)"
-          bash bridge/scripts/sdk_continuity/stack.sh NEW_PY "$RUNNER_TEMP/venv-new" "${{ steps.py312.outputs.python-path }}" bridge "$new_wheel"
+          bash bridge/scripts/sdk_continuity/stack.sh NEW_PY "$RUNNER_TEMP/venv-new" "${{ steps.py315.outputs.python-path }}" bridge "$new_wheel"
           bash bridge/scripts/sdk_continuity/stack.sh OLD_PY "$RUNNER_TEMP/venv-old" "${{ steps.py310.outputs.python-path }}" old/bridge "$old_wheel"
           if [ "${{ matrix.lane }}" = macos-arm64 ]; then echo "LANE_OLD_SDK=$OLD_ARM64_SDK" >> "$GITHUB_ENV"; else echo "LANE_OLD_SDK=$OLD_SDK" >> "$GITHUB_ENV"; fi
       - name: New stack reads the old fixtures, then writes (native)
@@ -347,7 +359,7 @@ jobs:
           set -euo pipefail
           # New: build-bridge.yml's container. Old: OLD_REF's build-bridge.yml container.
           docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w -e NEW_SDK \
-            arm64v8/python:3.12.16-slim-trixie@sha256:b2d51a2cc64ddc1b9acdab76aaac1708f1c80fded8ad2e4b76638ec0bc403565 \
+            arm64v8/python:3.15.3-slim-trixie@sha256:07ba02fbbf6c80f3738010a279142f2655655bf15de9c43d5ae258dd5c9ddc77 \
             sh -c 'bash bridge/scripts/sdk_continuity/stack.sh NEW_PY /tmp/venv-new python bridge && bash bridge/scripts/sdk_continuity/offline.sh new /tmp/venv-new/bin/python'
           docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w \
             arm64v8/python:3.10.22-slim-trixie@sha256:92479346bd9cc169c573d3f71b95978521189349051ef1edb56a907a6d8c6ea7 \

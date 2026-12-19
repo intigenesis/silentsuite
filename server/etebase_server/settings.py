@@ -16,6 +16,7 @@ import re
 
 from django.core.exceptions import ImproperlyConfigured
 
+from . import self_host_setup
 from .utils import get_secret_from_file, signup_mode
 
 
@@ -303,6 +304,27 @@ if not DEBUG:
 # Only set the proxy SSL header when explicitly behind a trusted reverse proxy.
 if ETEBASE_BEHIND_PROXY:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Opt-in configuration from environment variables (ETEBASE_SELF_HOST_SETUP=true), for packages
+# that can only pass variables and volumes. It replaces the database, allowed hosts, file
+# locations and signup credentials from any configuration file; without the switch nothing
+# here runs. See self_host_setup.py.
+if self_host_setup.enabled():
+    try:
+        _setup = self_host_setup.settings_from_env()
+    except self_host_setup.SetupError as error:
+        raise ImproperlyConfigured(str(error)) from None
+    DATABASES = {"default": _setup["database"]}
+    ALLOWED_HOSTS = _setup["allowed_hosts"]
+    # Same derivation as the [allowed_hosts] section of the configuration file.
+    CSRF_TRUSTED_ORIGINS = ["https://" + host for host in ALLOWED_HOSTS] + ["http://" + host for host in ALLOWED_HOSTS]
+    SECRET_FILE = _setup["secret_file"]
+    SECRET_KEY = _setup["secret_key"]
+    STATIC_ROOT = _setup["static_root"]
+    MEDIA_ROOT = _setup["media_root"]
+    ETEBASE_OWNER_PASSWORD = _setup["owner_password"]
+    ETEBASE_REGISTRATION_TOKEN = _setup["registration_token"]
+    del _setup
 
 # Make an `etebase_server_settings` module available to override settings.
 try:

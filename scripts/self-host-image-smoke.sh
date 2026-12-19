@@ -20,7 +20,12 @@ set -euo pipefail
 #      configured proxy address and ignored from any other address;
 #   8. a proxy on the host that connects through the 127.0.0.1-published port
 #      arrives from the network gateway: 127.0.0.1 alone does not trust it,
-#      and the "docker-gateway" entry does, without trusting other containers.
+#      and the "docker-gateway" entry does, without trusting other containers;
+#   9. the opt-in setup mode (ETEBASE_SELF_HOST_SETUP=true) runs as 99:100 with
+#      only environment variables and a /data volume: it generates private
+#      credentials, keeps them across restarts, reports healthy through the
+#      image HEALTHCHECK, refuses to start when a credential is missing next to
+#      an existing database, and gives up after a bounded wait for PostgreSQL.
 #
 # Usage:
 #   scripts/self-host-image-smoke.sh --image REF --platform linux/amd64 \
@@ -82,6 +87,8 @@ SERVER="silentsuite-smoke-server-${RUN_ID}"
 WORKDIR="$(mktemp -d)"
 LEGACY_VOLUME=""
 OWNER_VOLUME=""
+SETUP_VOLUME=""
+SETUP_SERVER="silentsuite-smoke-setup-${RUN_ID}"
 SERVER_ARGS=()
 BOOTSTRAP_TOKEN="smoke-bootstrap-$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
 DATABASE_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
@@ -91,8 +98,12 @@ cleanup() {
   if [ $status -ne 0 ]; then
     echo "--- smoke failed; server container logs ---" >&2
     docker logs "$SERVER" 2>&1 | sed "s/^/  /" >&2 || true
+    echo "--- setup-mode server container logs ---" >&2
+    docker logs "$SETUP_SERVER" 2>&1 | sed "s/^/  /" >&2 || true
   fi
   docker rm -f "$SERVER" >/dev/null 2>&1 || true
+  docker rm -f "$SETUP_SERVER" >/dev/null 2>&1 || true
+  if [ -n "$SETUP_VOLUME" ]; then docker volume rm "$SETUP_VOLUME" >/dev/null || true; fi
   if [ -n "$LEGACY_VOLUME" ]; then docker volume rm "$LEGACY_VOLUME" >/dev/null || true; fi
   if [ -n "$OWNER_VOLUME" ]; then docker volume rm "$OWNER_VOLUME" >/dev/null || true; fi
   docker rm -f "$POSTGRES" >/dev/null 2>&1 || true
@@ -273,6 +284,95 @@ start_server true "127.0.0.1,docker-gateway" publish-loopback
 host_probe --mode wait
 host_probe --mode honoured
 probe "$UNTRUSTED_IP" --mode untrusted
+
+echo "== Opt-in setup from environment variables (--user 99:100, no configuration file) =="
+# Unraid's nobody:users owns the folders it creates for templates. A fresh named
+# volume is seeded from the image's /data, so hand it to that user first, as the
+# host folder would be.
+docker exec "$POSTGRES" createdb -U silentsuite silentsuite_setup
+SETUP_VOLUME="$(docker volume create)"
+docker run --rm --network none --user 0:0 --mount "type=volume,src=$SETUP_VOLUME,dst=/data" \
+  --entrypoint chown "$IMAGE" -R 99:100 /data
+SETUP_ENV=(
+  -e ETEBASE_SELF_HOST_SETUP=true
+  -e ETEBASE_DB_HOST="$POSTGRES"
+  -e ETEBASE_DB_NAME=silentsuite_setup
+  -e ETEBASE_DB_USER=silentsuite
+  -e ETEBASE_DB_PASSWORD="$DATABASE_PASSWORD"
+  -e ETEBASE_ALLOWED_HOSTS='*'
+  -e ETEBASE_DISABLE_DJANGO_ADMIN=true
+  -e ETEBASE_SECURE_SSL_REDIRECT=false
+)
+SETUP_ARGS=(--network "$NETWORK" --user 99:100 --mount "type=volume,src=$SETUP_VOLUME,dst=/data")
+
+wait_healthy() {
+  local status
+  for _ in $(seq 1 60); do
+    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$SETUP_SERVER")"
+    if [ "$status" = healthy ]; then return 0; fi
+    if [ "$(docker inspect --format '{{.State.Running}}' "$SETUP_SERVER")" != true ]; then
+      echo "ERROR: the setup-mode server stopped" >&2
+      return 1
+    fi
+    sleep 3
+  done
+  echo "ERROR: the setup-mode server never reported healthy" >&2
+  return 1
+}
+
+credential_digest() {
+  docker exec "$SETUP_SERVER" sh -ec '
+    cd /data
+    sha256sum secret.txt credentials/owner-password credentials/registration-signing
+  '
+}
+
+# The image HEALTHCHECK is a no-op without the switch: with nothing listening it still
+# exits 0, while in setup mode the same command really probes and fails.
+docker run --rm --network none --entrypoint python "$IMAGE" -I /app/docker/healthcheck.py
+if docker run --rm --network none -e ETEBASE_SELF_HOST_SETUP=true -e ETEBASE_ALLOWED_HOSTS=cloud.example \
+  --entrypoint python "$IMAGE" -I /app/docker/healthcheck.py; then
+  echo "ERROR: the setup-mode health check passed with no server running" >&2
+  exit 1
+fi
+test "$(docker inspect --format '{{json .Config.Healthcheck.Test}}' "$IMAGE")" = '["CMD","python","-I","/app/docker/healthcheck.py"]'
+
+docker run -d --name "$SETUP_SERVER" "${SETUP_ARGS[@]}" "${SETUP_ENV[@]}" "$IMAGE" >/dev/null
+wait_healthy
+# File paths only; the setup step never logs a credential value.
+docker logs "$SETUP_SERVER" 2>&1 | grep -F "[setup]"
+docker exec "$SETUP_SERVER" sh -ec '
+  test "$(awk "/^Uid:/ {print \$3}" /proc/1/status)" = 99
+  test "$(stat -c %u:%g:%a /data/credentials)" = 99:100:700
+  for file in /data/secret.txt /data/credentials/owner-password /data/credentials/registration-signing; do
+    test "$(stat -c %u:%g:%a "$file")" = 99:100:600
+    grep -Eqx "[0-9a-f]{64}" "$file"
+  done
+  test "$(sort -u /data/secret.txt /data/credentials/owner-password /data/credentials/registration-signing | wc -l)" = 3
+'
+FIRST_DIGEST="$(credential_digest)"
+docker restart "$SETUP_SERVER" >/dev/null
+wait_healthy
+test "$(credential_digest)" = "$FIRST_DIGEST"
+
+# A missing installation password next to an existing database is a refusal, not a new one.
+docker stop "$SETUP_SERVER" >/dev/null
+docker run --rm --network none --user 99:100 --mount "type=volume,src=$SETUP_VOLUME,dst=/data" \
+  --entrypoint rm "$IMAGE" /data/credentials/owner-password
+docker start "$SETUP_SERVER" >/dev/null
+SETUP_EXIT="$(timeout 120 docker wait "$SETUP_SERVER")"
+test "$SETUP_EXIT" != 0
+docker logs "$SETUP_SERVER" 2>&1 | grep -F "already holds SilentSuite data"
+docker run --rm --network none --user 99:100 --mount "type=volume,src=$SETUP_VOLUME,dst=/data" \
+  --entrypoint sh "$IMAGE" -ec 'test ! -e /data/credentials/owner-password'
+docker rm -f "$SETUP_SERVER" >/dev/null
+
+# An unreachable database ends in a bounded wait and a clear error, not a restart loop.
+WAIT_LOG="$(docker run --rm "${SETUP_ARGS[@]}" "${SETUP_ENV[@]}" \
+  -e ETEBASE_DB_HOST="silentsuite-smoke-missing-${RUN_ID}" -e ETEBASE_DB_WAIT_SECONDS=5 \
+  "$IMAGE" 2>&1)" && { echo "ERROR: the setup-mode server started without a database" >&2; exit 1; }
+printf '%s\n' "$WAIT_LOG" | grep -F "did not answer within 5 s"
+echo "setup mode: generated, kept, refused and bounded wait OK"
 
 echo ""
 echo "Self-host image smoke contract passed for $PLATFORM ($IMAGE)"

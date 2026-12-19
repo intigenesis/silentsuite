@@ -437,13 +437,40 @@ describe('NotesPage', () => {
 
       expect(preview).toHaveClass('[&_h3]:text-[calc(1em+0.0625rem)]')
 
+      // h2 to h6 each look different from body text, and h2 from h3 (a rule under it).
+      expect(preview).toHaveClass('[&_h2]:border-b')
+      expect(preview).toHaveClass('[&_h4]:font-semibold')
+      expect(preview).toHaveClass('[&_h5]:font-semibold')
+      expect(preview).toHaveClass('[&_h5]:text-[0.875em]')
+      expect(preview).toHaveClass('[&_h6]:font-semibold')
+      expect(preview).toHaveClass('[&_h6]:text-[rgb(var(--muted))]')
+
+      // From md up the text is a column of about 73 characters inside the full-width scrolling box,
+      // so the scrollbar stays at the pane edge; phones keep the full width.
+      expect(preview).toHaveClass('overflow-y-auto')
+      expect(preview).not.toHaveClass('md:max-w-[36em]')
+      const column = preview.firstElementChild as HTMLElement
+      expect(column).toHaveClass('md:max-w-[36em]')
+      expect(column.className).not.toMatch(/(^|\s)max-w-/)
+
       // The closing view takes the editor's place while a closing save runs.
       storeMock.noteState.closingNoteIds = ['note-1']
       cleanup()
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
-      const closingBody = screen.getByText('tent', { selector: 'div.whitespace-pre-wrap' })
+      const closingText = screen.getByText('tent', { selector: 'div' })
+      // break-spaces, as CodeMirror's lines: a trailing space does not hang past the edge, so the lines break where the editor's do.
+      const closingBody = closingText.closest('div.whitespace-break-spaces') as HTMLElement
       expect(bodyClasses(closingBody)).toEqual(expect.arrayContaining(['text-[0.9375rem]', 'max-md:text-[1rem]', '[@media(pointer:coarse)]:text-[1rem]']))
+
+      // The closing view keeps the editor's column, so the text does not jump when the editor returns:
+      // the box stays full width and the text sits in a column of the same 36em.
+      expect(closingText).not.toBe(closingBody)
+      expect(closingText).toHaveClass('md:max-w-[36em]')
+      expect(closingText.className).not.toMatch(/(^|\s)max-w-/)
+      expect(closingBody).not.toHaveClass('md:max-w-[36em]')
+      // The editor sets a 1.6 line height; the closing view matches it, so the lines do not move vertically either.
+      expect(closingBody).toHaveClass('leading-[1.6]')
     })
   })
 

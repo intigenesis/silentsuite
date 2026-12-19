@@ -1,17 +1,15 @@
 name: iPhone simulator
 
 on:
+  # macOS runners are scarce and this check is not a merge gate. Pull requests
+  # run it only when they change the iPhone app; web, desktop, package and
+  # server changes are covered by the push to main below. Dispatch it on a
+  # branch to check a risky change before merging.
   pull_request:
     paths:
       - ios/**
-      - desktop/**
-      - apps/web/**
-      - packages/**
-      - server/**
-      - patches/**
-      - package.json
-      - pnpm-*.yaml
       - .github/workflows/ios.yml
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -27,6 +25,13 @@ on:
 
 permissions:
   contents: read
+
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   simulator:

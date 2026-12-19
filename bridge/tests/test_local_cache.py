@@ -2112,10 +2112,11 @@ def test_unresolved_retry_bookkeeping_uses_immediate_transactions(mem_db, user):
     transaction_states = []
     original_execute_sql = mem_db.execute_sql
 
-    def inspect_execute(sql, params=None, commit=None):
+    def inspect_execute(sql, params=None, *args, **kwargs):
         if sql.startswith('UPDATE "davunresolveditem"'):
             transaction_states.append(mem_db.in_transaction())
-        return original_execute_sql(sql, params, commit)
+        # Peewee 4 dropped execute_sql's commit argument; pass on whatever came.
+        return original_execute_sql(sql, params, *args, **kwargs)
 
     etebase = Etebase.__new__(Etebase)
     etebase.user = user
@@ -2142,10 +2143,11 @@ def test_unresolved_retry_resolution_delete_uses_immediate_transaction(mem_db, u
     transaction_states = []
     original_execute_sql = mem_db.execute_sql
 
-    def inspect_execute(sql, params=None, commit=None):
+    def inspect_execute(sql, params=None, *args, **kwargs):
         if sql.startswith('DELETE FROM "davunresolveditem"'):
             transaction_states.append(mem_db.in_transaction())
-        return original_execute_sql(sql, params, commit)
+        # Peewee 4 dropped execute_sql's commit argument; pass on whatever came.
+        return original_execute_sql(sql, params, *args, **kwargs)
 
     etebase = Etebase.__new__(Etebase)
     etebase.user = user
