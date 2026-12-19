@@ -41,14 +41,25 @@ const onePane = (bar: string): OnePaneBar => ({
   newNote: null,
 })
 
-function mount(bar = 'pinned-sticky') {
+const rectAt = (top: number) => ({ top, bottom: top + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: top, toJSON: () => ({}) } as DOMRect)
+
+// `scrollAreaTop` puts the bar in a scroll area (overflow-y: auto) whose top edge is there, as
+// #main-content sits below the app header; `naturalTop` is where the sticky bar would be without a shift.
+function mount(bar = 'pinned-sticky', { naturalTop = NATURAL_TOP, scrollAreaTop }: { naturalTop?: number; scrollAreaTop?: number } = {}) {
   const host = document.createElement('div')
-  const view = render(<NoteBar onePane={onePane(bar)} titleHost={host} />)
+  let container: HTMLElement | undefined
+  if (scrollAreaTop !== undefined) {
+    container = document.createElement('div')
+    container.style.overflowY = 'auto'
+    container.getBoundingClientRect = () => rectAt(scrollAreaTop)
+    document.body.append(container)
+  }
+  const view = render(<NoteBar onePane={onePane(bar)} titleHost={host} />, container ? { container } : undefined)
   const element = view.getByTestId('note-bar')
   // Where a browser would draw it: the sticky position, moved by whatever shift it carries.
   element.getBoundingClientRect = () => {
     const shift = Number(/translateY\((\d+)px\)/.exec(element.style.transform)?.[1] ?? 0)
-    return { top: NATURAL_TOP + shift, bottom: NATURAL_TOP + shift + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: NATURAL_TOP + shift, toJSON: () => ({}) } as DOMRect
+    return rectAt(naturalTop + shift)
   }
   return { ...view, element, host }
 }
@@ -151,6 +162,23 @@ describe('NoteBar with the on-screen keyboard open', () => {
     act(() => { inner.dispatchEvent(new Event('scroll')) })
     expect(element.style.transform).toBe('translateY(100px)')
     inner.remove()
+  })
+
+  it('keeps the bar below the top of its scroll area when the end of the note has scrolled past', () => {
+    // No keyboard: the sticky bar left with its column, so its natural top is above the scroll area's top edge (48 px, under the app header).
+    const state = { offsetTop: 0, scale: 1 }
+    const { fire } = stubViewport(state)
+    const { element } = mount('pinned-sticky', { naturalTop: -100, scrollAreaTop: 48 })
+    fire('scroll')
+    expect(element.style.transform).toBe('translateY(148px)')
+  })
+
+  it('still follows the visual viewport when the keyboard pans it below the top of the scroll area', () => {
+    const state = { offsetTop: 259, scale: 1 }
+    const { fire } = stubViewport(state)
+    const { element } = mount('pinned-sticky', { scrollAreaTop: 48 })
+    fire('scroll')
+    expect(element.style.transform).toBe('translateY(199px)')
   })
 
   it('leaves a bar alone that is not sticky, as from md up', () => {

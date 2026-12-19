@@ -57,8 +57,12 @@ export function useMatchMedia(query: string): boolean {
  * Sticky positioning follows the layout viewport, and with the keyboard up the browser pans the
  * visual viewport down the page when the caret is near the end of a long note, which leaves a
  * sticky bar above the screen (measured on Chrome for Android: offsetTop 259 px of a 439 px page).
- * This shifts the bar down by the difference. Nothing happens where the bar is not sticky, with
- * no keyboard, or while the page is pinch zoomed.
+ * This shifts the bar down by the difference. Where the bar is not sticky, or while the page is
+ * pinch zoomed, nothing happens.
+ * The bar is never shifted above the top of its scroll area, though, which sits below the app
+ * header. A sticky bar leaves with its containing block when the end of a long column has scrolled
+ * past, so with no keyboard it can be above that edge and under the header. The shift then holds it
+ * at the top of the scroll area.
  * Chrome for Android can finish moving the visual viewport without a last event: after Preview
  * hid the editor with the keyboard up, the bar kept a 368 px shift for over five seconds with
  * offsetTop back at 0. So each event is followed by two later reads (140 ms and 500 ms), which
@@ -70,11 +74,21 @@ function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
     const viewport = window.visualViewport
     if (!element || !viewport) return
     let shift = 0
+    // The nearest ancestor that scrolls: the bar sticks to the top of its padding box.
+    let scrollArea: HTMLElement | null = null
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      const overflowY = getComputedStyle(node).overflowY
+      if (overflowY === 'auto' || overflowY === 'scroll') {
+        scrollArea = node
+        break
+      }
+    }
     const update = () => {
       const pinned = getComputedStyle(element).position === 'sticky' && Math.abs(viewport.scale - 1) < 0.01
       // Where the bar sits without the shift, so the next shift is measured from there.
       const natural = element.getBoundingClientRect().top - shift
-      const next = pinned ? Math.max(0, Math.round(viewport.offsetTop - natural)) : 0
+      const areaTop = scrollArea ? scrollArea.getBoundingClientRect().top + scrollArea.clientTop : 0
+      const next = pinned ? Math.max(0, Math.round(Math.max(viewport.offsetTop, areaTop) - natural)) : 0
       if (next === shift) return
       shift = next
       element.style.transform = next > 0 ? `translateY(${next}px)` : ''
