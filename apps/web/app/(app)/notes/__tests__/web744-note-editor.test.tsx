@@ -78,6 +78,7 @@ vi.mock('../MarkdownEditor', () => ({
 }))
 
 import NotesPage from '../page'
+import { chooseNoteAction } from './note-actions'
 import { OfflineToast } from '@/app/components/OfflineToast'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, remove, replay } from '@/app/lib/offline-queue'
@@ -896,7 +897,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
   it('#744 keeps typing that began while a delete of the open note was in flight', async () => {
     await openSavedNote()
     const deleting = server.holdNext(isTransaction)
-    fireEvent.click(ui().getAllByRole('button', { name: /delete/i })[0]!)
+    chooseNoteAction('Delete note…', ui())
     const deleteButtons = ui().getAllByRole('button', { name: /delete/i })
     fireEvent.click(deleteButtons[deleteButtons.length - 1]!)
     await deleting.arrived

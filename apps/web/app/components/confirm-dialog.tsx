@@ -13,6 +13,8 @@ interface ConfirmDialogProps {
   variant?: 'danger' | 'warning'
   /** 'no' keeps the message out of a browser's page translation, for a message that carries user text. */
   messageTranslate?: 'yes' | 'no'
+  /** Where focus returns when the dialog closes, for an opener that has gone from the page (a menu item). */
+  restoreFocusTo?: Pick<HTMLElement, 'focus'> | null
   onConfirm: () => void
   onCancel: () => void
 }
@@ -24,6 +26,7 @@ export function ConfirmDialog({
   cancelLabel,
   variant = 'danger',
   messageTranslate,
+  restoreFocusTo,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -31,7 +34,7 @@ export function ConfirmDialog({
   const cancelRef = useRef<HTMLButtonElement>(null)
   const dialogContainerRef = useRef<HTMLDivElement>(null)
 
-  useFocusTrap(dialogContainerRef)
+  useFocusTrap(dialogContainerRef, true, restoreFocusTo)
 
   useEffect(() => {
     cancelRef.current?.focus()

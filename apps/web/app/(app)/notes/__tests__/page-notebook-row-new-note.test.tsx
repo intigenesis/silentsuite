@@ -13,6 +13,7 @@ import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { NoteNotCreatedError } from '@/app/lib/note-not-created'
 import { OkWorker } from './probe-test-workers'
+import { chooseNoteAction, noteActionNames } from './note-actions'
 
 // The "+" on a notebook row, wired as in the app: the real page, notebook store, notebook list
 // (beside the page, as in the sidebar) and phone sheet. Only the data stores are stand-ins.
@@ -207,7 +208,7 @@ describe('a notebook row "+" on the Notes page', () => {
     renderApp()
     fireEvent.click(screen.getByRole('button', { name: /existing/ }))
     fireEvent.click(source === 'toolbar' ? newNoteButton() : rowButton('Work'))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete note' }))
+    chooseNoteAction('Delete note…')
     expect(screen.getByRole('dialog', { name: 'Delete note?' })).toHaveTextContent('existing')
     await finish()
     expect(title()).toHaveValue('Untitled')

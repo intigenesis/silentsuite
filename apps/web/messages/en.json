@@ -170,6 +170,9 @@
   },
   "NoteContactLinks": {
     "linkContacts": "Link contacts",
+    "linkContactsItem": "Link contacts…",
+    "premiumTag": "Premium",
+    "premiumLine": "Link notes to contacts with Premium.",
     "linkedContacts": "Linked contacts",
     "linkedNotes": "Linked notes",
     "privateLinks": "These links are private to your account.",
@@ -241,6 +244,8 @@
     "selectNote": "Select a note to edit, or create a new one.",
     "delete": "Delete",
     "deleteNote": "Delete note",
+    "deleteNoteItem": "Delete note…",
+    "noteActions": "Note actions",
     "deleteConfirmTitle": "Delete note?",
     "deleteConfirmMessage": "\"{title}\" will be deleted. This cannot be undone. The server keeps the note and its earlier versions, encrypted.",
     "notebooks": "Notebooks",

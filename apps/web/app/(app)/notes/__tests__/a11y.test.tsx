@@ -12,6 +12,7 @@ import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { OkWorker } from './probe-test-workers'
 import { requestLinkedItem } from '@/app/hooks/use-linked-item-selection'
+import { chooseNoteAction } from './note-actions'
 
 // Keyboard, focus and announcement behavior of the Notes page. The store mocks match
 // page.test.tsx; the editor stand-in also carries the description the page gives it.
@@ -559,9 +560,10 @@ describe('Notes focus after Back, open and delete', () => {
   }
 
   async function confirmDelete(id: string) {
-    const deleteButton = screen.getByRole('button', { name: 'Delete note' })
+    // The "..." menu opens the confirmation; focus comes back to the "..." button, not to the menu item that left.
+    const deleteButton = screen.getByRole('button', { name: 'Note actions' })
     deleteButton.focus()
-    fireEvent.click(deleteButton)
+    chooseNoteAction('Delete note…')
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete note?' })).getByRole('button', { name: 'Delete note' }))
     await vi.waitFor(() => expect(storeMock.noteState.deleteNote).toHaveBeenCalledWith(id))
     return deleteButton

@@ -10,12 +10,13 @@ import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { androidNotesSettingsHref, isAndroidBundle } from '@/app/lib/android-bundle'
 import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
-import { NoteContactLinks } from './NoteContactLinks'
+import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
+import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
-import { ArrowLeft, Eye, Folder, Plus, Search, StickyNote, Trash2, WifiOff } from 'lucide-react'
+import { ArrowLeft, Eye, Folder, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { DateFormat, Note, TimeFormat } from '@silentsuite/core'
 import {
@@ -184,14 +185,14 @@ const LAYOUT = {
     backTop: 'max-md:top-3',
     placeholder: 'md:flex',
     // One pane with a note open: Back and the title share one bar that stays at the top, New note
-    // moves beside Link contacts, and the heading row keeps only what a screen reader needs.
+    // moves into the note's row, and the heading row keeps only what a screen reader needs.
     headingRowOpen: 'max-md:sr-only',
     headingButtons: 'max-md:hidden',
     // A sticky bar stops at the padding edge of the scroll area, 12px below its top, and the note scrolls through that strip.
     // The bar reaches up into the gap above it and pads itself by as much, so it sticks flush with the top and nothing moves.
     bar: 'max-md:sticky max-md:-top-3 max-md:z-20 max-md:-mt-3 max-md:bg-[rgb(var(--background))] max-md:pt-3',
     inset: 'max-md:pl-[3.25rem]',
-    previewInset: 'max-md:pr-[3.25rem]',
+    previewInset: 'max-md:pr-[6.25rem] max-md:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'md:hidden',
     pickerRow: 'max-md:flex-nowrap',
     picker: 'max-md:max-w-[8.5rem]',
@@ -209,7 +210,7 @@ const LAYOUT = {
     // From 768px the scroll area's padding is 16px, so the bar pads itself by 16px and reaches up 12px, the gap above it.
     bar: 'max-lg:sticky max-lg:z-20 max-lg:bg-[rgb(var(--background))] max-md:-top-3 max-md:-mt-3 max-md:pt-3 md:max-lg:-top-4 md:max-lg:-mt-3 md:max-lg:pt-4',
     inset: 'max-lg:pl-[3.25rem]',
-    previewInset: 'max-lg:pr-[3.25rem]',
+    previewInset: 'max-lg:pr-[6.25rem] max-lg:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'lg:hidden',
     pickerRow: 'max-lg:flex-nowrap',
     picker: 'max-lg:max-w-[8.5rem]',
@@ -339,7 +340,7 @@ function ClosingNoteView({ note, status = 'closingSave', titleHost }: { note: No
  * so each note gets its own draft. Text whose save failed is held in the note
  * store, and the next editor of the note starts from it (#1113 D1).
  */
-function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, onDelete, onMove, onCopied }: {
+function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied }: {
   /** With the revision its text was read at; edits save only through that base (#744). */
   note: StoredNote
   canWrite: boolean
@@ -365,7 +366,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
   autoFocusPicker?: boolean
   /** The note was just made by Save as a copy here. */
   copied?: boolean
-  /** Shows the Delete action when provided; the caller owns the confirmation. */
+  /** The "..." button now on screen. */
+  actionsRef: RefObject<HTMLButtonElement | null>
+  /** Where the dialogs the menu opens send focus back to. */
+  actionsFocus: Pick<HTMLElement, 'focus'>
+  /** Puts Delete note in the "..." menu when provided; the caller owns the confirmation. */
   onDelete?: () => void
   /** Moves the note to another notebook; resolves false when nothing moved. */
   onMove: (notebookId: string) => Promise<boolean>
@@ -926,6 +931,56 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
     </button>
   )
 
+  // The note's one menu of actions. Below the breakpoint it sits in the bar beside Preview, as one button.
+  const linksT = useTranslations('NoteContactLinks')
+  const actionsDisabled = moving || moveRunning || copy === 'running'
+  const linkAction = useNoteContactLinkAction(note.id, actionsDisabled)
+  const [linkOpen, setLinkOpen] = useState(false)
+  // A plan that turns Free takes the dialog down for good: it must not open again when Premium returns.
+  useEffect(() => {
+    if (linkAction.premium) setLinkOpen(false)
+  }, [linkAction.premium])
+  // Linking is a web-app feature: the Android bundle's stub of NoteContactLinks renders nothing, so the item is left out there.
+  const actions: NoteAction[] = [
+    ...(isAndroidBundle ? [] : [{
+      id: 'link-contacts',
+      // The Premium item goes to the plans, or nowhere: the ellipsis is for the item that opens the dialog.
+      label: linksT(linkAction.premium ? 'linkContacts' : 'linkContactsItem'),
+      icon: <Users className="h-4 w-4 shrink-0" aria-hidden="true" />,
+      onSelect: () => setLinkOpen(true),
+      ...(linkAction.premium ? {
+        tag: linksT('premiumTag'),
+        ...(linkAction.permanentlyOff
+          ? { disabled: true, unavailable: true, description: linksT('premiumLine') }
+          : { href: '/settings/subscription' }),
+      } : { disabled: linkAction.disabled }),
+    }]),
+    ...(onDelete ? [{
+      id: 'delete-note',
+      label: t('deleteNoteItem'),
+      icon: <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />,
+      onSelect: onDelete,
+      danger: true,
+      separatorBefore: true,
+    }] : []),
+  ]
+  const hasActions = actions.some((action) => !action.unavailable)
+  // As for Preview, a resize moves the menu and unmounts the button. The menu is the button's
+  // parent, so focus on the button or on an open item goes to the new button.
+  const actionsHadFocus = useRef(false)
+  const actionsButtonRef = useCallback((node: HTMLButtonElement | null) => {
+    if (node === null) actionsHadFocus.current = !!actionsRef.current?.parentElement?.contains(document.activeElement)
+    actionsRef.current = node
+    if (node && actionsHadFocus.current) {
+      actionsHadFocus.current = false
+      node.focus()
+    }
+  }, [actionsRef])
+  const actionsMenu = hasActions ? (
+    <NoteActionsMenu actions={actions} label={t('noteActions')} disabled={actionsDisabled} buttonRef={actionsButtonRef} />
+  ) : null
+  const actionsInBar = previewInBar
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {/* The title is drawn in the page's bar, with Back beside it and the underline under both. A
@@ -946,6 +1001,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
         titleHost,
       )}
       {previewInBar && onePane?.previewHost && createPortal(previewButton, onePane.previewHost)}
+      {actionsInBar && onePane?.previewHost && createPortal(actionsMenu ?? <span data-actions-off="" hidden />, onePane.previewHost)}
       {/* Wraps when the column is narrow, so the buttons drop below the picker instead of overlapping it. */}
       <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${onePane?.pickerRow ?? ''}`}>
         <div
@@ -999,7 +1055,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
           {/* Shown, not announced: the announcer below reads out only what needs attention. */}
           <span
             data-testid="note-save-state"
-            className={`min-w-0 break-words text-xs ${moveFailed || saveState === 'failed' ? 'text-[rgb(var(--danger-text))]' : 'text-[rgb(var(--muted))]'}`}
+            className={`min-w-min break-words text-xs ${moveFailed || saveState === 'failed' ? 'text-[rgb(var(--danger-text))]' : 'text-[rgb(var(--muted))]'}`}
           >
             {moveFailed ? t('moveFailed') : saveState === 'queued' ? queuedLabel : saveState === 'clean' ? '' : t(SAVE_STATE_KEY[saveState])}
           </span>
@@ -1013,28 +1069,13 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {!previewInBar && previewButton}
-          {onDelete && (
-            <button
-              type="button"
-              onClick={onDelete}
-              aria-label={t('deleteNote')}
-              className="touch-target gap-1.5 rounded-lg px-3 text-sm text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
-            >
-              <Trash2 className="h-4 w-4" />
-              <span className="hidden sm:inline">{t('delete')}</span>
-            </button>
-          )}
+          {!previewInBar && actionsMenu}
+          {onePane && <div className={onePane.newNoteSlot}>{onePane.newNote}</div>}
         </div>
       </div>
-      {onePane ? (
-        <div className="flex shrink-0 items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <NoteContactLinks noteId={note.id} disabled={moving || moveRunning || copy === 'running'} />
-          </div>
-          <div className={`shrink-0 ${onePane.newNoteSlot}`}>{onePane.newNote}</div>
-        </div>
-      ) : (
-        <NoteContactLinks noteId={note.id} disabled={moving || moveRunning || copy === 'running'} />
+      <NoteContactLinkList noteId={note.id} disabled={actionsDisabled} />
+      {linkOpen && !actionsDisabled && !linkAction.premium && (
+        <NoteContactPicker noteId={note.id} restoreFocusTo={actionsFocus} onClose={() => setLinkOpen(false)} />
       )}
       {/* Always rendered, so screen readers announce the notice when it appears. */}
       <div aria-live="polite" data-testid="note-notice">
@@ -1570,12 +1611,21 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     return host
   })
   // Where the Preview toggle is drawn below the breakpoint: at the right end of the bar, by a portal from the editor.
-  const [previewHost] = useState(() => (typeof document === 'undefined' ? null : document.createElement('div')))
-  // Below the breakpoint New note moves beside Link contacts, as a second button rather than
+  const [previewHost] = useState(() => {
+    if (typeof document === 'undefined') return null
+    const host = document.createElement('div')
+    host.className = 'flex items-center gap-1'
+    return host
+  })
+  // The "..." button, wherever it is drawn: the dialogs it opens return focus to it.
+  const actionsRef = useRef<HTMLButtonElement | null>(null)
+  // A resize can replace the button while a dialog is open, so it is looked up when the dialog closes.
+  const [actionsFocus] = useState(() => ({ focus: () => actionsRef.current?.focus() }))
+  // Below the breakpoint New note moves into the note's row, as a second button rather than
   // a hidden copy, so wider screens have one.
   const isOnePane = useMatchMedia(isSidebarExpanded ? ONE_PANE_QUERY.lg : ONE_PANE_QUERY.md)
   const backRef = useRef<HTMLButtonElement>(null)
-  // The heading is hidden while a note is open on a phone, so the New note beside Link contacts
+  // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
   const focusBack = useCallback(() => backRef.current?.focus(), [])
   const headingRowRef = useRef<HTMLDivElement>(null)
@@ -1598,7 +1648,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     const active = document.activeElement
     if (active === null || active === document.body) backRef.current?.focus()
   }, [collectionSheetOpen, isOnePane, noteReplacesHeading])
-  const renderNewNoteButton = (mainRef: RefObject<HTMLButtonElement | null>, onFocusLost: () => void = focusHeading) => (
+  const renderNewNoteButton = (mainRef: RefObject<HTMLButtonElement | null>, onFocusLost: () => void = focusHeading, compact = false) => (
     <NewNoteButton
       mainRef={mainRef}
       canCreate={canCreateNote}
@@ -1614,6 +1664,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       onCreate={() => void handleCreate()}
       onCreateIn={(notebookId) => void handleCreate(notebookId, true)}
       onFocusLost={onFocusLost}
+      compact={compact}
     />
   )
 
@@ -1644,7 +1695,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     pickerRow: layout.pickerRow,
     picker: layout.picker,
     newNoteSlot: layout.newNoteSlot,
-    newNote: isOnePane ? renderNewNoteButton(noteNewNoteRef, focusBack) : null,
+    newNote: isOnePane ? renderNewNoteButton(noteNewNoteRef, focusBack, true) : null,
   } : undefined
 
   return (
@@ -1842,6 +1893,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               autoFocusTitle={selectedNote.id === newNoteId}
               autoFocusPicker={selectedNote.id === focusPickerNoteId}
               copied={selectedNote.id === copiedNoteId}
+              actionsRef={actionsRef}
+              actionsFocus={actionsFocus}
               onDelete={canDeleteSelected ? () => setDeleteTarget(selectedNote.id) : undefined}
               onMove={(notebookId) => handleMove(selectedNote.id, notebookId)}
               onCopied={(copyId) => handleCopied(selectedNote.id, copyId)}
@@ -1865,6 +1918,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           messageTranslate="no"
           onConfirm={() => handleDelete(selectedNote)}
           onCancel={() => setDeleteTarget(null)}
+          restoreFocusTo={actionsFocus}
         />,
         document.body,
       )}

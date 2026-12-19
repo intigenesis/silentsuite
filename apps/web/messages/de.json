@@ -170,6 +170,9 @@
   },
   "NoteContactLinks": {
     "linkContacts": "Kontakte verknüpfen",
+    "linkContactsItem": "Kontakte verknüpfen…",
+    "premiumTag": "Premium",
+    "premiumLine": "Mit Premium kannst du Notizen mit Kontakten verknüpfen.",
     "linkedContacts": "Verknüpfte Kontakte",
     "linkedNotes": "Verknüpfte Notizen",
     "privateLinks": "Diese Verknüpfungen sind nur für dein Konto sichtbar.",
@@ -241,6 +244,8 @@
     "selectNote": "Wähle eine Notiz zum Bearbeiten aus oder erstelle eine neue.",
     "delete": "Löschen",
     "deleteNote": "Notiz löschen",
+    "deleteNoteItem": "Notiz löschen…",
+    "noteActions": "Aktionen für die Notiz",
     "deleteConfirmTitle": "Notiz löschen?",
     "deleteConfirmMessage": "„{title}“ wird gelöscht. Das kann nicht rückgängig gemacht werden. Die Notiz und ihre früheren Versionen bleiben verschlüsselt auf dem Server gespeichert.",
     "notebooks": "Notizbücher",

@@ -15,7 +15,7 @@ interface ModalDialogProps {
    * Element to restore focus to on close. Required from callers that mark the
    * background inert, which blurs the opener before any effect can read it.
    */
-  restoreFocusTo?: HTMLElement | null
+  restoreFocusTo?: Pick<HTMLElement, 'focus'> | null
 }
 
 /**

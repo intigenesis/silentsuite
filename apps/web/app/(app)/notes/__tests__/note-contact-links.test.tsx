@@ -13,12 +13,14 @@ import { useNotebookStore } from '@/app/stores/use-notebook-store'
 import { useNoteStore, type StoredNote } from '@/app/stores/use-note-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import NotesPage from '../page'
+import { chooseNoteAction, openNoteActions } from './note-actions'
 import ContactsPage from '../../contacts/page'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   setLinked: vi.fn<(noteId: string, contactId: string, linked: boolean) => Promise<'saved' | 'unavailable' | 'failed'>>(),
   removeUnavailable: vi.fn(),
+  refresh: vi.fn(async () => {}),
 }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }))
@@ -29,9 +31,10 @@ type LinkRow<T> = Unavailable | { id: string; collectionId: string; item: T }
 
 const useLinkFixture = create<{
   canLink: boolean
+  status: 'ready' | 'error'
   contacts: LinkRow<StoredContact>[]
   notes: LinkRow<StoredNote>[]
-}>(() => ({ canLink: true, contacts: [], notes: [] }))
+}>(() => ({ canLink: true, status: 'ready', contacts: [], notes: [] }))
 
 vi.mock('@/app/stores/use-note-contact-link-store', () => ({
   useLinkedContacts: () => useLinkFixture((state) => state.contacts),
@@ -40,10 +43,10 @@ vi.mock('@/app/stores/use-note-contact-link-store', () => ({
   useCanLinkNoteContact: () => useLinkFixture((state) => state.canLink),
   useCanRemoveUnavailableNoteContactLink: () => useLinkFixture((state) => state.canLink),
   useNoteContactLinkStore: (select: (state: object) => unknown) => select({
-    status: 'ready',
+    status: useLinkFixture.getState().status,
     setLinked: mocks.setLinked,
     removeUnavailable: mocks.removeUnavailable,
-    refresh: async () => {},
+    refresh: mocks.refresh,
   }),
 }))
 
@@ -129,9 +132,10 @@ describe('private Notes and Contacts links', () => {
     })
     const view = renderWithIntl(<NotesPage />)
     openNote()
-    const opener = screen.getByRole('button', { name: 'Link contacts' })
+    // Link contacts is an item of the note's "..." menu; the dialog gives focus back to that button.
+    const opener = screen.getByRole('button', { name: 'Note actions' })
     opener.focus()
-    fireEvent.click(opener)
+    chooseNoteAction('Link contacts…')
     const dialog = within(screen.getByRole('dialog', { name: 'Link contacts' }))
     const search = dialog.getByRole('searchbox', { name: 'Search contacts' })
     await waitFor(() => expect(search).toHaveFocus())
@@ -247,8 +251,8 @@ describe('private Notes and Contacts links', () => {
     mocks.setLinked.mockResolvedValueOnce('failed')
     renderWithIntl(<NotesPage />)
     openNote()
-    const opener = screen.getByRole('button', { name: 'Link contacts' })
-    fireEvent.click(opener)
+    const opener = screen.getByRole('button', { name: 'Note actions' })
+    chooseNoteAction('Link contacts…')
     const dialog = within(screen.getByRole('dialog', { name: 'Link contacts' }))
     const choice = dialog.getByRole('checkbox', { name: 'Alex linked-contact@example.invalid' })
     fireEvent.click(choice)
@@ -259,7 +263,144 @@ describe('private Notes and Contacts links', () => {
     expect(dialog.getByRole('button', { name: 'Link 1 contact' })).toBeDisabled()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(opener).toBeDisabled()
+    expect(opener).toHaveFocus()
+    expect(within(openNoteActions()).getByRole('menuitem', { name: 'Link contacts…' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('shows linked contacts under the title, and nothing there when the note has none', () => {
+    renderWithIntl(<NotesPage />)
+    openNote()
+    expect(screen.queryByRole('region', { name: 'Linked contacts' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Linked contacts' })).toBeNull()
+    act(() => useLinkFixture.setState({ contacts: [{ id: linkedContact.id, collectionId: addressBook.id, item: linkedContact }] }))
+    const list = within(screen.getByRole('list', { name: 'Linked contacts' }))
+    expect(list.getByRole('button', { name: 'Alex' })).toBeVisible()
+    // No Link contacts button is left in the page: the item is in the menu.
+    expect(screen.queryByRole('button', { name: 'Link contacts' })).toBeNull()
+  })
+
+  it('keeps the message and Reload when the links did not load', () => {
+    useLinkFixture.setState({ status: 'error' })
+    renderWithIntl(<NotesPage />)
+    openNote()
+    expect(screen.getByRole('status')).toHaveTextContent('Could not load links.')
+    fireEvent.click(screen.getByRole('button', { name: 'Reload links' }))
+    expect(mocks.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns focus to the "..." button when the contact dialog is cancelled', () => {
+    renderWithIntl(<NotesPage />)
+    openNote()
+    const opener = screen.getByRole('button', { name: 'Note actions' })
+    opener.focus()
+    chooseNoteAction('Link contacts…')
+    const dialog = within(screen.getByRole('dialog', { name: 'Link contacts' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(opener).toHaveFocus()
+  })
+
+  it('returns focus to the "..." button on screen when the breakpoint was crossed under the contact dialog', () => {
+    let phone = true
+    const listeners = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return query.includes('max-width') ? phone : !phone },
+      media: query,
+      addEventListener: (_name: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_name: string, listener: () => void) => listeners.delete(listener),
+    }))
+    renderWithIntl(<NotesPage />)
+    openNote()
+    const actionsButton = () => screen.getByRole('button', { name: 'Note actions' })
+    for (const next of [false, true]) {
+      chooseNoteAction('Link contacts…')
+      const dialog = within(screen.getByRole('dialog', { name: 'Link contacts' }))
+      const before = actionsButton()
+      phone = next
+      act(() => listeners.forEach((listener) => listener()))
+      expect(actionsButton()).not.toBe(before)
+      fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(actionsButton()).toHaveFocus()
+    }
+    vi.unstubAllGlobals()
+  })
+
+  it('shows Link contacts turned off in the menu while the note cannot be linked right now', () => {
+    useLinkFixture.setState({ canLink: false })
+    renderWithIntl(<NotesPage />)
+    openNote()
+    const item = within(openNoteActions()).getByRole('menuitem', { name: 'Link contacts…' })
+    expect(item).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(item)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('on Free, marks Link contacts Premium in the menu, goes to Compare plans, and drops the line under the title', () => {
+    useAuthStore.setState({ hostedPlan: 'free' })
+    renderWithIntl(<NotesPage />)
+    openNote()
+    expect(screen.queryByText(/Link notes to contacts with Premium/)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Compare plans' })).toBeNull()
+    // It goes to another page, so it carries no ellipsis: the name is the label and the tag.
+    const item = within(openNoteActions()).getByRole('menuitem', { name: 'Link contacts Premium' })
+    expect(item).toHaveTextContent('Premium')
+    expect(item).toHaveAttribute('href', '/settings/subscription')
+    fireEvent.click(item)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('on Free, shows no linked contacts under the title even when links from an earlier Premium period are stored', () => {
+    useAuthStore.setState({ hostedPlan: 'free' })
+    useLinkFixture.setState({ contacts: [{ id: linkedContact.id, collectionId: addressBook.id, item: linkedContact }] })
+    renderWithIntl(<NotesPage />)
+    openNote()
+    expect(screen.queryByRole('region', { name: 'Linked contacts' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Linked contacts' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Alex' })).toBeNull()
+    // The load-failed notice is hidden too.
+    act(() => useLinkFixture.setState({ status: 'error' }))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reload links' })).toBeNull()
+  })
+
+  it('offers only contacts that are not linked to the note yet', () => {
+    act(() => useLinkFixture.setState({ contacts: [{ id: linkedContact.id, collectionId: addressBook.id, item: linkedContact }] }))
+    renderWithIntl(<NotesPage />)
+    openNote()
+    chooseNoteAction('Link contacts…')
+    const dialog = within(screen.getByRole('dialog', { name: 'Link contacts' }))
+    expect(dialog.queryByRole('checkbox', { name: 'Alex linked-contact@example.invalid' })).toBeNull()
+    expect(dialog.getByRole('checkbox', { name: 'Alex other-contact@example.invalid' })).toBeVisible()
+  })
+
+  it('closes the contact dialog when the note starts moving', async () => {
+    const writable = { ...notebook, accessLevel: 2 }
+    useNotebookStore.setState({ lists: [writable, { ...writable, id: 'notes-2', name: 'Second' }] })
+    useNoteStore.setState({ moveNote: vi.fn(() => new Promise<string | null>(() => {})) })
+    renderWithIntl(<NotesPage />)
+    openNote()
+    chooseNoteAction('Link contacts…')
+    expect(screen.getByRole('dialog', { name: 'Link contacts' })).toBeInTheDocument()
+    // The Move button sits behind the dialog; a move that starts anyway takes the dialog down, as it turns the menu off.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Notebook', hidden: true }), { target: { value: 'notes-2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move', hidden: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Link contacts' })).toBeNull())
+  })
+
+  it('closes the contact dialog when the plan changes to Free, and does not bring it back on Premium', async () => {
+    renderWithIntl(<NotesPage />)
+    openNote()
+    const opener = screen.getByRole('button', { name: 'Note actions' })
+    opener.focus()
+    chooseNoteAction('Link contacts…')
+    expect(screen.getByRole('dialog', { name: 'Link contacts' })).toBeInTheDocument()
+    act(() => useAuthStore.setState({ hostedPlan: 'free' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The plan returns while the page is open: the dialog the user left is not opened again.
+    act(() => useAuthStore.setState({ hostedPlan: 'premium' }))
+    await waitFor(() => expect(within(openNoteActions()).getByRole('menuitem', { name: 'Link contacts…' })).toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('discards an old account navigation even if the new account has the same item ID', () => {

@@ -1,11 +1,10 @@
 'use client'
 
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { PremiumPrompt } from '@/app/components/premium-prompt'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
-import { Users } from 'lucide-react'
 import type { Contact } from '@silentsuite/core'
 import { ModalDialog } from '@/app/components/modal-dialog'
 import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
@@ -46,13 +45,15 @@ function ContactChoice({ contact, book, selected, disabled, onToggle }: {
   )
 }
 
-function ContactPicker({ noteId, linkedIds, restoreFocusTo, onClose }: {
+/** The dialog that links contacts to a note. The page opens it from the note's actions menu. */
+export function NoteContactPicker({ noteId, restoreFocusTo, onClose }: {
   noteId: string
-  linkedIds: ReadonlySet<string>
-  restoreFocusTo: HTMLButtonElement | null
+  restoreFocusTo: Pick<HTMLElement, 'focus'> | null
   onClose: () => void
 }) {
   const t = useTranslations('NoteContactLinks')
+  const linkedRows = useLinkedContacts(noteId)
+  const linkedIds = useMemo(() => new Set(linkedRows.map((row) => row.id)), [linkedRows])
   const contacts = useLinkableContacts()
   const books = useContactListStore((state) => state.lists)
   const initializing = useDomainInitializing('contacts')
@@ -164,35 +165,39 @@ function ContactPicker({ noteId, linkedIds, restoreFocusTo, onClose }: {
   )
 }
 
-export function NoteContactLinks({ noteId, disabled }: { noteId: string; disabled: boolean }) {
-  const t = useTranslations('NoteContactLinks')
+/** What the "Link contacts" item in the note's actions menu does for this note. */
+export type NoteContactLinkAction = {
+  /** Free plan: the item carries a Premium tag instead of linking. */
+  premium: boolean
+  /** Free plan in the iOS app, which has no plans page to send the user to. */
+  permanentlyOff: boolean
+  /** Turned off for now: a move or copy is running, or the store cannot link yet. */
+  disabled: boolean
+}
+
+export function useNoteContactLinkAction(noteId: string, disabled: boolean): NoteContactLinkAction {
   const free = useAuthStore(s => s.hostedPlan === 'free')
+  const canLink = useCanLinkNoteContact(noteId)
+  if (free) return { premium: true, permanentlyOff: isIOSStore, disabled: true }
+  return { premium: false, permanentlyOff: false, disabled: disabled || !canLink }
+}
+
+/** The contacts linked to the note, and the notice when they could not be loaded. Nothing when there is neither, and nothing on Free. */
+export function NoteContactLinkList({ noteId, disabled }: { noteId: string; disabled: boolean }) {
+  const t = useTranslations('NoteContactLinks')
   const rows = useLinkedContacts(noteId)
   const books = useContactListStore((state) => state.lists)
   const isError = useNoteContactLinkStore((state) => state.status === 'error')
   const refresh = useNoteContactLinkStore((state) => state.refresh)
-  const canLink = useCanLinkNoteContact(noteId)
-  const [open, setOpen] = useState(false)
-  const opener = useRef<HTMLButtonElement>(null)
-  const linkedIds = useMemo(() => new Set(rows.map((row) => row.id)), [rows])
   const visibleBookIds = useMemo(() => new Set(books.filter((book) => book.visible).map((book) => book.id)), [books])
   const visibleRows = rows.filter((row) => visibleBookIds.has(row.collectionId))
+  // Links kept from an earlier Premium period stay stored, but a Free account neither sees nor opens them here.
+  const free = useAuthStore(s => s.hostedPlan === 'free')
 
-  if (free) return <PremiumPrompt>Link notes to contacts with Premium.</PremiumPrompt>
+  if (free || (!visibleRows.length && !isError)) return null
 
   return (
     <section className="flex shrink-0 flex-wrap items-start gap-2" aria-label={t('linkedContacts')}>
-      <button
-        ref={opener}
-        type="button"
-        aria-haspopup="dialog"
-        disabled={disabled || !canLink}
-        className={`${BUTTON_CLASS} gap-1.5 whitespace-nowrap`}
-        onClick={() => setOpen(true)}
-      >
-        <Users className="h-4 w-4" aria-hidden="true" />
-        {t('linkContacts')}
-      </button>
       {visibleRows.length > 0 && (
         <ul className="flex max-h-28 min-w-0 flex-1 basis-40 flex-wrap gap-1.5 overflow-y-auto" aria-label={t('linkedContacts')}>
           {visibleRows.map((row) => row.item ? (
@@ -214,9 +219,6 @@ export function NoteContactLinks({ noteId, disabled }: { noteId: string; disable
           <span role="status">{t('loadFailed')}</span>
           <button type="button" className={BUTTON_CLASS} onClick={() => void refresh()}>{t('reloadLinks')}</button>
         </div>
-      )}
-      {open && !disabled && (
-        <ContactPicker noteId={noteId} linkedIds={linkedIds} restoreFocusTo={opener.current} onClose={() => setOpen(false)} />
       )}
     </section>
   )

@@ -52,7 +52,7 @@ function focusNeighbour(focusable: HTMLElement[], from: Element | null, backward
 export function useFocusTrap(
   ref: RefObject<HTMLElement | null>,
   active: boolean = true,
-  restoreFocusTo?: HTMLElement | null,
+  restoreFocusTo?: Pick<HTMLElement, 'focus'> | null,
 ) {
   const restoreFocusToRef = useRef(restoreFocusTo)
   restoreFocusToRef.current = restoreFocusTo
@@ -63,7 +63,7 @@ export function useFocusTrap(
     if (!container) return
 
     // Store the previously focused element to restore on cleanup
-    const previouslyFocused = restoreFocusToRef.current ?? (document.activeElement as HTMLElement | null)
+    const previouslyFocused: Pick<HTMLElement, 'focus'> | null = restoreFocusToRef.current ?? (document.activeElement as HTMLElement | null)
 
     openTraps.push(container)
     let pendingCheck: ReturnType<typeof setTimeout> | undefined

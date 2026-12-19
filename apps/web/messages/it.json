@@ -170,6 +170,9 @@
   },
   "NoteContactLinks": {
     "linkContacts": "Collega contatti",
+    "linkContactsItem": "Collega contatti…",
+    "premiumTag": "Premium",
+    "premiumLine": "Con Premium puoi collegare le note ai contatti.",
     "linkedContacts": "Contatti collegati",
     "linkedNotes": "Note collegate",
     "privateLinks": "Questi collegamenti sono visibili solo nel tuo account.",
@@ -241,6 +244,8 @@
     "selectNote": "Seleziona una nota da modificare o creane una nuova.",
     "delete": "Elimina",
     "deleteNote": "Elimina nota",
+    "deleteNoteItem": "Elimina nota…",
+    "noteActions": "Azioni della nota",
     "deleteConfirmTitle": "Eliminare la nota?",
     "deleteConfirmMessage": "\"{title}\" verrà eliminata. Questa azione non può essere annullata. Il server conserva la nota e le sue versioni precedenti, crittografate.",
     "notebooks": "Blocchi appunti",

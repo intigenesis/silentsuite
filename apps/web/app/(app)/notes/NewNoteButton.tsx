@@ -35,13 +35,15 @@ interface NewNoteButtonProps {
   onCreateIn: (notebookId: string) => void
   /** Where focus goes when the list closes and the notebook part cannot take it. */
   onFocusLost: () => void
+  /** In the note's row on a phone: the "+" and the notebook part only, so the save state keeps its room. The name stays for screen readers. */
+  compact?: boolean
 }
 
 /**
  * New note in two parts: one creates a note where New note's rule says, the other names that
  * notebook and opens a list of the writable ones, where a choice creates one note there.
  */
-export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost }: NewNoteButtonProps) {
+export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost, compact = false }: NewNoteButtonProps) {
   const t = useTranslations('Notes')
   const targetId = useId()
   const pickerId = useId()
@@ -121,8 +123,8 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
           className={`${PART_CLASS} px-3 max-md:min-w-[44px] max-md:px-2 ${showPart ? 'rounded-l-lg' : 'rounded-lg'}`}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          {/* Below 360px the header has room for the "+" only; the name stays. */}
-          <span className="whitespace-nowrap max-[359px]:sr-only">{t('newNote')}</span>
+          {/* Below 360px the header has room for the "+" only; in the note's row on a phone so does the save state. The name stays. */}
+          <span className={`whitespace-nowrap ${compact ? 'max-md:sr-only' : 'max-[359px]:sr-only'}`}>{t('newNote')}</span>
         </button>
         {showPart && (
           <button

@@ -16,6 +16,7 @@ import { NoteNotCreatedError } from '@/app/lib/note-not-created'
 import { useToastStore } from '@/app/stores/use-toast-store'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { OkWorker } from './probe-test-workers'
+import { chooseNoteAction, noteActionNames } from './note-actions'
 
 vi.mock('@/app/stores/use-etebase-store', () => ({
   useEtebaseStore: (selector: (state: typeof storeMock.etebaseState) => unknown) => selector(storeMock.etebaseState),
@@ -454,7 +455,7 @@ describe('NotesPage', () => {
       </NextIntlClientProvider>,
     )
     fireEvent.click(screen.getByRole('button', { name: /Doomed/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Elimina nota' }))
+    chooseNoteAction('Elimina nota…', screen, 'Azioni della nota')
 
     const dialog = screen.getByRole('dialog', { name: 'Eliminare la nota?' })
     expect(within(dialog).getByRole('button', { name: 'Annulla' })).toBeInTheDocument()
@@ -821,10 +822,11 @@ describe('NotesPage', () => {
     renderWithIntl(<NotesPage />)
 
     fireEvent.click(screen.getByRole('button', { name: /Doomed/ }))
-    // Preview and Delete sit in the editor toolbar with full-size touch targets.
+    // Preview and the "..." menu sit in the editor toolbar with full-size touch targets; Delete is in the menu.
     expect(screen.getByRole('button', { name: 'Preview' }).className).toContain('touch-target')
-    expect(screen.getByRole('button', { name: 'Delete note' }).className).toContain('touch-target')
-    fireEvent.click(screen.getByRole('button', { name: 'Delete note' }))
+    expect(screen.getByRole('button', { name: 'Note actions' }).className).toContain('touch-target')
+    expect(screen.queryByRole('button', { name: 'Delete note' })).not.toBeInTheDocument()
+    chooseNoteAction('Delete note…')
     // The confirm dialog is exposed to assistive technology: query it by role.
     const dialog = screen.getByRole('dialog', { name: 'Delete note?' })
     // The dialog promises no erasure: the server keeps the note and its earlier versions, encrypted.
@@ -854,7 +856,7 @@ describe('NotesPage', () => {
 
     expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveAttribute('readonly')
     expect(await noteBody()).toHaveAttribute('readonly')
-    expect(screen.queryByRole('button', { name: 'Delete note' })).not.toBeInTheDocument()
+    expect(noteActionNames()).toEqual(['Link contacts…'])
     expect(screen.getByRole('combobox', { name: 'Notebook' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'New note' })).toBeDisabled()
   })
@@ -1186,12 +1188,12 @@ describe('NotesPage', () => {
     const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Note title' })
     const body = await noteBody()
     expect([title.readOnly, body.readOnly]).toEqual([false, false])
-    expect(screen.getByRole('button', { name: 'Delete note' })).toBeInTheDocument()
+    expect(noteActionNames()).toContain('Delete note…')
     try {
       storeMock.noteState.editingPaused = true
       view.rerender(<NotesPage />)
       expect([title.readOnly, body.readOnly]).toEqual([true, true])
-      expect(screen.queryByRole('button', { name: 'Delete note' })).toBeNull()
+      expect(noteActionNames()).not.toContain('Delete note…')
     } finally {
       storeMock.noteState.editingPaused = false
     }
@@ -1219,9 +1221,12 @@ describe('NotesPage', () => {
     const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Notebook' })
     expect(title).toHaveValue('Mover')
     expect([title.readOnly, body.readOnly, picker.disabled]).toEqual([true, true, true])
+    // The note's "..." button is turned off with them, so Delete and Link contacts cannot start mid-move.
+    expect(screen.getByRole('button', { name: 'Note actions' })).toBeDisabled()
 
     await act(async () => { finishMove(null) })
     expect([title.readOnly, body.readOnly, picker.disabled]).toEqual([false, false, false])
+    expect(screen.getByRole('button', { name: 'Note actions' })).toBeEnabled()
   })
 
   it('stays on a note opened while another note moves, with its draft (#849)', async () => {
@@ -1318,7 +1323,7 @@ describe('NotesPage', () => {
       expect(preview).toHaveAttribute('aria-pressed', 'false')
       expect(screen.queryByTestId('note-preview')).toBeNull()
       // Room for it at the right of the title, and a slot that wide screens hide.
-      expect(bar).toHaveClass('max-md:pr-[3.25rem]')
+      expect(bar).toHaveClass('max-md:pr-[6.25rem]')
       expect(preview.parentElement!.parentElement).toHaveClass('absolute', 'right-0', 'max-md:top-3', 'bottom-2', 'md:hidden')
     })
 
@@ -1335,7 +1340,8 @@ describe('NotesPage', () => {
       expect(all[0]).toHaveAttribute('aria-pressed', 'true')
     })
 
-    it('keeps focus on Preview when the screen crosses the breakpoint and the button moves', () => {
+    /** A screen that starts below the breakpoint; the returned function crosses it. */
+    const resizable = () => {
       let phone = true
       const listeners = new Set<() => void>()
       vi.stubGlobal('matchMedia', (query: string) => ({
@@ -1348,6 +1354,13 @@ describe('NotesPage', () => {
         phone = next
         act(() => listeners.forEach((listener) => listener()))
       }
+      return resize
+    }
+    const actionsButton = () => screen.getByRole('button', { name: 'Note actions' })
+    const inTheBar = (element: HTMLElement) => screen.getByTestId('note-bar').contains(element)
+
+    it('keeps focus on Preview when the screen crosses the breakpoint and the button moves', () => {
+      const resize = resizable()
       open()
       const bar = screen.getByTestId('note-bar')
       const inBar = within(bar).getByRole('button', { name: 'Preview' })
@@ -1365,6 +1378,60 @@ describe('NotesPage', () => {
       act(() => again.blur())
       resize(false)
       expect(screen.getByRole('button', { name: 'Preview' })).not.toHaveFocus()
+    })
+
+    it('keeps focus on the "..." button when the screen crosses the breakpoint and the button moves', () => {
+      const resize = resizable()
+      open()
+      const inBar = actionsButton()
+      expect(inTheBar(inBar)).toBe(true)
+      act(() => inBar.focus())
+      resize(false)
+      const inRow = actionsButton()
+      expect(inRow).not.toBe(inBar)
+      expect(inTheBar(inRow)).toBe(false)
+      expect(inRow).toHaveFocus()
+      resize(true)
+      expect(inTheBar(actionsButton())).toBe(true)
+      expect(actionsButton()).toHaveFocus()
+      // A button that did not have focus is not given it.
+      act(() => actionsButton().blur())
+      resize(false)
+      expect(actionsButton()).not.toHaveFocus()
+    })
+
+    it('puts focus on the "..." button when an open menu moves with the screen', () => {
+      const resize = resizable()
+      open()
+      fireEvent.click(actionsButton())
+      const menu = screen.getByRole('menu', { name: 'Note actions' })
+      const last = within(menu).getByRole('menuitem', { name: 'Delete note…' })
+      act(() => last.focus())
+      // Another render of the note leaves focus on the item.
+      fireEvent.change(screen.getByRole('textbox', { name: 'Note title' }), { target: { value: 'Weekend' } })
+      expect(last).toHaveFocus()
+      resize(false)
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(actionsButton()).toHaveFocus()
+    })
+
+    it.each([
+      ['Cancel', (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))],
+      ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ])('returns focus to the "..." button on screen after %s when the screen crossed the breakpoint under the delete dialog', (_way, dismiss) => {
+      const resize = resizable()
+      open()
+      for (const phone of [false, true]) {
+        chooseNoteAction('Delete note…')
+        const dialog = screen.getByRole('dialog', { name: 'Delete note?' })
+        const before = actionsButton()
+        resize(phone)
+        expect(actionsButton()).not.toBe(before)
+        expect(inTheBar(actionsButton())).toBe(phone)
+        dismiss(dialog)
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(actionsButton()).toHaveFocus()
+      }
     })
 
     it('lets a read-only note switch to its preview from the bar too', () => {
@@ -1476,7 +1543,7 @@ describe('NotesPage', () => {
       expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
     })
 
-    it('moves New note beside Link contacts while a note is open on a phone', () => {
+    it('moves New note into the notebook row, beside the notebook menu, while a note is open on a phone', () => {
       onePane(true)
       open()
       const bar = screen.getByTestId('note-bar')
@@ -1484,8 +1551,49 @@ describe('NotesPage', () => {
       expect(buttons).toHaveLength(2)
       const slot = buttons[1]!.closest('.md\\:hidden')!
       expect(slot).not.toBeNull()
-      expect(slot.parentElement).toContainElement(screen.getByRole('button', { name: 'Link contacts' }))
+      // The one row that holds the notebook menu, and nothing for Link contacts or Delete beside it.
+      expect(slot.closest('.flex-wrap')).toContainElement(screen.getByRole('combobox', { name: 'Notebook' }))
+      expect(screen.queryByRole('button', { name: 'Link contacts' })).toBeNull()
       expect(bar.contains(buttons[1]!)).toBe(false)
+      // In the row the words give way to the "+" below 768px, so the save state keeps the room Preview and Delete had; the header's keep theirs.
+      expect(buttons[1]!.querySelector('span.whitespace-nowrap')).toHaveClass('max-md:sr-only')
+      expect(buttons[0]!.querySelector('span.whitespace-nowrap')).toHaveClass('max-[359px]:sr-only')
+      expect(buttons[0]!.querySelector('span.whitespace-nowrap')).not.toHaveClass('max-md:sr-only')
+    })
+
+    it('draws the "..." menu in the bar beside Preview below the breakpoint, once, and opens it from there', () => {
+      onePane(true)
+      open()
+      const bar = screen.getByTestId('note-bar')
+      const all = screen.getAllByRole('button', { name: 'Note actions' })
+      expect(all).toHaveLength(1)
+      expect(all[0]).toBe(within(bar).getByRole('button', { name: 'Note actions' }))
+      expect(all[0]).toHaveClass('touch-target')
+      expect(all[0]!.textContent).toBe('')
+      // Preview first, then the menu, in the same slot at the right of the bar.
+      const preview = within(bar).getByRole('button', { name: 'Preview' })
+      expect(preview.parentElement).toBe(all[0]!.parentElement!.parentElement)
+      expect(preview.compareDocumentPosition(all[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(bar).toHaveClass('max-md:pr-[6.25rem]')
+      expect(noteActionNames()).toEqual(['Link contacts…', 'Delete note…'])
+      fireEvent.click(all[0]!)
+      expect(within(bar).getByRole('menu', { name: 'Note actions' })).toBeInTheDocument()
+    })
+
+    it('draws the "..." menu in the editor row after Preview from the breakpoint up, with no Delete or Link contacts button', () => {
+      onePane(false)
+      open()
+      const bar = screen.getByTestId('note-bar')
+      expect(within(bar).queryByRole('button', { name: 'Note actions' })).toBeNull()
+      const all = screen.getAllByRole('button', { name: 'Note actions' })
+      expect(all).toHaveLength(1)
+      const preview = screen.getByRole('button', { name: 'Preview' })
+      expect(preview.compareDocumentPosition(all[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(preview.parentElement).toBe(all[0]!.parentElement!.parentElement)
+      expect(screen.queryByRole('button', { name: 'Delete note' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Link contacts' })).toBeNull()
+      // New note stays in the page header: one only.
+      expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
     })
 
     it('hands focus to Back, not the hidden heading, when the New note beside Link contacts loses it', () => {
@@ -1519,7 +1627,7 @@ describe('NotesPage', () => {
       useSidebarStore.setState({ isExpanded: true })
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
-      expect(screen.getByTestId('note-bar')).toHaveClass('max-lg:sticky', 'max-lg:pl-[3.25rem]', 'max-lg:pr-[3.25rem]')
+      expect(screen.getByTestId('note-bar')).toHaveClass('max-lg:sticky', 'max-lg:pl-[3.25rem]', 'max-lg:pr-[6.25rem]')
       expect(within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Preview' }).parentElement!.parentElement).toHaveClass('lg:hidden')
       expect(screen.getByTestId('note-bar')).toHaveClass('max-md:-top-3', 'max-md:-mt-3', 'max-md:pt-3', 'md:max-lg:-top-4', 'md:max-lg:-mt-3', 'md:max-lg:pt-4')
       // Back's slot starts below the bar's top padding at each width (12px below 768px, 16px from there) and ends above its bottom padding.
@@ -1538,6 +1646,8 @@ describe('NotesPage', () => {
       const picker = screen.getByRole('combobox', { name: 'Notebook' })
       expect(picker).toHaveClass('max-md:max-w-[8.5rem]')
       expect(picker.closest('.flex-wrap')).toHaveClass('max-md:flex-nowrap')
+      // The save state is as wide as its longest word at least: the notebook menu gives way before a word is cut.
+      expect(screen.getByTestId('note-save-state')).toHaveClass('min-w-min')
     })
 
     it('keeps Back focused when the closing view gives way to the editor', () => {
@@ -2098,7 +2208,7 @@ describe('NotesPage', () => {
     const { container } = renderWithIntl(<NotesPage />)
     fireEvent.click(screen.getByRole('button', { name: /Doomed/ }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete note' }))
+    chooseNoteAction('Delete note…')
     const dialog = screen.getByRole('dialog', { name: 'Delete note?' })
     expect(within(dialog).getByRole('button', { name: 'Delete note' })).toBeInTheDocument()
     // The message names the note, so a translating browser would send its title away.
@@ -2116,8 +2226,10 @@ describe('NotesPage', () => {
     expect(screen.queryByRole('dialog', { name: 'Delete note?' })).not.toBeInTheDocument()
     expect(storeMock.noteState.deleteNote).not.toHaveBeenCalled()
     expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue('Doomed')
+    // The menu item that opened the dialog has gone: focus returns to the "..." button.
+    expect(screen.getByRole('button', { name: 'Note actions' })).toHaveFocus()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete note' }))
+    chooseNoteAction('Delete note…')
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete note?' })).getByRole('button', { name: 'Delete note' }))
     expect(screen.queryByRole('dialog', { name: 'Delete note?' })).not.toBeInTheDocument()
     await vi.waitFor(() => expect(storeMock.noteState.deleteNote).toHaveBeenCalledTimes(1))

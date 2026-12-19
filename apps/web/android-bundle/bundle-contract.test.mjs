@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative, resolve as resolvePath } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -91,6 +91,20 @@ test('route code of left-out pages stays out, shared code stays in', () => {
   assert.equal(isBundledPath('_next/static/chunks/123-abc.js.map'), false)
 })
 
+// Modules the Android webpack config aliases to android-bundle/hidden-settings.tsx.
+const STUBBED_MODULES = [
+  'app/(app)/notes/NoteContactLinks',
+  'app/(app)/settings/account/birthdays-setting',
+  'app/(app)/settings/account/change-login-email',
+  'app/(app)/settings/account/language-setting',
+  'app/(app)/settings/experimental/appearance-setting',
+  'app/(app)/settings/experimental/browser-experiments',
+  'app/(app)/settings/security/delete-account-section',
+  'app/lib/outbound-caldav/mount',
+  'app/lib/outbound-caldav/settings-entry',
+  'app/lib/outbound-caldav/sharing-page',
+]
+
 test('the Android webpack resolver replaces browser-only component imports', async (t) => {
   const previous = process.env.SILENTSUITE_ANDROID_BUNDLE
   process.env.SILENTSUITE_ANDROID_BUNDLE = '1'
@@ -122,23 +136,65 @@ test('the Android webpack resolver replaces browser-only component imports', asy
   const resolveImport = promisify(resolver.resolve.bind(resolver))
   const stub = join(webDir, 'android-bundle', 'hidden-settings.tsx')
 
-  for (const modulePath of [
-    'app/(app)/notes/NoteContactLinks',
-    'app/(app)/settings/account/birthdays-setting',
-    'app/(app)/settings/account/change-login-email',
-    'app/(app)/settings/account/language-setting',
-    'app/(app)/settings/experimental/appearance-setting',
-    'app/(app)/settings/experimental/browser-experiments',
-    'app/(app)/settings/security/delete-account-section',
-    'app/lib/outbound-caldav/mount',
-    'app/lib/outbound-caldav/settings-entry',
-    'app/lib/outbound-caldav/sharing-page',
-  ]) {
+  for (const modulePath of STUBBED_MODULES) {
     const importer = join(webDir, dirname(modulePath))
     for (const request of [`@/${modulePath}`, `./${basename(modulePath)}`]) {
       assert.equal(await resolveImport({}, importer, request, {}), stub, request)
     }
   }
+})
+
+test('every runtime export app code imports from a stubbed module is exported by the stub', () => {
+  const webDir = fileURLToPath(new URL('..', import.meta.url))
+  const stubSource = readFileSync(join(webDir, 'android-bundle', 'hidden-settings.tsx'), 'utf8')
+  const stubbed = new Set([...stubSource.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|class)\s+(\w+)/gm)].map(match => match[1]))
+  const sourceFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) return entry.name === 'node_modules' || entry.name === '__tests__' ? [] : sourceFiles(path)
+    return /\.(?:tsx?|mts|cts)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : []
+  })
+  const stubbedPaths = new Map(STUBBED_MODULES.map(modulePath => [modulePath, new Set()]))
+  const importPattern = /import\s+(type\s+)?([^;'"]*?)\s+from\s+['"]([^'"]+)['"]/g
+  // `export { a as b } from 'x'` reads a from x, and `export * from 'x'` reads the whole module, like a namespace import.
+  const reExportPattern = /export\s+(type\s+)?(\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g
+  for (const file of sourceFiles(join(webDir, 'app'))) {
+    const source = readFileSync(file, 'utf8')
+    const namesFor = (specifier) => {
+      const target = specifier.startsWith('@/') ? specifier.slice(2)
+        : specifier.startsWith('.') ? relative(webDir, resolvePath(dirname(file), specifier)).split('\\').join('/')
+          : null
+      return stubbedPaths.get(target)
+    }
+    const addBraced = (names, list) => {
+      for (const item of list.split(',')) {
+        const name = item.trim()
+        if (name && !/^type\s/.test(name)) names.add(name.split(/\s+as\s+/)[0].trim())
+      }
+    }
+    for (const [, typeOnly, clause, specifier] of source.matchAll(importPattern)) {
+      if (typeOnly) continue
+      const names = namesFor(specifier)
+      if (!names) continue
+      const braces = clause.match(/\{([^}]*)\}/)
+      const defaultImport = clause.replace(/\{[^}]*\}/, '').replace(/,/g, ' ').trim()
+      if (defaultImport) names.add(defaultImport.startsWith('*') ? '*' : 'default')
+      addBraced(names, braces?.[1] ?? '')
+    }
+    for (const [, typeOnly, clause, specifier] of source.matchAll(reExportPattern)) {
+      if (typeOnly) continue
+      const names = namesFor(specifier)
+      if (!names) continue
+      if (clause.startsWith('*')) names.add('*')
+      else addBraced(names, clause.slice(1, -1))
+    }
+  }
+  const missing = []
+  for (const [modulePath, names] of stubbedPaths) {
+    for (const name of names) if (!stubbed.has(name)) missing.push(`${modulePath}: ${name}`)
+  }
+  assert.deepEqual(missing, [], 'hidden-settings.tsx must export every runtime name app code imports from a stubbed module')
+  const used = [...stubbedPaths.values()].reduce((count, names) => count + names.size, 0)
+  assert.ok(used >= STUBBED_MODULES.length, 'the scan should find the imports of the stubbed modules')
 })
 
 test('only the named Notes worker entry selects the fixed worker policy', () => {
