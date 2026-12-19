@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { NoteTitleField } from '../NoteTitleField'
 
 function Harness({ initial = 'A title that is long enough to wrap onto more lines' }: { initial?: string }) {
@@ -80,5 +80,41 @@ describe('NoteTitleField', () => {
     text.height = 56
     act(() => { window.dispatchEvent(new Event('resize')) })
     expect(field.style.height).toBe('56px')
+  })
+
+  describe('room above the bottom navigation', () => {
+    afterEach(() => {
+      delete (window as { visualViewport?: unknown }).visualViewport
+      document.querySelectorAll('.bottom-nav-safe').forEach((nav) => nav.remove())
+    })
+
+    // jsdom lays nothing out: the viewport, the field and the nav are stubbed with the rects a phone would report.
+    function openWithRoom({ viewportHeight, navTop, navHeight }: { viewportHeight: number; navTop: number; navHeight: number }) {
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: { offsetTop: 0, height: viewportHeight, addEventListener: () => {}, removeEventListener: () => {} },
+      })
+      const nav = document.createElement('nav')
+      nav.className = 'bottom-nav-safe'
+      nav.getBoundingClientRect = () => ({ top: navTop, height: navHeight, bottom: navTop + navHeight, left: 0, right: 0, width: 0, x: 0, y: navTop, toJSON: () => ({}) })
+      document.body.appendChild(nav)
+      render(<Harness />)
+      const field = titleBox()
+      field.getBoundingClientRect = () => ({ top: 100, height: 40, bottom: 140, left: 0, right: 0, width: 0, x: 0, y: 100, toJSON: () => ({}) })
+      act(() => field.focus())
+      return field
+    }
+
+    it('stops the open title 12 px above the nav when the nav is the lowest edge', () => {
+      expect(openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 64 }).style.maxHeight).toBe('588px')
+    })
+
+    it('stops at the keyboard when the keyboard is higher than the nav', () => {
+      expect(openWithRoom({ viewportHeight: 500, navTop: 700, navHeight: 64 }).style.maxHeight).toBe('388px')
+    })
+
+    it('ignores a nav that is not shown', () => {
+      expect(openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 0 }).style.maxHeight).toBe('688px')
+    })
   })
 })
