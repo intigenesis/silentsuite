@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, useState, type Ref } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { ChevronDown, Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
@@ -37,6 +37,31 @@ interface NewNoteButtonProps {
   onFocusLost: () => void
   /** In the note's row on a phone: the "+" and the notebook part only, so the save state keeps its room. The name stays for screen readers. */
   compact?: boolean
+}
+
+/**
+ * Wraps a New note that is drawn only part of the time and tells, as it unmounts, whether focus
+ * was inside it. React's focus events bubble out of the open notebook list too, though that
+ * list is a portal. The report is made while the nodes are still in the page, before a browser
+ * drops focus from them.
+ */
+export function FocusReporter({ children, onUnmount }: { children: ReactNode; onUnmount: (hadFocus: boolean) => void }) {
+  const inside = useRef(false)
+  const report = useRef(onUnmount)
+  useLayoutEffect(() => {
+    report.current = onUnmount
+  })
+  useLayoutEffect(() => {
+    const tracked = inside
+    return () => report.current(tracked.current)
+  }, [])
+  return (
+    // No box of its own: the wrapper only listens.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div className="contents" onFocus={() => { inside.current = true }} onBlur={() => { inside.current = false }}>
+      {children}
+    </div>
+  )
 }
 
 /**

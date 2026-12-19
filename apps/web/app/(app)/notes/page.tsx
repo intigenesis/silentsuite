@@ -61,7 +61,7 @@ import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { NotesEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import type { RefusedInput } from './MarkdownEditor'
-import { NewNoteButton } from './NewNoteButton'
+import { FocusReporter, NewNoteButton } from './NewNoteButton'
 import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel'
 import { NotebookFilterPicker } from './NotebookFilterPicker'
 import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
@@ -1648,6 +1648,18 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     const active = document.activeElement
     if (active === null || active === document.body) backRef.current?.focus()
   }, [collectionSheetOpen, isOnePane, noteReplacesHeading])
+  // The row's New note is drawn one pane at a time. A resize that removes it while it, or its
+  // notebook list, holds focus drops that to the page, so the header's New note takes it. The
+  // flag lives for one commit: only a removal in this render can set it.
+  const phoneNewNoteHeldFocus = useRef(false)
+  const reportPhoneNewNote = useCallback((hadFocus: boolean) => { phoneNewNoteHeldFocus.current = hadFocus }, [])
+  useLayoutEffect(() => {
+    const held = phoneNewNoteHeldFocus.current
+    phoneNewNoteHeldFocus.current = false
+    if (!held || isOnePane) return
+    const active = document.activeElement
+    if (active === null || active === document.body) newNoteRef.current?.focus()
+  })
   const renderNewNoteButton = (mainRef: RefObject<HTMLButtonElement | null>, onFocusLost: () => void = focusHeading, compact = false) => (
     <NewNoteButton
       mainRef={mainRef}
@@ -1695,7 +1707,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     pickerRow: layout.pickerRow,
     picker: layout.picker,
     newNoteSlot: layout.newNoteSlot,
-    newNote: isOnePane ? renderNewNoteButton(noteNewNoteRef, focusBack, true) : null,
+    newNote: isOnePane ? <FocusReporter onUnmount={reportPhoneNewNote}>{renderNewNoteButton(noteNewNoteRef, focusBack, true)}</FocusReporter> : null,
   } : undefined
 
   return (

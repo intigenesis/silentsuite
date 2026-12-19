@@ -1415,6 +1415,58 @@ describe('NotesPage', () => {
       expect(actionsButton()).toHaveFocus()
     })
 
+    // The header's New note and the one in the note's row; only the row's is drawn one pane at a time.
+    const headerNewNote = () => screen.getAllByRole('button', { name: 'New note' }).find((button) => !button.closest('.md\\:hidden'))!
+    const phoneNewNote = () => screen.getAllByRole('button', { name: 'New note' }).find((button) => button.closest('.md\\:hidden'))!
+
+    it('moves focus to the header New note when the screen leaves one pane while the row\'s New note holds it', () => {
+      const resize = resizable()
+      open()
+      const inRow = phoneNewNote()
+      act(() => inRow.focus())
+      expect(inRow).toHaveFocus()
+      resize(false)
+      expect(inRow.isConnected).toBe(false)
+      expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
+      expect(headerNewNote()).toHaveFocus()
+    })
+
+    it('moves focus to the header New note when the screen leaves one pane while the row\'s notebook list holds it', () => {
+      const resize = resizable()
+      open()
+      const slot = phoneNewNote().closest('.md\\:hidden') as HTMLElement
+      fireEvent.click(within(slot).getByRole('button', { name: /Choose the notebook for a new note/ }))
+      const search = screen.getByRole('searchbox', { name: 'Find a notebook' })
+      act(() => search.focus())
+      expect(search).toHaveFocus()
+      resize(false)
+      expect(search.isConnected).toBe(false)
+      expect(headerNewNote()).toHaveFocus()
+    })
+
+    it('leaves focus alone when the row\'s New note loses it to another place, or the screen leaves one pane with focus elsewhere', () => {
+      const resize = resizable()
+      open()
+      const title = screen.getByRole('textbox', { name: 'Note title' })
+      act(() => phoneNewNote().focus())
+      act(() => title.focus())
+      resize(false)
+      expect(title).toHaveFocus()
+      resize(true)
+      // Focus that was never in the row's New note, and fell to the page for another reason, is not taken either.
+      act(() => title.blur())
+      resize(false)
+      expect(headerNewNote()).not.toHaveFocus()
+    })
+
+    it('does not take focus when the note closes with the row\'s New note focused', () => {
+      resizable()
+      open()
+      act(() => phoneNewNote().focus())
+      fireEvent.click(screen.getByRole('button', { name: 'Back to notes' }))
+      expect(headerNewNote()).not.toHaveFocus()
+    })
+
     it.each([
       ['Cancel', (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))],
       ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
