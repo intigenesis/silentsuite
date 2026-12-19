@@ -4,12 +4,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { extractPlaceholders } from './message-placeholders.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const messagesDir = path.resolve(scriptDir, '..', 'messages')
 const sourceLocale = 'en'
 const sourceFile = `${sourceLocale}.json`
-const placeholderPattern = /\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:,[^}]*)?\}/g
 
 function usage() {
   console.log(`Usage: node scripts/validate-messages.mjs [--check|--report]
@@ -74,14 +74,6 @@ function flattenMessages(value, prefix = '', result = {}, shapeErrors = []) {
   const location = prefix || '<root>'
   shapeErrors.push(`${location} must be a string or nested object, got ${Array.isArray(value) ? 'array' : typeof value}`)
   return { result, shapeErrors }
-}
-
-function extractPlaceholders(message) {
-  const placeholders = new Set()
-  for (const match of message.matchAll(placeholderPattern)) {
-    placeholders.add(match[1])
-  }
-  return [...placeholders].sort()
 }
 
 function isValidLocaleCode(locale) {

@@ -49,6 +49,10 @@ const storeMock = vi.hoisted(() => ({
   notebookState: {
     lists: [] as Notebook[],
     activeListId: 'all',
+    narrowedListIds: [] as string[],
+    toggleNarrowed: () => {},
+    addToNarrowing: () => {},
+    clearNarrowing: () => {},
   },
   syncState: { isOnline: true },
   authState: { canWrite: vi.fn(() => true) },
@@ -164,6 +168,16 @@ function loaded(notes: Note[], lists: Notebook[] = [NOTEBOOK]) {
   storeMock.notebookState.lists = lists
 }
 
+/** What a selection in the sidebar or the phone picker leaves in the store; the stand-in does not notify. */
+function select(view: ReturnType<typeof renderWithIntl>, ids: string[], ui = <NotesPage />) {
+  storeMock.notebookState.narrowedListIds = ids
+  view.rerender(ui)
+}
+
+/** The label above the list, which names the selection. */
+const filterLabel = () => screen.getByRole('group', { name: 'Show notes from' })
+const noFilterLabel = () => expect(screen.queryByRole('group', { name: 'Show notes from' })).not.toBeInTheDocument()
+
 const hasSkeleton = () => document.querySelector('.skeleton-shimmer') !== null
 
 /** The part of the split New note button that names the notebook New note writes to. */
@@ -271,6 +285,7 @@ describe('NotesPage', () => {
     storeMock.noteState.deleteNote.mockReset().mockResolvedValue(true)
     storeMock.noteState.moveNote.mockReset().mockResolvedValue(null)
     storeMock.notebookState.activeListId = 'all'
+    storeMock.notebookState.narrowedListIds = []
     storeMock.authState.canWrite.mockReturnValue(true)
     useSidebarStore.setState({ isExpanded: true })
   })
@@ -862,7 +877,7 @@ describe('NotesPage', () => {
       note('c', { title: 'Needle in title', content: '', updated_at: new Date('2026-01-01T00:00:00Z') }),
     ])
     renderWithIntl(<NotesPage />)
-    // One notebook: no filter chips to choose from.
+    // One notebook: nothing to choose from.
     expect(screen.queryByRole('group', { name: 'Show notes from' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Alpha/ }))
     expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue('Alpha')
@@ -940,34 +955,20 @@ describe('NotesPage', () => {
     expect(saveState()).toHaveTextContent('Not saved')
   })
 
-  it('wraps long notebook names on touch screens within the same chip width', () => {
-    const LONG = 'Reading list and book notes for the long winter evenings by the fire'
-    loaded([note('a', { title: 'Alpha' })], [NOTEBOOK, { id: 'l', name: LONG, color: '#222', visible: true, accessLevel: 2 }])
-    renderWithIntl(<NotesPage />)
-
-    const chips = screen.getByRole('group', { name: 'Show notes from' })
-    const chip = within(chips).getByRole('button', { name: LONG })
-    expect(chip).toHaveAttribute('title', LONG)
-    // jsdom has no layout, so the cut itself is pinned by the label's classes.
-    expect(within(chip).getByText(LONG)).toHaveClass('max-w-[12rem]', 'truncate', '[@media(any-pointer:coarse)]:whitespace-normal', '[@media(any-pointer:coarse)]:[overflow-wrap:anywhere]')
-    expect(within(chips).getByRole('button', { name: 'All' })).not.toHaveAttribute('title')
-  })
-
   it('filters by notebook, names each note\'s notebook in the combined view, and has a per-notebook empty state', () => {
     const EMPTY: Notebook = { id: 'notes-3', name: 'Empty', color: '#10b981', visible: true, accessLevel: 2 }
     loaded([
       note('a', { title: 'Alpha', notebookId: 'notes-1', updated_at: new Date('2026-02-01T00:00:00Z') }),
       note('b', { title: 'Beta', notebookId: 'notes-2', content: 'work body' }),
     ], [NOTEBOOK, WORK, EMPTY])
-    renderWithIntl(<NotesPage />)
+    const view = renderWithIntl(<NotesPage />)
 
-    const chips = screen.getByRole('group', { name: 'Show notes from' })
-    expect(within(chips).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    noFilterLabel()
     expect(screen.getByRole('button', { name: /Alpha/ })).toHaveTextContent('Personal Notes')
     expect(screen.getByRole('button', { name: /Beta/ })).toHaveTextContent('Work')
 
-    fireEvent.click(within(chips).getByRole('button', { name: 'Work' }))
-    expect(within(chips).getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
+    select(view, ['notes-2'])
+    expect(filterLabel()).toHaveTextContent('Work')
     expect(screen.queryByRole('button', { name: /Alpha/ })).not.toBeInTheDocument()
     // Inside one notebook the rows no longer repeat its name.
     expect(screen.getByRole('button', { name: /Beta/ })).not.toHaveTextContent('Work')
@@ -976,7 +977,7 @@ describe('NotesPage', () => {
     expect(screen.getByText('No matching notes')).toBeInTheDocument()
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search notes' }), { target: { value: '' } })
 
-    fireEvent.click(within(chips).getByRole('button', { name: 'Empty' }))
+    select(view, ['notes-3'])
     expect(screen.getByText('No notes in Empty')).toBeInTheDocument()
   })
 
@@ -1002,8 +1003,8 @@ describe('NotesPage', () => {
     view.rerender(<NotesPage />)
     namesTarget('Alpha')
 
-    // The notebook the list is filtered to beats everything.
-    fireEvent.click(within(screen.getByRole('group', { name: 'Show notes from' })).getByRole('button', { name: 'Zulu' }))
+    // The notebook the list is narrowed to beats everything.
+    select(view, ['z'])
     namesTarget('Zulu')
     expect(newNote()).toHaveAccessibleDescription('in Zulu')
     fireEvent.click(newNote())
@@ -1044,8 +1045,7 @@ describe('NotesPage', () => {
     const view = renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
     fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
     expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue('Soup')
-    const chips = screen.getByRole('group', { name: 'Show notes from' })
-    expect(within(chips).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'All notebooks' })).toHaveAttribute('aria-pressed', 'true')
     namesTarget(name)
 
     await createNotebookBesidePage(view)
@@ -1059,14 +1059,14 @@ describe('NotesPage', () => {
     loaded([note('n', { title: 'Soup', notebookId: 'r' })], [NOTEBOOK, RECIPES])
     storeMock.notebookState.activeListId = 'notes-1'
     const view = renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
-    const chip = (name: string) => within(screen.getByRole('group', { name: 'Show notes from' })).getByRole('button', { name })
-    fireEvent.click(chip('Recipes'))
+    const both = <><NotebookListPanel /><NotesPage /></>
+    select(view, ['r'], both)
     namesTarget('Recipes')
 
     await createNotebookBesidePage(view)
 
     namesTarget('Recipes')
-    fireEvent.click(chip('All'))
+    select(view, [], both)
     namesTarget('Personal Notes')
   })
 
@@ -1355,8 +1355,7 @@ describe('NotesPage', () => {
     it('offers no New note action in an empty notebook either', () => {
       const EMPTY: Notebook = { id: 'notes-3', name: 'Empty', color: '#10b981', visible: true, accessLevel: 1 }
       loaded([note('a', { title: 'Alpha', notebookId: 'notes-1' })], [NOTEBOOK, EMPTY])
-      renderWithIntl(<NotesPage />)
-      fireEvent.click(within(screen.getByRole('group', { name: 'Show notes from' })).getByRole('button', { name: 'Empty' }))
+      select(renderWithIntl(<NotesPage />), ['notes-3'])
       expect(screen.getByText('No notes in Empty')).toBeInTheDocument()
       expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
       expect(screen.getByRole('button', { name: 'New note' })).toBeDisabled()
@@ -1554,12 +1553,13 @@ describe('NotesPage notebook order: the default first, then by name', () => {
     useSidebarStore.setState({ isExpanded: true })
   })
 
-  it('lists the chips in that order', () => {
+  it('lists the phone picker in that order', () => {
     loaded([note('n', { title: 'Packing list', notebookId: 'work' })], SERVER_ORDER)
     renderWithIntl(<NotesPage />)
-    const chips = screen.getByRole('group', { name: 'Show notes from' })
-    expect(within(chips).getAllByRole('button').map((chip) => chip.textContent))
-      .toEqual(['All', 'Work', 'Recipes', 'test2', 'Test10'])
+    fireEvent.click(screen.getByRole('button', { name: /^Show notes from: / }))
+    const names = within(screen.getByRole('listbox', { name: 'Notebooks' })).getAllByRole('option')
+      .map((option) => option.textContent?.replace('Default notebook', ''))
+    expect(names).toEqual(['Work', 'Recipes', 'test2', 'Test10'])
   })
 
   it('lists the move picker in that order', () => {

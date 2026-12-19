@@ -539,6 +539,233 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
   })
 })
 
+/**
+ * The store publishes a SyncEngine only after its first poll, and the engine tracks the
+ * collections it was started with. A notebook created meanwhile must still be read by its polls.
+ */
+describe('useEtebaseStore collections created while the SyncEngine starts', () => {
+  beforeEach(() => {
+    useEtebaseStore.setState({
+      account: null,
+      collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [] },
+      itemCache: new Map(),
+      itemTypeMap: new Map(),
+      itemCollectionMap: new Map(),
+      isInitialized: false,
+      restoreBlocked: false,
+      domainLoadState: unknownDomainLoadState(),
+      syncEngine: null,
+    })
+  })
+
+  /** A restored session whose engine holds its first poll until `finishFirstPoll`. */
+  async function restoreWithHeldFirstPoll() {
+    const { secureGet } = await import('@/app/lib/secure-storage')
+    vi.mocked(secureGet).mockResolvedValueOnce('raw-session')
+    coreMock.restoreSession.mockResolvedValue({ id: 'account' })
+    coreMock.getAccountFingerprint.mockReturnValue('fingerprint')
+    coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
+    const tracked: string[] = []
+    let finishFirstPoll!: () => void
+    const firstPoll = new Promise<void>((resolve) => { finishFirstPoll = resolve })
+    const engines: any[] = []
+    coreMock.SyncEngine.mockImplementation(function (this: any) {
+      this.trackCollection = vi.fn((_type: string, uid: string) => { tracked.push(uid) })
+      this.untrackCollection = vi.fn()
+      this.onStokenAdvance = vi.fn()
+      this.start = vi.fn(() => firstPoll)
+      this.stop = vi.fn()
+      engines.push(this)
+    })
+    const started = () => vi.waitFor(() => expect(engines[0]?.start).toHaveBeenCalled())
+    return { tracked, engines, started, finishFirstPoll }
+  }
+
+  it('tracks a notebook created during the first poll once the engine is published', async () => {
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
+    coreMock.createCollection.mockImplementation(async () => mockCollection('created-while-starting'))
+    const { tracked, engines, started, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    const initialized = useEtebaseStore.getState().initialize()
+    await started()
+    // The first poll runs: the store has no engine yet, so the create finds none to track it.
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+    expect(await useEtebaseStore.getState().createCollection('notes', 'Made while sync starts')).toBe('created-while-starting')
+    expect(useEtebaseStore.getState().collections.notes.map((c) => c.uid)).toEqual(['etebase.md.note', 'created-while-starting'])
+    expect(tracked).not.toContain('created-while-starting')
+
+    finishFirstPoll()
+    await initialized
+
+    expect(useEtebaseStore.getState().syncEngine).toBe(engines[0])
+    expect(tracked.filter((uid) => uid === 'created-while-starting')).toHaveLength(1)
+    // The collections it started with are not tracked again (that would reset their sync tokens).
+    expect(tracked.filter((uid) => uid === 'etebase.md.note')).toHaveLength(1)
+    // A publish that succeeds keeps the engine running.
+    expect(engines[0].stop).not.toHaveBeenCalled()
+  })
+
+  it('tracks a notebook created while the items load, before the engine is built', async () => {
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
+    coreMock.createCollection.mockImplementation(async () => mockCollection('created-while-loading'))
+    const { tracked, engines, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    finishFirstPoll()
+    // The notebook list is published; its items are still loading.
+    let finishNotesLoad!: () => void
+    const notesLoad = new Promise<void>((resolve) => { finishNotesLoad = resolve })
+    coreMock.listItems.mockImplementation(async (_account: unknown, collection: { uid: string }) => {
+      if (collection.uid === 'etebase.md.note') await notesLoad
+      return { items: [], stoken: null, done: true }
+    })
+    const initialized = useEtebaseStore.getState().initialize()
+    await vi.waitFor(() => expect(coreMock.listItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uid: 'etebase.md.note' }), null, 100))
+    expect([engines.length, useEtebaseStore.getState().syncEngine]).toEqual([0, null])
+    expect(await useEtebaseStore.getState().createCollection('notes', 'Made while items load')).toBe('created-while-loading')
+
+    finishNotesLoad()
+    await initialized
+
+    expect(useEtebaseStore.getState().syncEngine).toBe(engines[0])
+    expect(tracked.filter((uid) => uid === 'created-while-loading')).toHaveLength(1)
+    expect(tracked.filter((uid) => uid === 'etebase.md.note')).toHaveLength(1)
+  })
+
+  it('tracks a notebook whose create finishes after the engine is published', async () => {
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
+    let finishCreate!: (collection: unknown) => void
+    coreMock.createCollection.mockImplementation(() => new Promise((resolve) => { finishCreate = resolve }))
+    const { tracked, engines, started, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    const initialized = useEtebaseStore.getState().initialize()
+    await started()
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+    const created = useEtebaseStore.getState().createCollection('notes', 'Made across the publish')
+    await vi.waitFor(() => expect(coreMock.createCollection).toHaveBeenCalled())
+
+    finishFirstPoll()
+    await initialized
+    expect(useEtebaseStore.getState().syncEngine).toBe(engines[0])
+    finishCreate(mockCollection('created-across-publish'))
+
+    expect(await created).toBe('created-across-publish')
+    expect(tracked.filter((uid) => uid === 'created-across-publish')).toHaveLength(1)
+  })
+
+  it('does not track again a notebook the published engine started with when its create ends', async () => {
+    // The create's upload reached the server first: sign-in discovery lists the new notebook.
+    coreMock.listCollections.mockImplementation(discovery(type => (
+      type === 'etebase.md.note' ? [mockCollection(type), mockCollection('created-and-listed')] : [mockCollection(type)])))
+    let finishCreate!: (collection: unknown) => void
+    coreMock.createCollection.mockImplementation(() => new Promise((resolve) => { finishCreate = resolve }))
+    const { tracked, engines, started, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    const initialized = useEtebaseStore.getState().initialize()
+    await started()
+    const created = useEtebaseStore.getState().createCollection('notes', 'Made before sign-in ended')
+    await vi.waitFor(() => expect(coreMock.createCollection).toHaveBeenCalled())
+    finishFirstPoll()
+    await initialized
+    expect(useEtebaseStore.getState().syncEngine).toBe(engines[0])
+    expect(tracked.filter((uid) => uid === 'created-and-listed')).toHaveLength(1)
+
+    finishCreate(mockCollection('created-and-listed'))
+
+    expect(await created).toBe('created-and-listed')
+    // Tracking it again would reset its sync token, so the next poll would read it all again.
+    expect(tracked.filter((uid) => uid === 'created-and-listed')).toHaveLength(1)
+  })
+
+  it('untracks a notebook dropped while the engine starts, and reads it again from the start once it is listed again', async () => {
+    const withDropped = discovery(type => (
+      type === 'etebase.md.note' ? [mockCollection(type), mockCollection('dropped-while-starting')] : [mockCollection(type)]))
+    coreMock.listCollections.mockImplementation(withDropped)
+    const { tracked, engines, started, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    const initialized = useEtebaseStore.getState().initialize()
+    await started()
+    expect(tracked).toContain('dropped-while-starting')
+    // Access ends elsewhere: a discovery during the first poll no longer lists the notebook.
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
+    await useEtebaseStore.getState().reconcileCollections()
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+    expect(useEtebaseStore.getState().collections.notes.map((c) => c.uid)).toEqual(['etebase.md.note'])
+
+    finishFirstPoll()
+    await initialized
+    expect(useEtebaseStore.getState().syncEngine).toBe(engines[0])
+    expect(engines[0].untrackCollection).toHaveBeenCalledWith('dropped-while-starting')
+
+    // Shared again: the next discovery lists it, and the engine tracks it anew (from no sync token).
+    coreMock.listCollections.mockImplementation(withDropped)
+    await useEtebaseStore.getState().reconcileCollections()
+    expect(useEtebaseStore.getState().collections.notes.map((c) => c.uid)).toEqual(['etebase.md.note', 'dropped-while-starting'])
+    expect(tracked.filter((uid) => uid === 'dropped-while-starting')).toHaveLength(2)
+  })
+
+  it('tracks a notebook created while an engine starts after discovery failed at sign-in', async () => {
+    // Sign-in discovery fails, so the engine starts at the next discovery that succeeds.
+    coreMock.listCollections.mockRejectedValueOnce(new Error('server unreachable'))
+    coreMock.createCollection.mockImplementation(async () => mockCollection('created-while-starting'))
+    const { tracked, engines, started, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    await useEtebaseStore.getState().initialize()
+    expect([useEtebaseStore.getState().syncEngine, useEtebaseStore.getState().domainLoadState.notes]).toEqual([null, 'failed'])
+
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
+    const reconciled = useEtebaseStore.getState().reconcileCollections()
+    await started()
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+    expect(await useEtebaseStore.getState().createCollection('notes', 'Made while sync starts')).toBe('created-while-starting')
+    expect(tracked).not.toContain('created-while-starting')
+
+    finishFirstPoll()
+    await reconciled
+
+    expect(useEtebaseStore.getState().syncEngine).toBe(engines[0])
+    expect(tracked.filter((uid) => uid === 'created-while-starting')).toHaveLength(1)
+    expect(tracked.filter((uid) => uid === 'etebase.md.note')).toHaveLength(1)
+    expect(engines[0].stop).not.toHaveBeenCalled()
+  })
+
+  /** Tracking the calendar made during the start ends the account, so the next collection's check throws. */
+  function endAccountWhenTracked(engine: any, uid: string) {
+    engine.trackCollection.mockImplementation((_type: string, tracked: string) => {
+      if (tracked === uid) bumpAccountEpoch()
+    })
+  }
+
+  it('stops the engine it started when the account changes while the listed collections are tracked', async () => {
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
+    coreMock.createCollection.mockImplementation(async () => mockCollection('created-while-starting'))
+    const { engines, started, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    const initialized = useEtebaseStore.getState().initialize()
+    await started()
+    expect(await useEtebaseStore.getState().createCollection('calendar', 'Made while sync starts')).toBe('created-while-starting')
+    endAccountWhenTracked(engines[0], 'created-while-starting')
+
+    finishFirstPoll()
+    await initialized
+
+    expect(engines[0].trackCollection).toHaveBeenCalledWith(expect.anything(), 'created-while-starting')
+    expect(engines[0].stop).toHaveBeenCalledOnce()
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+  })
+
+  it('stops the engine a later discovery started when the account changes while the listed collections are tracked', async () => {
+    coreMock.listCollections.mockRejectedValueOnce(new Error('server unreachable'))
+    coreMock.createCollection.mockImplementation(async () => mockCollection('created-while-starting'))
+    const { engines, started, finishFirstPoll } = await restoreWithHeldFirstPoll()
+    await useEtebaseStore.getState().initialize()
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
+    const reconciled = useEtebaseStore.getState().reconcileCollections()
+    await started()
+    expect(await useEtebaseStore.getState().createCollection('calendar', 'Made while sync starts')).toBe('created-while-starting')
+    endAccountWhenTracked(engines[0], 'created-while-starting')
+
+    finishFirstPoll()
+    await reconciled
+
+    expect(engines[0].trackCollection).toHaveBeenCalledWith(expect.anything(), 'created-while-starting')
+    expect(engines[0].stop).toHaveBeenCalledOnce()
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+  })
+})
+
 describe('useEtebaseStore.initialize incremental domain loading', () => {
   beforeEach(() => {
     useEtebaseStore.setState({

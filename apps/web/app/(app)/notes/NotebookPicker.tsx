@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Star, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
@@ -50,8 +50,16 @@ interface NotebookPickerProps {
   atLimitFor: (notebookId: string) => boolean
   /** The starred notebook. */
   defaultId: string
-  /** The option marked as selected, which takes focus on open. */
-  selectedId: string | undefined
+  /** One choice: the option marked as selected, which takes focus on open. */
+  selectedId?: string
+  /**
+   * Several choices: the options marked as selected. Given, even empty, each option is a check
+   * box that onChoose turns on or off, the sheet closes with Done, and focus opens on the first
+   * selected one.
+   */
+  selectedIds?: readonly string[]
+  /** Several choices: the button that deselects everything, off while nothing is selected. */
+  onClearAll?: () => void
   /** Why nothing can be chosen right now; the options are off and this is shown. */
   unavailable?: string
   /** Where focus starts: on the selected notebook, or on the last one. */
@@ -59,28 +67,51 @@ interface NotebookPickerProps {
   /** The button the list was opened from. A press or focus on it does not dismiss the popover. */
   openerRef: RefObject<HTMLElement | null>
   onChoose: (notebookId: string) => void
-  /** Escape, Close or the backdrop: the caller returns focus to the opener. */
+  /** Escape, Close, Done or the backdrop: the caller returns focus to the opener. */
   onClose: () => void
   /** A press or focus outside the popover: focus stays where the user put it. */
   onDismiss: () => void
 }
 
 /**
- * A searchable list of notebooks to choose one from: a find field and a single-select listbox
- * in a dialog. Focus sits on the options themselves, so opening it raises no on-screen keyboard.
+ * A searchable list of notebooks to choose one or several from: a find field and a listbox in a
+ * dialog. Focus sits on the options themselves, so opening it raises no on-screen keyboard.
  */
-export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defaultId, selectedId, unavailable, initialFocus, openerRef, onChoose, onClose, onDismiss }: NotebookPickerProps) {
+export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defaultId, selectedId, selectedIds, onClearAll, unavailable, initialFocus, openerRef, onChoose, onClose, onDismiss }: NotebookPickerProps) {
   const t = useTranslations('Notes')
+  const several = selectedIds !== undefined
+  const isSelected = (notebookId: string) => (selectedIds ? selectedIds.includes(notebookId) : notebookId === selectedId)
   const headingId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const fieldRef = useRef<HTMLInputElement>(null)
   const optionRefs = useRef(new Map<string, HTMLDivElement>())
   const [query, setQuery] = useState('')
   const keyboardInset = useKeyboardInset(sheet)
+  // The sticky heading row grows with large text or a long translation. A row that takes focus
+  // stops below it by the row's real height, so the sheet's scroll padding follows it.
+  const headingRowRef = useRef<HTMLDivElement>(null)
+  const [headingRowHeight, setHeadingRowHeight] = useState<number | undefined>(undefined)
+  // Pinned to the top while it leaves room for the list. At huge text sizes on a small screen it would fill the sheet.
+  const sheetHeight = keyboardInset?.maxHeight ?? (typeof window === 'undefined' ? 0 : Math.round(window.innerHeight * 0.8))
+  const pinned = headingRowHeight === undefined || headingRowHeight <= sheetHeight * 0.6
+  useLayoutEffect(() => {
+    const row = headingRowRef.current
+    if (!sheet || !row) return
+    // Rounded up: a fraction of a pixel under it would let a row's top edge sit under the heading.
+    const measure = () => {
+      const height = Math.ceil(row.getBoundingClientRect().height)
+      setHeadingRowHeight(height > 0 ? height : undefined)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [sheet])
   const [activeId, setActiveId] = useState(() => (
     initialFocus === 'last'
       ? notebooks[notebooks.length - 1]?.id
-      : notebooks.find((notebook) => notebook.id === selectedId)?.id ?? notebooks[0]?.id
+      : notebooks.find((notebook) => isSelected(notebook.id))?.id ?? notebooks[0]?.id
   ))
   // The option focus was last on, to move focus on when that notebook leaves the list.
   const focusedIdRef = useRef<string | undefined>(undefined)
@@ -236,23 +267,53 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
       role="dialog"
       aria-modal={sheet ? 'true' : undefined}
       aria-labelledby={headingId}
-      style={keyboardInset}
+      style={sheet && headingRowHeight !== undefined ? { ...keyboardInset, '--sheet-heading': `${pinned ? headingRowHeight : 0}px` } as CSSProperties : keyboardInset}
       onTouchMove={() => { draggedRef.current = true }}
       className={sheet
-        ? 'fixed inset-x-0 bottom-0 z-[60] flex max-h-[80vh] flex-col overflow-y-auto rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] pb-[env(safe-area-inset-bottom)] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]'
+        ? 'fixed inset-x-0 bottom-0 z-[60] flex max-h-[80vh] scroll-pt-[var(--sheet-heading,3.25rem)] flex-col overflow-y-auto rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] pb-[env(safe-area-inset-bottom)] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]'
         : 'absolute right-0 top-full z-50 mt-1 flex max-h-[60vh] w-72 flex-col rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-left shadow-xl'}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2">
-        <h3 id={headingId} className="text-sm font-semibold text-[rgb(var(--foreground))]">{heading}</h3>
+      {/* On a phone the sheet scrolls under the keyboard, so the heading, Show all and Done stay at its top.
+          The row is at least 3.25rem and grows with the text; the sheet's scroll padding follows its measured height. */}
+      <div ref={headingRowRef} className={`${sheet ? `${pinned ? 'sticky top-0 z-10 ' : ''}min-h-[3.25rem] bg-[rgb(var(--background))] ` : ''}flex shrink-0 flex-wrap items-center gap-x-2 px-3 pt-2`}>
+        <h3 id={headingId} className="min-w-[8rem] flex-1 break-words text-sm font-semibold text-[rgb(var(--foreground))]">{heading}</h3>
+        {/* Both buttons travel together: too wide for the heading's line, they move below it and never off the screen. */}
         {sheet && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('closeNotebookPicker')}
-            className={`touch-target rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] ${FOCUS_RING}`}
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2">
+            {/* Always in its place: putting it in on the first tick moved every row under the next tap. */}
+            {onClearAll && selectedIds && (
+              <button
+                type="button"
+                onClick={() => { if (selectedIds.length > 0) onClearAll() }}
+                // Not `disabled`: a notebook deleted elsewhere can turn this off while it has focus.
+                aria-disabled={selectedIds.length === 0 ? 'true' : undefined}
+                // The name starts with the words on the button, in every language, as speech control expects.
+                aria-label={t('showAllNotebooksName')}
+                className={`touch-target shrink-0 rounded-md px-3 text-sm font-medium text-[rgb(var(--primary-text))] aria-disabled:cursor-default aria-disabled:opacity-50 ${FOCUS_RING}`}
+              >
+                {t('showAllNotebooksShort')}
+              </button>
+            )}
+            {several && (
+              <button
+                type="button"
+                onClick={onClose}
+                className={`touch-target shrink-0 rounded-md px-3 text-sm font-medium text-[rgb(var(--primary-text))] ${FOCUS_RING}`}
+              >
+                {t('notebookPickerDone')}
+              </button>
+            )}
+            {!several && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t('closeNotebookPicker')}
+                className={`touch-target shrink-0 rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] ${FOCUS_RING}`}
+              >
+                <X className="h-5 w-5" />
+              </button>
+            )}
+          </div>
         )}
       </div>
       <div className="shrink-0 px-3 py-2">
@@ -281,7 +342,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
         {matches.length === 0 && <p className="pb-2">{t('noNotebookMatches')}</p>}
       </div>
       {matches.length > 0 && (
-        <div role="listbox" aria-label={t('notebooks')} className={`overflow-y-auto p-1 ${sheet ? 'min-h-[3.25rem]' : 'min-h-0'}`}>
+        <div role="listbox" aria-label={t('notebooks')} aria-multiselectable={several ? 'true' : undefined} className={`overflow-y-auto p-1 ${sheet ? 'min-h-[3.25rem]' : 'min-h-0'}`}>
           {matches.map((notebook, index) => (
             <div
               key={notebook.id}
@@ -290,7 +351,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
                 else optionRefs.current.delete(notebook.id)
               }}
               role="option"
-              aria-selected={notebook.id === selectedId}
+              aria-selected={isSelected(notebook.id)}
               aria-disabled={unavailable || atLimitFor(notebook.id) ? 'true' : undefined}
               tabIndex={notebook.id === tabStopId ? 0 : -1}
               onClick={() => choose(notebook.id)}
@@ -303,8 +364,13 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
               translate="no"
               className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--background))] max-md:min-h-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${sheet ? 'hover:bg-[rgb(var(--surface))]' : ''}`}
             >
-              <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
-                {notebook.id === selectedId && <Check className="h-4 w-4" />}
+              <span
+                className={`flex h-4 w-4 shrink-0 items-center justify-center ${!several ? ''
+                  : isSelected(notebook.id) ? 'rounded border border-[rgb(var(--primary-strong))] bg-[rgb(var(--primary-strong))] text-white'
+                    : 'rounded border border-[rgb(var(--muted))]'}`}
+                aria-hidden="true"
+              >
+                {isSelected(notebook.id) && <Check className={several ? 'h-3 w-3' : 'h-4 w-4'} />}
               </span>
               <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: notebook.color }} aria-hidden="true" />
               <span className="min-w-0 flex-1 break-words">
@@ -313,7 +379,7 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
               </span>
               {notebook.id === defaultId && (
                 <>
-                  <Star className="h-3 w-3 shrink-0 fill-current text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                  <Star className="h-3 w-3 shrink-0 fill-current text-amber-800 dark:text-amber-400" aria-hidden="true" />
                   <span className="sr-only">{t('defaultNotebook')}</span>
                 </>
               )}

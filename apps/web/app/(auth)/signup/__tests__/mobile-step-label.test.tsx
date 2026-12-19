@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-// SIGNUP-18: phones hide the stepper's per-step labels, so a "Step N of 4: <label>" line
+// SIGNUP-18: phones hide the stepper's per-step labels, so a "Step N of M: <label>" line
 // names the current step below the sm breakpoint, using the same labels as desktop.
 
 vi.mock('../../../../../../packages/core/node_modules/etebase', () => ({
@@ -31,7 +31,7 @@ describe('sign-up mobile step label (SIGNUP-18)', () => {
     render(<SignupPage />)
 
     const line = await screen.findByTestId('signup-mobile-step-label')
-    expect(line.textContent).toBe('Step 1 of 4: Email')
+    expect(line.textContent).toBe('Step 1 of 3: Email')
     expect(line.className.split(' ')).toContain('sm:hidden')
   })
 })

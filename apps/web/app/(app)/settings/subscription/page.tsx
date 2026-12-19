@@ -4,6 +4,7 @@ import { FreeTrialButton } from './free-trial'
 import { FreePlanDetails } from '@/app/components/free-plan'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
+import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
@@ -280,9 +281,12 @@ function PaymentChoiceDialog({
   onBusyChange: (busy: boolean) => void
   restoreFocusTo: HTMLElement | null
 }) {
-  return (
+  // The settings pane sits below the fixed mobile navigation. Keep checkout
+  // outside that stacking context so its controls stay reachable.
+  return createPortal(
     <ModalDialog
       title="Choose how to pay"
+      className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4"
       description="Choose a payment method for your annual plan."
       onClose={onClose}
       closeOnEscape={dismissible}
@@ -307,7 +311,8 @@ function PaymentChoiceDialog({
           Close
         </Button>
       )}
-    </ModalDialog>
+    </ModalDialog>,
+    document.body,
   )
 }
 
@@ -938,7 +943,7 @@ export default function SubscriptionPage() {
         {(showPaidRecovery || hasLiveSubscriptionActions) && (
           <div className="flex flex-col gap-3 sm:flex-row">
             {showPaidRecovery && (
-              <Button size="sm" className="w-full sm:w-auto min-h-11" onClick={openPaymentRecovery}>
+              <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
               </Button>
             )}

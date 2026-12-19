@@ -49,6 +49,10 @@ const storeMock = vi.hoisted(() => ({
   notebookState: {
     lists: [] as Notebook[],
     activeListId: 'all',
+    narrowedListIds: [] as string[],
+    toggleNarrowed: () => {},
+    addToNarrowing: () => {},
+    clearNarrowing: () => {},
   },
   syncState: { isOnline: true },
   authState: { canWrite: vi.fn(() => true) },

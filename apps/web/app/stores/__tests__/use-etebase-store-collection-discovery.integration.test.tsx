@@ -1278,13 +1278,48 @@ describe('a collection listing sent before a create and answered after it', () =
     const { done: reconcile } = await heldNotesReconcile(control)
     control.releaseUpload()
     const uid = (await creating)!
-    expect(engine.trackCollection).not.toHaveBeenCalled()
+    // The create ends with the engine published while its upload ran, and tracks the notebook with it.
+    expect(engine.trackCollection.mock.calls.filter((call: unknown[]) => call[1] === uid)).toHaveLength(1)
     control.release(NOTES)
     await reconcile
 
     expect(await control.listed(NOTES)).toEqual([SHARED])
     expect(noteCollections()).toEqual([SHARED, uid])
+    // The listing omits it and keeps it; the engine does not track it again, which would reset its sync token.
     expect(engine.trackCollection.mock.calls.filter((call: unknown[]) => call[1] === uid)).toHaveLength(1)
+  })
+
+  it('tracks a notebook a listing finds with the engine published while the listing was out', async () => {
+    const other = { ...collection('nb-other', 'Shared with me'), accessLevel: 2 }
+    const control = serverAccount({ [NOTES]: [shared(), other] })
+    signIn(control.account, { notes: [shared()] })
+    // No engine yet when the listing goes out.
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+    const { done: reconcile } = await heldNotesReconcile(control)
+    const engine = new coreMock.SyncEngine()
+    useEtebaseStore.setState({ syncEngine: engine } as any)
+    control.release(NOTES)
+    await reconcile
+
+    expect(await control.listed(NOTES)).toEqual([SHARED, 'nb-other'])
+    expect(noteCollections()).toEqual([SHARED, 'nb-other'])
+    expect(engine.trackCollection.mock.calls.filter((call: unknown[]) => call[1] === 'nb-other')).toHaveLength(1)
+  })
+
+  it('untracks a notebook a listing no longer shows from the engine published while the listing was out', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    const gone = { ...collection('nb-gone', 'Left elsewhere'), accessLevel: 2 }
+    signIn(control.account, { notes: [shared(), gone] })
+    expect(useEtebaseStore.getState().syncEngine).toBeNull()
+    const { done: reconcile } = await heldNotesReconcile(control)
+    // An engine is published while the listing is out.
+    const engine = new coreMock.SyncEngine()
+    useEtebaseStore.setState({ syncEngine: engine } as any)
+    control.release(NOTES)
+    await reconcile
+
+    expect(noteCollections()).toEqual([SHARED])
+    expect(engine.untrackCollection).toHaveBeenCalledWith('nb-gone')
   })
 
   it('lets a mark retire after the first discovery listing fails', async () => {

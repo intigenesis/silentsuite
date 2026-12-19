@@ -22,6 +22,7 @@ const NOTES_NOT_READY_KEY = {
 
 export function BrowserExperiments() {
   const t = useTranslations('Experiments')
+  const firstNotebookName = useTranslations('Notes')('firstNotebookName')
   const enabled = useNotesEnabled()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const ready = useEtebaseStore((state) => !!state.account && state.isInitialized && !state.restoreBlocked && state.domainLoadState.notes === 'loaded')
@@ -39,7 +40,7 @@ export function BrowserExperiments() {
     setError('')
     try {
       if (!enabled) {
-        const result = await ensureFirstNotebook(fingerprint, true)
+        const result = await ensureFirstNotebook(fingerprint, true, firstNotebookName)
         if (!isCurrent()) return
         if (result !== 'ready') {
           setError(t(NOTES_NOT_READY_KEY[result]))
