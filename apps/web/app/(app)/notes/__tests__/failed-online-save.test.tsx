@@ -516,6 +516,62 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await queuedEntries()).toEqual([])
   })
 
+  it('sends a held edit at the next successful poll after the banner\'s Retry lost its connection, with the browser online', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    const stopServerErrors = writesGetServerErrors()
+    for (let n = 0; n < 4; n++) expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    stopServerErrors()
+
+    // Retry makes the edit one replay sends; that replay loses its connection, so it waits again.
+    const letWritesThrough = writesFailOnNetwork()
+    const writes = server.transactions.length
+    fireEvent.click(noticeButton(RETRIES_TEXT, 'Retry'))
+    await settle()
+    expect(navigator.onLine).toBe(true)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(server.transactions.length).toBe(writes)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+
+    // The server takes writes again: the next successful poll sends it, with no Sync now and no reload.
+    letWritesThrough()
+    expect(await successfulPoll()).toBe(1)
+    expect(server.transactions.length).toBe(writes + 1)
+    expect(await serverText(account, collection, item.uid)).toBe(TYPED_BODY)
+    expect(await queuedEntries()).toEqual([])
+  })
+
+  it('sends at the next successful poll an edit typed on the held one, after the automatic sends were spent', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    const stopServerErrors = writesGetServerErrors()
+    for (let n = 0; n < 4; n++) expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    stopServerErrors()
+
+    // An editor that still shows the held text (typing not saved yet when the edit was held, or
+    // another tab) saves more on it: the save joins the held edit, which replay then sends again.
+    const outcome = await useEtebaseStore.getState().updateItem('notes', item.uid, MORE_BODY, {
+      meta: { name: BASE_TITLE, mtime: 2000 },
+      persistEncryptedOfflineContent: true,
+      collectionUid: collection.uid,
+      sealIntent: 'note',
+      base: { title: BASE_TITLE, content: TYPED_BODY, revision: null },
+    } as any)
+    expect(outcome).toBe('queued')
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(navigator.onLine).toBe(true)
+
+    const writes = server.transactions.length
+    expect(await successfulPoll()).toBe(1)
+    expect(server.transactions.length).toBe(writes + 1)
+    expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+    expect(await queuedEntries()).toEqual([])
+  })
+
   it('takes the server copy at the next listing once the tab is shown again after another tab discarded the edit', async () => {
     const { collection, item } = await openSavedNote()
     await saveFailsOnline(item, { body: TYPED_BODY })

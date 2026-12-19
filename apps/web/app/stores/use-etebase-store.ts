@@ -752,6 +752,13 @@ async function replaceNoteStubWithDescendant(
   const replaced = await replaceStub({ collectionType: 'notes', itemUid }, { id: stub.id, rev: stub.rev }, sealed, offlineQueueGuard)
   assertGuard()
   if (!replaced) return false
+  // The replacement is no longer held (replaceStub): replay sends it again, as after the banner's
+  // Retry. Set before the save says it is queued, so the next poll finds it owed.
+  if (stub.held) {
+    await import('@/app/stores/use-sync-store')
+      .then(({ heldEditRetried }) => heldEditRetried('notes', accountEpoch))
+      .catch(() => {})
+  }
   // Custody is durable; a failed display write does not revoke acceptance.
   try {
     const collectionUid = stub.collectionUid ?? ''

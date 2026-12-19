@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
-import { _resetOwedReplayForTests, isFullRefreshPending, replayAfterServerAnswered, useSyncStore } from '../use-sync-store'
+import { _resetOwedReplayForTests, heldEditRetried, isFullRefreshPending, replayAfterServerAnswered, useSyncStore } from '../use-sync-store'
 import { getAll, getPendingCount, getStaleEntries, onEnqueue, remove, replay, type EnqueuedEntry, type QueueEntry, type ReplayResult } from '@/app/lib/offline-queue'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { bindNoteContactLinkSync } from '@/app/lib/note-contact-links/trigger'
@@ -1041,5 +1041,56 @@ describe('a replay owed by a note save that failed while the browser was online'
     etebaseMock.state.offlineReplayBlocked = false
     for (let n = 0; n < 4; n++) await poll()
     expect(replay).toHaveBeenCalledTimes(3)
+  })
+
+  // The banner's Retry of a held note edit, or more typing that joins it, makes the edit one replay
+  // sends again. With the browser online no online event follows, so it is owed as a failed save is.
+  it('a Retry of a held note edit owes three automatic sends, and Sync now sends it after them', async () => {
+    heldEditRetried('notes', getAccountEpoch())
+    waiting(1)
+    replayFails()
+
+    for (let n = 0; n < 4; n++) await expect(poll()).resolves.toBe(0)
+    expect(replay).toHaveBeenCalledTimes(3)
+    etebaseMock.state.syncEngine = engine()
+    await syncNow()
+    expect(replay).toHaveBeenCalledTimes(4)
+  })
+
+  it('a Retry of a held note edit gives three automatic sends again once they were spent', async () => {
+    noteSaveFailsOnline()
+    waiting(1)
+    replayFails()
+    for (let n = 0; n < 4; n++) await poll()
+    expect(replay).toHaveBeenCalledTimes(3)
+
+    heldEditRetried('notes', getAccountEpoch())
+    for (let n = 0; n < 4; n++) await poll()
+    expect(replay).toHaveBeenCalledTimes(6)
+  })
+
+  it.each([
+    ['with the browser offline', () => {
+      vi.stubGlobal('navigator', { ...navigator, onLine: false })
+      heldEditRetried('notes', getAccountEpoch())
+      vi.unstubAllGlobals()
+    }],
+    ['of a calendar, task or contact record', () => {
+      for (const type of ['calendar', 'tasks', 'contacts'] as const) heldEditRetried(type, getAccountEpoch())
+    }],
+    ['for an earlier account epoch', () => {
+      const accountEpoch = getAccountEpoch()
+      bumpAccountEpoch()
+      heldEditRetried('notes', accountEpoch)
+    }],
+  ])('a Retry %s owes nothing', async (_case, retry) => {
+    retry()
+    waiting(1)
+    replayFails()
+
+    await expect(poll()).resolves.toBe(0)
+    etebaseMock.state.syncEngine = engine()
+    await syncNow()
+    expect(replay).not.toHaveBeenCalled()
   })
 })

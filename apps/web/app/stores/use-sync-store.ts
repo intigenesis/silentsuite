@@ -97,8 +97,9 @@ export function replayAfterEngineRecovery(engine: object, accountEpoch: number, 
  * A note save that fails while the browser says it is online is queued, and no online event
  * follows to send it. This tab then owes the queue a replay while a note edit waits in it: each
  * successful poll replays, at most AUTOMATIC_REPLAYS times, and so does a full refresh with no
- * source (Sync now). Another such failed save allows that many again. In memory and for one
- * account epoch; a page start replays anyway.
+ * source (Sync now). Another such failed change in Notes, or a held note edit made one replay
+ * sends again (heldEditRetried), allows that many again. In memory and for one account epoch; a
+ * page start replays anyway.
  */
 const AUTOMATIC_REPLAYS = 3
 let owedReplay: { accountEpoch: number; automaticLeft: number } | null = null
@@ -115,10 +116,25 @@ function markReplayEnded() {
   setTimeout(() => { replayJustEnded = false }, 0)
 }
 
+function owesReplay(collectionType: EnqueuedEntry['collectionType'], accountEpoch: number) {
+  // A change queued while the browser says it is offline waits for the online event, as before.
+  if (collectionType !== 'notes' || typeof navigator === 'undefined' || !navigator.onLine || !isCurrentAccountEpoch(accountEpoch)) return
+  owedReplay = { accountEpoch, automaticLeft: AUTOMATIC_REPLAYS }
+}
+
 function noteQueuedWhileOnline(entry: EnqueuedEntry) {
-  // A save queued while the browser says it is offline waits for the online event, as before.
-  if (entry.collectionType !== 'notes' || typeof navigator === 'undefined' || !navigator.onLine) return
-  owedReplay = { accountEpoch: getAccountEpoch(), automaticLeft: AUTOMATIC_REPLAYS }
+  owesReplay(entry.collectionType, getAccountEpoch())
+}
+
+/**
+ * A held note edit was made one replay sends again, by the banner's Retry or by more typing that
+ * joined it. With the browser online no online event follows, so a replay that then loses its
+ * connection would leave it waiting with nothing owed: this tab owes the queue a replay, as after
+ * a note save that failed online. Only for a note edit, with the browser online, in `accountEpoch`
+ * while it is current.
+ */
+export function heldEditRetried(collectionType: EnqueuedEntry['collectionType'], accountEpoch: number) {
+  owesReplay(collectionType, accountEpoch)
 }
 
 function replayOwed(accountEpoch: number) {
