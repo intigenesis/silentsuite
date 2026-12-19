@@ -591,6 +591,76 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await queuedEntries()).toEqual([])
   })
 
+  it('keeps the typed text and the waiting label when typing not saved yet joins an edit the third failed send held, through a listing of the row it was typed on', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    const stopServerErrors = writesGetServerErrors()
+    // Two of the three automatic sends get a server error; the edit still waits.
+    for (let n = 0; n < 2; n++) expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+    // More typing, which the editor saves 1.5 seconds later; the third send gets a server error first.
+    act(() => showTab())
+    fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+    expect(await successfulPoll()).toBe(0)
+    // Held before the typing was saved: a save of it would have joined the edit and sent it again.
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Unsaved changes' })
+    stopServerErrors()
+
+    // The typing saves: it joins the held edit, which replay sends again.
+    hideTab()
+    await settle()
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+
+    // A listing of the row the edit was typed on; the send it starts loses its connection.
+    const letWritesThrough = writesFailOnNetwork()
+    const rows = await syncNotes(collection)
+    expect(rows.find((row) => row.id === item.uid)).toMatchObject({ revision: item.etag, content: BASE_BODY })
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+    expect(isQueuedNoteRecord(storedNote(item.uid))).toBe(true)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+
+    // A later poll sends it, and the next listing says Saved.
+    letWritesThrough()
+    expect(await successfulPoll()).toBe(1)
+    expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+    expect(await queuedEntries()).toEqual([])
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Saved' })
+  })
+
+  it('shows the row the edit was typed on once typing not saved yet when the third failed send held it is typed back', async () => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+    server.offline = false
+    const letWritesThrough = writesGetServerErrors()
+    for (let n = 0; n < 2; n++) expect(await successfulPoll()).toBe(0)
+    act(() => showTab())
+    fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+    expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Unsaved changes' })
+
+    // Typed back to the held text before it saves: nothing is left to join the held edit.
+    fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+    await settle()
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+
+    fireEvent.click(noticeButton(RETRIES_TEXT, 'Discard'))
+    await settle()
+    expect(await queuedEntries()).toEqual([])
+    letWritesThrough()
+    fireEvent.change(bodyBox(), { target: { value: AFTER_BODY } })
+    hideTab()
+    await settle()
+    expect(await serverText(account, collection, item.uid)).toBe(AFTER_BODY)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: AFTER_BODY, label: 'Saved' })
+  })
+
   it('takes the server copy at the next listing once the tab is shown again after another tab discarded the edit', async () => {
     const { collection, item } = await openSavedNote()
     await saveFailsOnline(item, { body: TYPED_BODY })

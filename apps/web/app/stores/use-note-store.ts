@@ -331,7 +331,7 @@ const deferredListings = new WeakMap<StoredNote, StoredNote>()
  */
 const queuedOverOtherText = new WeakSet<StoredNote>()
 /** The one watch of each note's queued records, by note id; the note's newest queued record takes it over. */
-const queuedNoteWatches = new Map<string, { check: () => void; stop: () => void }>()
+const queuedNoteWatches = new Map<string, { check: () => void; textChanged: () => void; stop: () => void }>()
 /** How many watches are running (tests only read it). */
 let runningQueuedNoteWatches = 0
 
@@ -390,7 +390,15 @@ function saveRunsOver(record: StoredNote): boolean {
  * and the change the server has comes with the next listing. While a save of this page runs
  * over the record, a held or replaced edit changes nothing yet: that save either joins the
  * queued edit and takes the watch over, or its rollback shows the record again and asks the
- * watch again. A queue that cannot be read changes nothing.
+ * watch again. Nor does a held edit while this page has text of the note it has not saved
+ * (typing in its editor, or text held after a failed save, hasUnsavedNoteText): that text was
+ * typed on the record's, so its save joins the held edit and must start from the record, not
+ * from a server copy shown meanwhile, or a listing of the row it was typed on would replace
+ * it. A save that joins the edit takes the watch over; otherwise the watch checks again when
+ * that save ends (its rollback) and whenever that text changes (unsavedNoteTextChanged), and
+ * goes on once none is left. A replaced edit holds other text, which this page's text cannot
+ * join: its saves are refused, so the server's copy shows at once.
+ * A queue that cannot be read changes nothing.
  * Checks on each queue change in this tab, when the tab is shown again (another tab may have
  * changed the queue), and whenever a listing keeps the record. One watch per note: a newer
  * queued record replaces it.
@@ -401,6 +409,8 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
   let stopped = false
   let running = false
   let again = false
+  // The last check found the edit held while this page had text of the note it has not saved.
+  let waitsForText = false
   const check = async () => {
     if (stopped) return
     if (running) {
@@ -415,7 +425,8 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
         if (!isCurrentAccountEpoch(accountEpoch) || !queuedNoteRecords.has(record)) return stop()
         const edit = await queuedNoteEdit(id, record)
         if (stopped) return
-        if (edit === 'none' || ((edit === 'held' || edit === 'held-changed' || edit === 'replaced') && !saveRunsOver(record))) {
+        waitsForText = (edit === 'held' || edit === 'held-changed') && hasUnsavedNoteText(id)
+        if (edit === 'none' || ((edit === 'held' || edit === 'held-changed' || edit === 'replaced') && !saveRunsOver(record) && !waitsForText)) {
           if (isCurrentAccountEpoch(accountEpoch)) {
             for (let typed: StoredNote | undefined = record; typed; typed = optimisticNoteRecords.get(typed)) queuedNoteRecords.delete(typed)
             if (edit !== 'none') showServerCopy(record, edit !== 'held-changed')
@@ -438,6 +449,9 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
   runningQueuedNoteWatches += 1
   const watch = {
     check: () => { void check() },
+    textChanged: () => {
+      if (waitsForText && !hasUnsavedNoteText(id)) void check()
+    },
     stop: () => {
       if (stopped) return
       stopped = true
@@ -449,6 +463,14 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
   }
   const stop = watch.stop
   queuedNoteWatches.set(id, watch)
+}
+
+/**
+ * Text of a note that this page has not saved changed (typing, the end of a save, held text
+ * released, an editor closed): a watch that waited for such text checks again once none is left.
+ */
+function unsavedNoteTextChanged(): void {
+  for (const watch of [...queuedNoteWatches.values()]) watch.textChanged()
 }
 
 /** How many watches of queued records are running (tests only). */
@@ -779,7 +801,10 @@ export function releaseHeldNoteDraft(id: string, only?: HeldNoteDraft): void {
   // The text a copy attempt was made for is saved or gone: a later refusal gets a new copy.
   noteCopyAttempts.delete(id)
   const released = heldNoteDrafts.delete(id)
-  if (released) syncUnloadGuard()
+  if (released) {
+    syncUnloadGuard()
+    unsavedNoteTextChanged()
+  }
   if (released || heldNoteRecords.has(id)) void storeHeldText(id)
 }
 
@@ -1276,12 +1301,14 @@ export function registerNoteEditor(id: string, editor: MountedNoteEditor): () =>
   return () => {
     if (mountedEditors.get(id) === entry) mountedEditors.delete(id)
     syncUnloadGuard()
+    unsavedNoteTextChanged()
   }
 }
 
-/** An open editor's typing or save state changed: the leave prompt follows it. */
+/** An open editor's typing or save state changed: the leave prompt and the watches of held edits follow it. */
 export function noteEditorStateChanged(): void {
   syncUnloadGuard()
+  unsavedNoteTextChanged()
 }
 
 /** The note's mounted editor in this account, if any. */
