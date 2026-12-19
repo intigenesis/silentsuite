@@ -2404,11 +2404,14 @@ describe('#744 the rendered note editor saves only through its captured base', (
       document.dispatchEvent(new harness.window.Event('visibilitychange'))
       await settle()
       expect(label()).toBe('')
+      // This tab's text is no longer what waits: the other tab's edit typed on it does. The page
+      // shows the server's copy, which is the row the edit was typed on, as a listing would.
+      expect([titleBox().value, bodyBox().value]).toEqual([BASE_TITLE, BASE_BODY])
       fireEvent.click(otherRow())
       await settle()
       fireEvent.click(queuedRow())
       await settle()
-      expect([titleBox().value, label()]).toEqual([QUEUED_TITLE, ''])
+      expect([titleBox().value, bodyBox().value, label()]).toEqual([BASE_TITLE, BASE_BODY, ''])
     })
 
     it('stops saying the edit waits when this tab is shown again and another tab held it', async () => {

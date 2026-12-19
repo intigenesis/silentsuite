@@ -338,21 +338,27 @@ let runningQueuedNoteWatches = 0
 /**
  * What the queue holds of the edit `record` shows: one replay will send with the record's text
  * ('waiting'), one replay will send with other text, as when another tab typed on it
- * ('replaced'), one it holds ('held'), none ('none': sent or discarded), or nothing known
- * ('unknown': no account, or the queue or the waiting record cannot be read).
+ * ('replaced'), one it holds after its sends failed ('held': the server kept the copy this page
+ * last had, as far as this page knows), one it holds for another reason ('held-changed': the
+ * note changed elsewhere, its notebook is gone, or the edit cannot be read or sent, so the
+ * server may have a newer copy), none ('none': sent or discarded), or nothing known ('unknown':
+ * no account, or the queue or the waiting record cannot be read).
  */
-async function queuedNoteEdit(id: string, record: StoredNote): Promise<'waiting' | 'replaced' | 'held' | 'none' | 'unknown'> {
+async function queuedNoteEdit(id: string, record: StoredNote): Promise<'waiting' | 'replaced' | 'held' | 'held-changed' | 'none' | 'unknown'> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint })
   if (!guard) return 'unknown'
   try {
-    const counts = queueCounts((await getAll(guard)).filter((entry) => entry.collectionType === 'notes' && entry.itemUid === id))
+    const entries = (await getAll(guard)).filter((entry) => entry.collectionType === 'notes' && entry.itemUid === id)
+    const counts = queueCounts(entries)
     if (counts.pendingQueueCount > 0) {
       const text = await waitingNoteCustodyText(id, record)
       // A record gone between the two reads, or one that cannot be opened, proves nothing.
       return text === 'same' ? 'waiting' : text === 'other' ? 'replaced' : 'unknown'
     }
-    return counts.heldQueueCount > 0 ? 'held' : 'none'
+    if (counts.heldQueueCount === 0) return 'none'
+    const held = entries.filter((entry) => queueCounts([entry]).heldQueueCount > 0)
+    return held.every((entry) => entry.held === 'retry-exhausted') ? 'held' : 'held-changed'
   } catch {
     return 'unknown'
   }
@@ -379,10 +385,12 @@ function saveRunsOver(record: StoredNote): boolean {
  * tab replaces it with other text, the record and the queued records it was typed over no longer
  * count, and the next listing replaces them. A held or replaced edit is not what the server has,
  * so the server's copy as this page last had it takes its place at once (showServerCopy): no
- * later listing may come. While a save of this page runs over the record, a held or replaced
- * edit changes nothing yet: that save either joins the queued edit and takes the watch over, or
- * its rollback shows the record again and asks the watch again. A queue that cannot be read
- * changes nothing.
+ * later listing may come. An edit held because the note changed elsewhere (or for another reason
+ * than failed sends) gets only a listed row: the row it was typed on is older than the server's,
+ * and the change the server has comes with the next listing. While a save of this page runs
+ * over the record, a held or replaced edit changes nothing yet: that save either joins the
+ * queued edit and takes the watch over, or its rollback shows the record again and asks the
+ * watch again. A queue that cannot be read changes nothing.
  * Checks on each queue change in this tab, when the tab is shown again (another tab may have
  * changed the queue), and whenever a listing keeps the record. One watch per note: a newer
  * queued record replaces it.
@@ -407,10 +415,10 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
         if (!isCurrentAccountEpoch(accountEpoch) || !queuedNoteRecords.has(record)) return stop()
         const edit = await queuedNoteEdit(id, record)
         if (stopped) return
-        if (edit === 'none' || ((edit === 'held' || edit === 'replaced') && !saveRunsOver(record))) {
+        if (edit === 'none' || ((edit === 'held' || edit === 'held-changed' || edit === 'replaced') && !saveRunsOver(record))) {
           if (isCurrentAccountEpoch(accountEpoch)) {
             for (let typed: StoredNote | undefined = record; typed; typed = optimisticNoteRecords.get(typed)) queuedNoteRecords.delete(typed)
-            if (edit !== 'none') showServerCopy(record)
+            if (edit !== 'none') showServerCopy(record, edit !== 'held-changed')
           }
           return stop()
         }
@@ -451,11 +459,13 @@ export function _queuedNoteWatchCountForTests(): number {
 /**
  * Shows the server's copy as this page last had it in place of a record that no longer counts
  * as queued, while the store still shows that record: the listed row the record was kept over,
- * or, when no listing came, the row the first of its saves started from (what their rollbacks
- * restore). A listed row is not shown over a row of this page's own write that the server
- * accepted.
+ * or, when no listing came and `baseRow` is set, the row the first of its saves started from
+ * (what their rollbacks restore). Without `baseRow` (the server may have a newer copy than that
+ * row, as when the note changed elsewhere) only a listed row replaces the record, and the next
+ * listing replaces it otherwise. A listed row is not shown over a row of this page's own write
+ * that the server accepted.
  */
-function showServerCopy(record: StoredNote): void {
+function showServerCopy(record: StoredNote, baseRow: boolean): void {
   if (!androidDomainVisible('notes')) return
   const shown = useNoteStore.getState().notes.find((note) => note.id === record.id)
   if (shown !== record) return
@@ -465,7 +475,7 @@ function showServerCopy(record: StoredNote): void {
   if (listed && (readBeforeOwnWrite(listed, shown) || listedBeforeQueuedSave(listed, shown))) return
   // Not through the checks of a listed row: the first save's row has no known revision when its
   // base revision was unknown, and readBeforeOwnWrite refuses any such row over a record.
-  const row = listed ?? rowBeforeRunningSaves(record)
+  const row = listed ?? (baseRow ? rowBeforeRunningSaves(record) : record)
   if (row === record) return
   useNoteStore.setState((state) => ({ notes: state.notes.map((note) => (note === record ? row : note)) }))
 }
