@@ -1744,7 +1744,8 @@ describe('NotesPage', () => {
       useSidebarStore.setState({ isExpanded: false })
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
-      const rowOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.flex-wrap')!
+      // The row is the parent of the picker group (.basis-56); the group also gets flex-wrap, so closest('.flex-wrap') is not the row.
+      const rowOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.basis-56')!.parentElement!
       expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
       expect(rowOf()).toHaveClass('max-md:flex-nowrap')
       // Move is shown once another notebook is chosen.
