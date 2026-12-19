@@ -355,10 +355,11 @@ async function queuedNoteEdit(id: string): Promise<'waiting' | 'held' | 'none' |
  * A queued record counts as queued only while the queue holds an edit of the note that replay
  * will send. Once replay sends or holds it, or it is discarded, the record and the queued records
  * it was typed over no longer count, and the next listing replaces them. A held edit did not
- * reach the server, so the listed row the record was kept over takes its place at once, as that
- * listing would have done. A queue that cannot be read changes nothing. Checks on each queue
- * change in this tab, when the tab is shown again (another tab may have changed the queue), and
- * whenever a listing keeps the record. One watch per note: a newer queued record replaces it.
+ * reach the server, so the server's copy as this page last had it takes its place at once
+ * (showServerCopy): no later listing may come. A queue that cannot be read changes nothing.
+ * Checks on each queue change in this tab, when the tab is shown again (another tab may have
+ * changed the queue), and whenever a listing keeps the record. One watch per note: a newer
+ * queued record replaces it.
  */
 function watchQueuedRecord(id: string, record: StoredNote): void {
   queuedNoteWatches.get(id)?.stop()
@@ -383,7 +384,7 @@ function watchQueuedRecord(id: string, record: StoredNote): void {
         if (edit === 'held' || edit === 'none') {
           if (isCurrentAccountEpoch(accountEpoch)) {
             for (let typed: StoredNote | undefined = record; typed; typed = optimisticNoteRecords.get(typed)) queuedNoteRecords.delete(typed)
-            if (edit === 'held') applyDeferredListing(record)
+            if (edit === 'held') showServerCopy(record)
           }
           return stop()
         }
@@ -422,17 +423,25 @@ export function _queuedNoteWatchCountForTests(): number {
 }
 
 /**
- * Shows the listed row a record that no longer counts as queued was kept over, while the store
- * still shows that record. Not over a row of this page's own write that the server accepted.
+ * Shows the server's copy as this page last had it in place of a record that no longer counts
+ * as queued, while the store still shows that record: the listed row the record was kept over,
+ * or, when no listing came, the row the first of its saves started from (what their rollbacks
+ * restore). A listed row is not shown over a row of this page's own write that the server
+ * accepted.
  */
-function applyDeferredListing(record: StoredNote): void {
+function showServerCopy(record: StoredNote): void {
+  if (!androidDomainVisible('notes')) return
+  const shown = useNoteStore.getState().notes.find((note) => note.id === record.id)
+  if (shown !== record) return
   // The listing may have been kept over a record this one was typed over.
   let listed: StoredNote | undefined
   for (let typed: StoredNote | undefined = record; typed && !listed; typed = optimisticNoteRecords.get(typed)) listed = deferredListings.get(typed)
-  if (!listed || !androidDomainVisible('notes')) return
-  const shown = useNoteStore.getState().notes.find((note) => note.id === record.id)
-  if (shown !== record || readBeforeOwnWrite(listed, shown) || listedBeforeQueuedSave(listed, shown)) return
-  useNoteStore.setState((state) => ({ notes: state.notes.map((note) => (note === record ? listed : note)) }))
+  if (listed && (readBeforeOwnWrite(listed, shown) || listedBeforeQueuedSave(listed, shown))) return
+  // Not through the checks of a listed row: the first save's row has no known revision when its
+  // base revision was unknown, and readBeforeOwnWrite refuses any such row over a record.
+  const row = listed ?? rowBeforeRunningSaves(record)
+  if (row === record) return
+  useNoteStore.setState((state) => ({ notes: state.notes.map((note) => (note === record ? row : note)) }))
 }
 
 /**

@@ -298,6 +298,24 @@ describe('a note save that fails while the browser stays online', () => {
     return () => { EtebaseRequest.default = transport }
   }
 
+  /** The server answers again, but every write of a note gets a server error. Returns the function that lets writes through. */
+  function writesGetServerErrors() {
+    const transport = EtebaseRequest.default
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const method = String(options?.method ?? 'get').toLowerCase()
+      const path = new URL(url).pathname.split('/').filter(Boolean).join('/')
+      if (method === 'post' && path.endsWith('item/transaction')) return respond(500, { detail: 'Server error' })
+      return transport(url, options)
+    }
+    return () => { EtebaseRequest.default = transport }
+  }
+
+  /** The banner's button `name` on the notice of a held edit that says `text`. */
+  function noticeButton(text: string, name: 'Retry' | 'Discard') {
+    const notice = ui().getByText(text).closest('div')!.parentElement!
+    return within(notice).getByRole('button', { name })
+  }
+
   /** As the sync provider does after a successful poll. */
   async function successfulPoll() {
     let replayed = 0
@@ -443,13 +461,7 @@ describe('a note save that fails while the browser stays online', () => {
 
     // The server answers again, but every write gets a server error.
     server.offline = false
-    const transport = EtebaseRequest.default
-    EtebaseRequest.default = async (url: string, options: any) => {
-      const method = String(options?.method ?? 'get').toLowerCase()
-      const path = new URL(url).pathname.split('/').filter(Boolean).join('/')
-      if (method === 'post' && path.endsWith('item/transaction')) return respond(500, { detail: 'Server error' })
-      return transport(url, options)
-    }
+    const letWritesThrough = writesGetServerErrors()
     await syncNotes(collection)
     expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
 
@@ -459,19 +471,49 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
     // The held edit is no longer shown as if it waited: the page shows the server's copy, as the listing said.
     expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
-    const notice = ui().getByText(RETRIES_TEXT).closest('div')!.parentElement!
 
-    fireEvent.click(within(notice).getByRole('button', { name: 'Discard' }))
+    fireEvent.click(noticeButton(RETRIES_TEXT, 'Discard'))
     await settle()
     expect(await queuedEntries()).toEqual([])
 
     // The next edit is typed on the server's copy and saves.
-    EtebaseRequest.default = transport
+    letWritesThrough()
     fireEvent.change(bodyBox(), { target: { value: AFTER_BODY } })
     hideTab()
     await settle()
     expect(await serverText(account, collection, item.uid)).toBe(AFTER_BODY)
     expect(shown()).toEqual({ title: BASE_TITLE, body: AFTER_BODY, label: 'Saved' })
+  })
+
+  it.each([true, false])('shows the row the edit was typed on once failed sends hold it while no listing came, and after Discard the next edit saves (base revision known: %s)', async (revisionKnown) => {
+    const { account, collection, item } = await openSavedNote({ withBanner: true, revisionKnown })
+    await saveFailsOnline(item, { body: TYPED_BODY })
+
+    // The server answers again and every write gets a server error. No sync lists the note:
+    // a poll that finds no change lists nothing.
+    server.offline = false
+    const letWritesThrough = writesGetServerErrors()
+    // The three sends each get a server error, so the queue holds the edit.
+    for (let n = 0; n < 4; n++) expect(await successfulPoll()).toBe(0)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held retry-exhausted`])
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    // The held edit is no longer shown as if it waited: the page shows the server's copy it was typed on.
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+    expect(storedNote(item.uid)).toMatchObject({ content: BASE_BODY, revision: revisionKnown ? item.etag : null })
+
+    fireEvent.click(noticeButton(RETRIES_TEXT, 'Discard'))
+    await settle()
+    expect(await queuedEntries()).toEqual([])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: BASE_BODY, label: '' })
+
+    // The next edit is typed on the server's copy and saves; it is not refused as typed on other text.
+    letWritesThrough()
+    fireEvent.change(bodyBox(), { target: { value: AFTER_BODY } })
+    hideTab()
+    await settle()
+    expect(await serverText(account, collection, item.uid)).toBe(AFTER_BODY)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: AFTER_BODY, label: 'Saved' })
+    expect(await queuedEntries()).toEqual([])
   })
 
   it('takes the server copy at the next listing once the tab is shown again after another tab discarded the edit', async () => {
