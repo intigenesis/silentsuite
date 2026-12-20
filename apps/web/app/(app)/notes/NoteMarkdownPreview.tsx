@@ -1,6 +1,6 @@
 'use client'
 
-import { Component, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { useTranslations } from 'next-intl'
 import { createProbeClient, type ProbeClient, type ProbeVerdict, type ProbeWorker, type ProbeWorkerFactory } from './note-markdown-probe-client'
@@ -34,8 +34,57 @@ function taskListRole(className: string | undefined): 'list' | undefined {
   return className?.split(' ').includes('contains-task-list') ? 'list' : undefined
 }
 
-const TABLE_SCROLL_CLASS =
-  'mb-2 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]'
+// The focus outline of a box that scrolls sideways. It is drawn inside the box,
+// because the global one sits outside it and an ancestor's scroll area can clip that.
+const SCROLL_FOCUS_CLASS =
+  'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]'
+
+const TABLE_SCROLL_CLASS = `mb-2 max-w-full overflow-x-auto ${SCROLL_FOCUS_CLASS}`
+
+// The page styles a code block (`[&_pre]` in page.tsx: margin, overflow-x-auto,
+// padding, background). This adds only the outline for the keyboard.
+const CODE_SCROLL_CLASS = SCROLL_FOCUS_CLASS
+
+// A fenced or indented code block keeps its lines and scrolls sideways. The block
+// itself is the scroll box (the page gives it overflow-x-auto), so it is the box that
+// takes focus: in Safari a scroll box with nothing focusable inside cannot be scrolled
+// with the keyboard otherwise. It is a Tab stop, named by one fixed string, only while
+// its lines are wider than the box (scrollWidth over clientWidth); a block that fits
+// has nothing to scroll and is skipped, as Chromium and Firefox skip it unaided. The
+// width is read after every render and whenever the box is resized. A block that has
+// focus when it stops overflowing keeps its Tab stop until it loses focus, so focus
+// never drops to the page.
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const t = useTranslations('Notes')
+  const block = useRef<HTMLPreElement>(null)
+  const [overflows, setOverflows] = useState(false)
+  const [focused, setFocused] = useState(false)
+  useLayoutEffect(() => {
+    const element = block.current
+    if (element) setOverflows(element.scrollWidth > element.clientWidth)
+  })
+  useEffect(() => {
+    const element = block.current
+    if (!element || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(() => setOverflows(element.scrollWidth > element.clientWidth))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const scrolls = overflows || focused
+  return (
+    <pre
+      ref={block}
+      role={scrolls ? 'region' : undefined}
+      aria-label={scrolls ? t('codeScroll') : undefined}
+      tabIndex={scrolls ? 0 : undefined}
+      className={scrolls ? CODE_SCROLL_CLASS : undefined}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+    >
+      {children}
+    </pre>
+  )
+}
 
 const FORMAT_ANYWAY_CLASS =
   'touch-target rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]'
@@ -190,6 +239,7 @@ export function NoteMarkdownPreview({
           <table className="border-collapse">{children}</table>
         </div>
       ),
+      pre: ({ node: _node, children }) => <CodeBlock>{children}</CodeBlock>,
       th: ({ style, children }) => (
         <th scope="col" className={cellClass(style, true)}>
           {children}

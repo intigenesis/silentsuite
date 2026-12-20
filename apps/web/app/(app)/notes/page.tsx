@@ -1166,7 +1166,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
         <div className={PREVIEW_CLASS} data-testid="note-preview" translate="no" role="region" aria-label={t('preview')}>
           {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
               scrolling box stays full width. Tables and code blocks scroll inside this column. */}
-          <div className="md:max-w-[36em]">
+          <div className="md:max-w-[36em] break-words">
             <NoteMarkdownPreview content={content} />
           </div>
         </div>

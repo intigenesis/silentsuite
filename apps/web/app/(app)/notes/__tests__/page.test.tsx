@@ -424,6 +424,24 @@ describe('NotesPage', () => {
       expect(smallFields()).toEqual([expect.stringMatching(/^Notebook/)])
     })
 
+    it('lets a word longer than the preview column break at its edge', async () => {
+      loaded([note('note-1', { title: 'Long word', content: 'a'.repeat(120) })], [NOTEBOOK, WORK])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Long word/ }))
+      await noteBody()
+      fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+      // overflow-wrap is inherited, so one class on the column covers every block that may wrap:
+      // headings, paragraphs, lists, quotes, links and the text of a raw HTML block, as the editor's
+      // lines do. A code block has white-space: pre, which has no break points, and a table scrolls
+      // in its own box, so both keep their lines. jsdom lays nothing out, so this pins only the
+      // column's class; the wrapping itself was measured in a browser (Chromium, Firefox, WebKit).
+      const preview = await screen.findByTestId('note-preview')
+      const column = preview.firstElementChild as HTMLElement
+      expect(column).toHaveClass('md:max-w-[36em]', 'break-words')
+      expect(column).toContainElement(await screen.findByTestId('markdown-preview'))
+    })
+
     it('shows the same body size in the preview and in the closing view on a phone', async () => {
       loaded([note('note-1', { title: 'Packing list', content: 'tent' })], [NOTEBOOK, WORK])
       renderWithIntl(<NotesPage />)

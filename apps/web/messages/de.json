@@ -235,6 +235,7 @@
     "taskChecked": "Abgehakt",
     "taskNotChecked": "Nicht abgehakt",
     "tableScroll": "Tabelle, seitlich scrollbar",
+    "codeScroll": "Code, seitlich scrollbar",
     "plainTextNotice": "Als reiner Text angezeigt: Diese Notiz ist zu komplex zum Formatieren.",
     "formatAnyway": "Trotzdem formatieren",
     "formatAnywayHint": "Dieser Tab reagiert möglicherweise nicht mehr, während die Notiz formatiert wird.",

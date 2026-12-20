@@ -235,6 +235,7 @@
     "taskChecked": "Checked",
     "taskNotChecked": "Not checked",
     "tableScroll": "Table, scrolls sideways",
+    "codeScroll": "Code, scrolls sideways",
     "plainTextNotice": "Shown as plain text: this note is too complex to format.",
     "formatAnyway": "Format anyway",
     "formatAnywayHint": "This tab may stop responding while the note is formatted.",

@@ -235,6 +235,7 @@
     "taskChecked": "Selezionata",
     "taskNotChecked": "Non selezionata",
     "tableScroll": "Tabella, scorre in orizzontale",
+    "codeScroll": "Codice, scorre in orizzontale",
     "plainTextNotice": "Mostrata come testo semplice: questa nota \u00e8 troppo complessa da formattare.",
     "formatAnyway": "Formatta comunque",
     "formatAnywayHint": "Questa scheda potrebbe non rispondere mentre la nota viene formattata.",
