@@ -89,6 +89,17 @@
       "sha256": "38b1291661c304141708a41623bef046ef810afde0efd6c7207f53d5911c7a5b",
       "contentSecurityPolicy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-8R2OruAU0dzq3+qPHHU0vyG2N9jKl2+Jhcyjrmj8FGY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: https://server.silentsuite.io wss://server.silentsuite.io https://api.silentsuite.io; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
     },
+    "/sync-probe.js": {
+      "asset": "files/0cf6c42d96d1a8b6d1a347dd29f266ded0b42e62f06e6b59580ca68b4c82f1f7.js",
+      "contentType": "text/javascript",
+      "sha256": "0cf6c42d96d1a8b6d1a347dd29f266ded0b42e62f06e6b59580ca68b4c82f1f7"
+    },
+    "/sync-probe/": {
+      "asset": "files/e5c451c2625adc902d951e957f050baf811190266ab6c8fe89561d36051db507.html",
+      "contentType": "text/html",
+      "sha256": "e5c451c2625adc902d951e957f050baf811190266ab6c8fe89561d36051db507",
+      "contentSecurityPolicy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-8R2OruAU0dzq3+qPHHU0vyG2N9jKl2+Jhcyjrmj8FGY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: https://server.silentsuite.io wss://server.silentsuite.io https://api.silentsuite.io; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    },
     "/tasks/": {
       "asset": "files/386b56e7e4afda1a0e50d725cb35b905ea012416b1a351f5b22662431a5eb579.html",
       "contentType": "text/html",

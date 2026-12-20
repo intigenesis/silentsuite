@@ -28,8 +28,16 @@ class DeviceSignOutCoordinatorTest {
         var markerWritable = true
         var departs = true
         var sessionsEnded = true
+        var departing: io.silentsuite.sync.DepartingSession.Outcome? = null
+        var now: io.silentsuite.sync.DepartingSession.Outcome? = null
+        var onDeparting: () -> Unit = {}
+        val announced = mutableListOf<Boolean>()
+        override fun departingOutcome(main: ExactAccountIdentity) = departing.also { log += "departing"; onDeparting() }
+        override fun departingOutcomeNow(main: ExactAccountIdentity) = now
+        override fun announceLateOutcome(main: ExactAccountIdentity) { announced += true }
         override fun snapshot() = CurrentAccountSignOutSnapshot(main, listOf("child" to "ab"), listOf(main))
-        override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = false.also { log += "webGate" }
+        var webGate = false
+        override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = webGate.also { log += "webGate" }
         override fun cancelSync(identity: Pair<String, String>) { log += "cancel" }
         override fun removeMain(main: ExactAccountIdentity, callback: (Boolean) -> Unit) {
             log += "remove"
@@ -61,12 +69,95 @@ class DeviceSignOutCoordinatorTest {
 
     private fun coordinator(fake: Fake) = CurrentAccountSignOutCoordinator(fake, device = fake)
 
+    /** Records whether the departing outcome is awaited inside an off-main step. */
+    private class StepOffMain : CurrentAccountSignOutCoordinator.OffMain {
+        var inside = false
+        override fun <T> run(work: () -> T, then: (T) -> Unit) {
+            inside = true
+            val result = try { work() } finally { inside = false }
+            then(result)
+        }
+        override fun onMain(block: () -> Unit) = block()
+    }
+
+    @Test fun aRetriedServerSignOutIsReportedAndOtherUnconfirmedSessionsTakePrecedence() {
+        val retrying = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+        val unverified = io.silentsuite.sync.DepartingSession.Outcome.UNVERIFIED
+        val ended = io.silentsuite.sync.DepartingSession.Outcome.ENDED
+        // (departing, web ended) -> (sessionsUnverified, serverSignOutRetries)
+        for ((input, expected) in listOf(
+            (retrying to true) to (false to true),
+            (retrying to false) to (true to true),
+            (unverified to true) to (true to false),
+            (ended to true) to (false to false),
+            (null to true) to (false to false),
+        )) {
+            val fake = Fake().apply { departing = input.first; sessionsEnded = input.second }
+            val c = coordinator(fake)
+            c.confirmDevice(main, nothing, emptySet())
+            c.begin()
+            assertEquals("$input", CurrentAccountSignOutState.Complete(null, expected.first, expected.second), c.state)
+        }
+    }
+
+    @Test fun theWebHomePathWaitsInsideItsSessionStepAndNeverAnnouncesLate() {
+        val off = StepOffMain()
+        val seen = mutableListOf<Boolean>()
+        val fake = Fake().apply { departing = io.silentsuite.sync.DepartingSession.Outcome.RETRYING; onDeparting = { seen += off.inside } }
+        val c = CurrentAccountSignOutCoordinator(fake, off, device = fake)
+        c.confirmDevice(main, nothing, emptySet())
+        c.begin()
+        assertEquals(listOf(true), seen)
+        assertTrue(fake.announced.isEmpty())
+        assertEquals(CurrentAccountSignOutState.Complete(null, false, true), c.state)
+    }
+
+    @Test fun theDrawerPathNeverWaitsAndAnnouncesOnlyAnOutcomeUnknownAtCompletion() {
+        val retrying = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+        // Known at completion: the completion carries it, nothing is announced later.
+        // The drawer path asks the web calendar gate first; these accounts have no web profile to keep.
+        val known = Fake().apply { webGate = true; now = retrying; onDeparting = { error("never waits") } }
+        CurrentAccountSignOutCoordinator(known, StepOffMain()).also { it.begin() }.let {
+            assertEquals(CurrentAccountSignOutState.Complete(null, false, true), it.state)
+        }
+        assertTrue(known.announced.isEmpty())
+        // Unknown at completion: completes at once, and the late answer is announced once, off this screen.
+        val unknown = Fake().apply { webGate = true; now = null; onDeparting = { error("never waits") } }
+        CurrentAccountSignOutCoordinator(unknown, StepOffMain()).also { it.begin() }.let {
+            assertEquals(CurrentAccountSignOutState.Complete(null, false, false), it.state)
+        }
+        assertEquals(1, unknown.announced.size)
+    }
+
+    @Test fun aLateOutcomeShowsItsNoticeOnceUnlessEndedAndNeverBlocksTheCaller() {
+        val session = io.silentsuite.sync.DepartingSession
+        val retrying = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+        val unverified = io.silentsuite.sync.DepartingSession.Outcome.UNVERIFIED
+        val ended = io.silentsuite.sync.DepartingSession.Outcome.ENDED
+        for ((answer, notices) in listOf(retrying to listOf(retrying), unverified to listOf(unverified), ended to emptyList())) {
+            val identity = ExactAccountIdentity("io.silentsuite", "late@example.com", "gen-$answer")
+            val attempt = java.util.concurrent.FutureTask { answer }
+            session.pendingForTest(identity, attempt, recorded = answer == retrying)
+            assertEquals("unknown while in flight", null, session.peekOutcome(identity))
+            val shown = java.util.Collections.synchronizedList(mutableListOf<io.silentsuite.sync.DepartingSession.Outcome>())
+            val posted = java.util.concurrent.CountDownLatch(1)
+            val started = System.nanoTime()
+            session.announceLate(identity, { block -> block(); posted.countDown() }) { shown += it }
+            assertTrue("returns at once", System.nanoTime() - started < 1_000_000_000L)
+            attempt.run()
+            posted.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            Thread.sleep(50)
+            assertEquals("$answer", notices, shown.toList())
+            assertEquals("announced once", null, session.awaitOutcome(identity))
+        }
+    }
+
     @Test fun confirmedSignOutRunsTheStepsInOrder() {
         val fake = Fake()
         val c = coordinator(fake)
         c.confirmDevice(main, nothing, emptySet())
         c.begin()
-        assertEquals(listOf("marker", "cancel", "cancel", "keys", "markerNotes", "notesClear", "remove", "sessions",
+        assertEquals(listOf("marker", "cancel", "cancel", "keys", "markerNotes", "notesClear", "remove", "departing", "sessions",
             "profile", "reminders", "cache", "status", "active", "children", "markerDelete"), fake.log)
         assertEquals(CurrentAccountSignOutState.Complete(null, sessionsUnverified = false), c.state)
     }

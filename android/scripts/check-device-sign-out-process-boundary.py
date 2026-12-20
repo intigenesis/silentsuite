@@ -22,6 +22,11 @@ EXPECTED_STEPS = (
     ("step09", "killAfterProfileDeleteBeforeCleanup"),
     ("step10", "nextStartFinishesCleanupWithoutWipingAgain"),
     ("step11", "laterColdStartSeesProfileGoneAndDropsTheRecord"),
+    ("step12", "normalStartKeepsNoServerSignOutRetry"),
+    ("step13", "explicitRemovalAgainstAClosedPortStoresTheRetry"),
+    ("step14", "retryRecordsWrittenThenKilled"),
+    ("step15", "nextStartSendsOnlyTheRemovedGenerationsCredential"),
+    ("step16", "refusedRemovalAndA401LeaveNoRetry"),
 )
 INVENTORY = "inventory.json"
 

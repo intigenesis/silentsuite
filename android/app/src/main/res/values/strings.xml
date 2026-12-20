@@ -134,6 +134,7 @@
     <string name="account_sign_out_cleanup_failed">The account was signed out, but local cleanup didn’t finish.</string>
     <string name="device_sign_out_unknown">Some changes may not be synced yet. Signing out removes them from this device.</string>
     <string name="device_sign_out_sessions_unverified">Signed out on this device. Server sessions end when they expire.</string>
+    <string name="server_sign_out_retries">Server sign-out will retry.</string>
     <string name="account_tasks_not_showing">Task app needed. Android does not include a built-in task provider. Install Tasks.org or OpenTasks to create and sync tasks.</string>
     <string name="dashboard_encrypted_sync">End-to-end encrypted sync for this account</string>
     <string name="dashboard_services_title">Sync services</string>

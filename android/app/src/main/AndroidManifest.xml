@@ -437,6 +437,8 @@
             android:permission="android.permission.BIND_REMOTEVIEWS" />
         <service android:name=".widgets.WidgetRefreshService" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".ServerSignOutRetryService" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".widgets.WidgetRefreshReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.TIME_SET" />

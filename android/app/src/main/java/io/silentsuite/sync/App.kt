@@ -70,6 +70,7 @@ class App : Application() {
         postLoginBootstrapSucceeded = io.silentsuite.sync.ui.setup.PostLoginStartupChecks.runAtLaunch(this)
         WebCalendar.start(this)
         DepartingSession.start(this)
+        ServerSignOutRetry.start(this)
         io.silentsuite.sync.ui.webapp.DeviceSignOut.finishIfRowGone(this)
         io.silentsuite.sync.ui.webapp.ReminderDelivery.rebuild(this)
 

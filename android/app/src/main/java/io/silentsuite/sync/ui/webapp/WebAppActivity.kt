@@ -152,6 +152,7 @@ class WebAppActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        EngineHost.webActivityCreated()
 
         val calendar = WebCalendar.get()
         val name = intent.getStringExtra(EXTRA_ACCOUNT)
@@ -265,6 +266,7 @@ class WebAppActivity : BaseActivity() {
     override fun onDestroy() {
         if (listeningForAccounts) AccountManager.get(this).removeOnAccountsUpdatedListener(accountsListener)
         destroyWebView()
+        EngineHost.webActivityDestroyed()
         super.onDestroy()
     }
 
@@ -272,7 +274,7 @@ class WebAppActivity : BaseActivity() {
     private fun showWebView(bundle: WebAppBundle, row: ExactAccountIdentity, profile: String, savedInstanceState: Bundle?) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
             return unsupportedWebView(row)
-        val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, bundle.paths)
+        val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, EngineHost.visiblePaths(bundle))
         val view = try {
             if (BuildConfig.DEBUG && webViewCreationFailsForTesting) throw AndroidRuntimeException("test")
             WebView(this)

@@ -25,7 +25,6 @@ import at.bitfire.ical4android.TaskProvider
 import io.silentsuite.sync.App
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
-import io.silentsuite.sync.DepartingSession
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.HttpClient
@@ -119,6 +118,7 @@ internal object DeviceSignOut {
     @Synchronized
     fun deleteMarker(context: Context, row: ExactAccountIdentity) {
         if (readMarker(context)?.row == row) markerFile(context).delete()
+        EngineHost.forget(context)
     }
 
     // Phone copies
@@ -250,9 +250,12 @@ internal object DeviceSignOut {
 
     // Sessions (D4)
 
-    /** True when every session that existed was confirmed ended (2xx or 401). Runs off the main thread. */
+    /**
+     * True when the web token and billing session, where they existed, were confirmed ended (2xx or 401). The main
+     * row's session is awaited by the sign-out coordinator. Runs off the main thread.
+     */
     fun endSessions(context: Context, row: ExactAccountIdentity, review: Review?, server: String?, cookies: String?): Boolean {
-        var ended = DepartingSession.awaitOutcome(row) != DepartingSession.Outcome.UNVERIFIED
+        var ended = true
         val base = (server ?: Constants.etebaseServiceUrl).trimEnd('/')
         review?.webToken?.let { token ->
             ended = post(Request.Builder().url("$base/api/v1/authentication/logout/")

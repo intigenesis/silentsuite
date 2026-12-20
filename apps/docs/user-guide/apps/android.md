@@ -288,7 +288,7 @@ With the default settings, an edit you save on mobile data waits for Wi-Fi unles
 
 ## Sign Out
 
-Android sign-out stops sync and removes the selected account from this device. It also ends the session on the server when the server can be reached.
+Android sign-out stops sync and removes the selected account from this device. It also tries to end the session on the server. If the server does not confirm it, the app usually retries about hourly. It deletes the key once the server confirms, or after 7 days.
 
 Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
 

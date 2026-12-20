@@ -176,6 +176,12 @@ run_device_step step08 nextStartKeepsTheRowAndTheNotesClearingMarker
 run_device_step step09 killAfterProfileDeleteBeforeCleanup
 run_device_step step10 nextStartFinishesCleanupWithoutWipingAgain
 run_device_step step11 laterColdStartSeesProfileGoneAndDropsTheRecord
+# A server sign-out retry: none on a normal start, and a stored one survives a killed process.
+run_device_step step12 normalStartKeepsNoServerSignOutRetry
+run_device_step step13 explicitRemovalAgainstAClosedPortStoresTheRetry
+run_device_step step14 retryRecordsWrittenThenKilled
+run_device_step step15 nextStartSendsOnlyTheRemovedGenerationsCredential
+run_device_step step16 refusedRemovalAndA401LeaveNoRetry
 
 # The profile writer leaves an unanswered choice and a separate confirmed deletion.
 # The following processes run the real Application startup sweeper.

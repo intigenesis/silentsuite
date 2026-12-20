@@ -1070,6 +1070,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             if (state.sessionsUnverified)
                 android.widget.Toast.makeText(applicationContext, R.string.device_sign_out_sessions_unverified,
                     android.widget.Toast.LENGTH_LONG).show()
+            else if (state.serverSignOutRetries)
+                android.widget.Toast.makeText(applicationContext, R.string.server_sign_out_retries,
+                    android.widget.Toast.LENGTH_LONG).show()
             val replacement = state.replacement
             val intent = if (replacement == null) Intent(this, LoginActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -24,6 +24,7 @@ import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,21 +32,26 @@ import java.util.concurrent.TimeUnit
  *
  * The credential is read in memory only, while the exact generation (creation ID) is still checked, and is
  * used only after the removal is confirmed: a row that stays keeps a working session, and a same-name row added
- * later is never read. Nothing is written to disk, so a process that dies between removal and revocation leaves
- * the server session active until it expires.
+ * later is never read. When a logout credential is readable, it is also stored for [ServerSignOutRetry] before the
+ * removal, so a sign-out the server did not confirm (or a process that dies after the removal) is retried; the
+ * stored record is dropped again when the exact generation is confirmed present.
  */
 object DepartingSession {
-    enum class Outcome { ENDED, UNVERIFIED }
+    enum class Outcome { ENDED, RETRYING, UNVERIFIED }
 
     private class Captured(
         val identity: ExactAccountIdentity, val session: String, val server: String,
-        val logout: Request?, val until: Long,
-    )
+        val logout: Request?, val until: Long, val api: String?, val authorization: String?,
+    ) {
+        @Volatile var recorded = false
+    }
+
+    private class Pending(val future: Future<Outcome>, val recorded: Boolean)
 
     private lateinit var app: Context
     private val executor = Executors.newCachedThreadPool()
     private val observed = ConcurrentHashMap<ExactAccountIdentity, Captured>()
-    private val outcomes = ConcurrentHashMap<ExactAccountIdentity, Future<Outcome>>()
+    private val outcomes = ConcurrentHashMap<ExactAccountIdentity, Pending>()
 
     /** SDK fallback for saved sessions with no readable logout authorization. */
     @VisibleForTesting
@@ -68,15 +74,32 @@ object DepartingSession {
         val logout = if (api != null && authorization != null) SessionRenewal.logoutRequest(api, authorization) else null
         check(manager.getUserData(row, AccountSettings.KEY_CREATION_ID) == creationId)
         val captured = Captured(ExactAccountIdentity(row.type, row.name, creationId), session,
-            server ?: Constants.etebaseServiceUrl, logout, SystemClock.elapsedRealtime() + OBSERVE_MS)
+            server ?: Constants.etebaseServiceUrl, logout, SystemClock.elapsedRealtime() + OBSERVE_MS,
+            api?.toString(), authorization)
         SessionRenewal.markSignOutPending(row.name, creationId)
         return captured
     }
 
-    private fun absent(manager: AccountManager, identity: ExactAccountIdentity): Boolean =
-        manager.getAccountsByType(identity.type).none {
-            it.name == identity.name && manager.getUserData(it, AccountSettings.KEY_CREATION_ID) == identity.creationId
+    // Three states: only a confirmed presence drops a stored retry, and a failed lookup keeps it.
+    private fun presence(manager: AccountManager, identity: ExactAccountIdentity) = ServerSignOutRetry.presence(manager, identity)
+
+    /** Stores the retry before the removal; a failure never refuses the removal. */
+    private fun rememberRetry(captured: Captured) {
+        val api = captured.api ?: return
+        val authorization = captured.authorization ?: return
+        if (captured.logout == null || !::app.isInitialized) return
+        captured.recorded = ServerSignOutRetry.remember(app, captured.identity, api, authorization)
+    }
+
+    /** The removal sent nothing: a confirmed present row drops the retry; otherwise the job decides later. */
+    private fun settleUnsent(manager: AccountManager, captured: Captured, removed: Boolean) {
+        if (!captured.recorded) return
+        if (presence(manager, captured.identity) == ServerSignOutRecords.Presence.PRESENT) {
+            runCatching { ServerSignOutRetry.forget(app, captured.identity) }
+        } else if (removed) {
+            outcomes[captured.identity] = Pending(FutureTask { Outcome.RETRYING }.also { it.run() }, true)
         }
+    }
 
     /**
      * Explicit removal (no authenticator): reads the session on this thread right before the removal and revokes
@@ -92,6 +115,9 @@ object DepartingSession {
     fun removeExplicitly(manager: AccountManager, account: Account, expectedCreationId: String?): Boolean {
         synchronized(SessionRenewal.pairLock(account.name)) {
             val captured = runCatching { capture(manager, account, expectedCreationId) }.getOrElse { return false }
+            captured?.let(::rememberRetry)
+            var removed = false
+            var sent = false
             try {
                 if (runCatching { afterCapture() }.isFailure) return false
                 if (expectedCreationId != null) {
@@ -99,20 +125,30 @@ object DepartingSession {
                         .getOrElse { return false }
                     if (!live.isNullOrBlank() && live != expectedCreationId) return false
                 }
-                val removed = manager.removeAccountExplicitly(account)
-                if (removed && captured != null && runCatching { absent(manager, captured.identity) }.getOrDefault(false)) {
+                removed = manager.removeAccountExplicitly(account)
+                if (removed && captured != null &&
+                    presence(manager, captured.identity) == ServerSignOutRecords.Presence.ABSENT) {
                     // A concurrent Settings allowance for this row must not send a second logout.
                     observed.remove(captured.identity)
                     revoke(captured)
+                    sent = true
                 }
                 return removed
             } finally {
-                captured?.identity?.let {
-                    if (!observed.containsKey(it)) SessionRenewal.signOutAbandoned(it.name, it.creationId)
+                captured?.let { c ->
+                    // A concurrent allowance owns the same record (keyed by the exact generation) and settles it.
+                    if (!observed.containsKey(c.identity)) {
+                        SessionRenewal.signOutAbandoned(c.identity.name, c.identity.creationId)
+                        if (!sent) runCatching { settleUnsent(manager, c, removed) }
+                    }
                 }
             }
         }
     }
+
+    /** Replaces the immediate logout request's transport; the boundary test answers 401 with it. */
+    @VisibleForTesting
+    internal var sender: ((Request) -> Boolean)? = null
 
     /** Runs right after the session read of [removeExplicitly]; tests replace the row or fail the read here. */
     @VisibleForTesting
@@ -129,6 +165,7 @@ object DepartingSession {
         synchronized(SessionRenewal.pairLock(account.name)) {
             val captured = runCatching { capture(manager, account, null) }.getOrNull() ?: return
             observed[captured.identity] = captured
+            rememberRetry(captured)
         }
         // An abandoned allowance may never produce an account update.
         Handler(Looper.getMainLooper()).postDelayed({ settleObserved(manager) }, OBSERVE_MS)
@@ -147,34 +184,66 @@ object DepartingSession {
         for ((identity, captured) in observed) {
             synchronized(SessionRenewal.pairLock(identity.name)) {
                 if (observed[identity] !== captured) return@synchronized
-                val gone = runCatching { absent(manager, identity) }.getOrDefault(false)
+                val gone = presence(manager, identity) == ServerSignOutRecords.Presence.ABSENT
                 if (gone || now >= captured.until) {
                     observed.remove(identity)
                     SessionRenewal.signOutAbandoned(identity.name, identity.creationId)
-                    if (gone) revoke(captured)
+                    if (gone) revoke(captured) else runCatching { settleUnsent(manager, captured, false) }
                 }
             }
         }
     }
 
     private fun revoke(captured: Captured) {
-        outcomes[captured.identity] = executor.submit<Outcome> {
-            runCatching {
-                val request = captured.logout ?: return@runCatching revoker(captured.session, captured.server)
-                HttpClient.Builder(app, interactiveCertificates = false).build().use { http ->
-                    http.okHttpClient.newBuilder().callTimeout(REVOKE_WAIT_MS, TimeUnit.MILLISECONDS).build()
-                        .newCall(request).execute().use { response ->
-                            if (response.isSuccessful || response.code == 401) Outcome.ENDED else Outcome.UNVERIFIED
-                        }
-                }
-            }.getOrDefault(Outcome.UNVERIFIED)
+        val future = executor.submit<Outcome> {
+            // 2xx ends the session and 401 rejects the credential: both leave nothing to send.
+            val ended = runCatching {
+                val request = captured.logout
+                if (request == null) revoker(captured.session, captured.server) == Outcome.ENDED
+                else sender?.invoke(request) ?: ServerSignOutRetry.send(app, request)
+            }.getOrDefault(false)
+            when {
+                !captured.recorded -> if (ended) Outcome.ENDED else Outcome.UNVERIFIED
+                // Published only once this generation's record is gone; a failed drop is retried and answered 401.
+                ended && runCatching { ServerSignOutRetry.forget(app, captured.identity) }.getOrDefault(false) -> Outcome.ENDED
+                else -> Outcome.RETRYING
+            }
+        }
+        outcomes[captured.identity] = Pending(future, captured.recorded)
+    }
+
+    /** The sign-out outcome for [identity], waited for at most [REVOKE_WAIT_MS]; null when none was started. */
+    fun awaitOutcome(identity: ExactAccountIdentity): Outcome? {
+        val pending = outcomes.remove(identity) ?: return null
+        return settle(pending, REVOKE_WAIT_MS)
+    }
+
+    private fun settle(pending: Pending, waitMs: Long): Outcome =
+        runCatching { pending.future.get(waitMs, TimeUnit.MILLISECONDS) }
+            .getOrDefault(if (pending.recorded) Outcome.RETRYING else Outcome.UNVERIFIED)
+
+    /** The outcome for [identity] when it is already known, without waiting; null while it is unknown or none started. */
+    fun peekOutcome(identity: ExactAccountIdentity): Outcome? {
+        val pending = outcomes[identity]?.takeIf { it.future.isDone } ?: return null
+        outcomes.remove(identity, pending)
+        return settle(pending, 0)
+    }
+
+    /**
+     * Never blocks the caller: once the outcome of [identity] settles (at most [REVOKE_WAIT_MS]), [show] gets it
+     * through [post] unless the session ended. Nothing happens when none was started.
+     */
+    fun announceLate(identity: ExactAccountIdentity, post: (() -> Unit) -> Unit, show: (Outcome) -> Unit) {
+        val pending = outcomes.remove(identity) ?: return
+        executor.execute {
+            val outcome = settle(pending, REVOKE_WAIT_MS)
+            if (outcome != Outcome.ENDED) post { show(outcome) }
         }
     }
 
-    /** The revocation outcome for [identity], waited for at most [REVOKE_WAIT_MS]; null when none was started. */
-    fun awaitOutcome(identity: ExactAccountIdentity): Outcome? {
-        val future = outcomes.remove(identity) ?: return null
-        return runCatching { future.get(REVOKE_WAIT_MS, TimeUnit.MILLISECONDS) }.getOrDefault(Outcome.UNVERIFIED)
+    @VisibleForTesting
+    internal fun pendingForTest(identity: ExactAccountIdentity, future: Future<Outcome>, recorded: Boolean) {
+        outcomes[identity] = Pending(future, recorded)
     }
 
     private fun sdkLogout(session: String, server: String): Outcome {

@@ -108,6 +108,7 @@
     <string name="account_delete_confirmation_text">Die lokalen Kopien deiner Kontakte, Kalender und Aufgaben werden von diesem Gerät entfernt. Deine Daten auf dem Server sind sicher.</string>
     <string name="device_sign_out_unknown">Einige Änderungen sind eventuell noch nicht synchronisiert. Beim Abmelden werden sie von diesem Gerät entfernt.</string>
     <string name="device_sign_out_sessions_unverified">Auf diesem Gerät abgemeldet. Serversitzungen enden, wenn sie ablaufen.</string>
+    <string name="server_sign_out_retries">Die Abmeldung am Server wird erneut versucht.</string>
     <string name="account_sign_out_failed">Abmelden fehlgeschlagen. Dein Konto und deine lokalen Daten wurden beibehalten.</string>
     <string name="account_sign_out_cleanup_failed">Das Konto wurde abgemeldet, aber die lokale Bereinigung wurde nicht abgeschlossen.</string>
     <string name="account_tasks_not_showing">Aufgaben-App erforderlich. Android hat keinen eingebauten Aufgabenanbieter. Installiere Tasks.org oder OpenTasks, um Aufgaben zu erstellen und zu synchronisieren.</string>

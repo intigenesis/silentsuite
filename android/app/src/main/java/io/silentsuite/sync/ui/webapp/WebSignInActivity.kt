@@ -56,6 +56,7 @@ class WebSignInActivity : BaseActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        EngineHost.webActivityCreated()
         val bundle = WebCalendar.get().bundle()
         if (!entryAllowed() || bundle == null) return finish()
         deleteStaleProfiles()
@@ -87,7 +88,7 @@ class WebSignInActivity : BaseActivity() {
             setGeolocationEnabled(false)
             saveFormData = false
         }
-        val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, bundle.paths)
+        val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, EngineHost.visiblePaths(bundle))
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val load = if (request.isForMainFrame) loads.incrementAndGet() else null
@@ -157,6 +158,7 @@ class WebSignInActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
+        EngineHost.webActivityDestroyed()
         handoff.cancel()
         webView?.let { view ->
             webView = null

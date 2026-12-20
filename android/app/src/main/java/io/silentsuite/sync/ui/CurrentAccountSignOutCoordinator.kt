@@ -69,7 +69,11 @@ sealed class CurrentAccountSignOutState {
     }
     data class CleanupFailed(val errorId: Long) : CurrentAccountSignOutState()
     /** [sessionsUnverified]: a device sign-out could not confirm that every server session ended. */
-    data class Complete(val replacement: ExactAccountIdentity?, val sessionsUnverified: Boolean = false) : CurrentAccountSignOutState()
+    data class Complete(
+        val replacement: ExactAccountIdentity?, val sessionsUnverified: Boolean = false,
+        /** The server sign-out of the main row was not confirmed and is retried. */
+        val serverSignOutRetries: Boolean = false,
+    ) : CurrentAccountSignOutState()
 }
 
 /**
@@ -143,6 +147,12 @@ internal class CurrentAccountSignOutCoordinator(
         /** Asked off the main thread. [callback] may come on any thread; the coordinator takes it on the main one. */
         fun removeMain(main: ExactAccountIdentity, callback: (Boolean) -> Unit)
         fun mainGenerationAbsent(main: ExactAccountIdentity): Boolean
+        /** The main row's server sign-out outcome, waiting a few seconds at most: off the main thread only. */
+        fun departingOutcome(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? = io.silentsuite.sync.DepartingSession.awaitOutcome(main)
+        /** The outcome when already known, without waiting; null while unknown. */
+        fun departingOutcomeNow(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? = io.silentsuite.sync.DepartingSession.peekOutcome(main)
+        /** After completion, without blocking: tells the user once if the outcome still unknown is not an end. */
+        fun announceLateOutcome(main: ExactAccountIdentity) = Unit
         fun clearCache(main: ExactAccountIdentity): Boolean
         fun clearStatus(main: ExactAccountIdentity): Boolean
         fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?): ActiveAccountReconciliation
@@ -196,6 +206,7 @@ internal class CurrentAccountSignOutCoordinator(
      */
     private var deviceConsent: Pair<ExactAccountIdentity, Set<String>?>? = null
     private var sessionsUnverified = false
+    private var serverSignOutRetries = false
 
     init { onStateChanged(state) }
 
@@ -370,12 +381,23 @@ internal class CurrentAccountSignOutCoordinator(
         removalAnswered = true
         if (removed && runCatching { seams.mainGenerationAbsent(captured.main) }.getOrDefault(false)) {
             mainRemovalConfirmed = true
-            // D4: sessions end only after the exact row is gone.
-            if (device != null) step({ runCatching { device!!.endSessions(captured.main) }.getOrDefault(false) }) { ended ->
-                sessionsUnverified = !ended
+            // D4: sessions end only after the exact row is gone. The bounded wait for the main row's outcome joins
+            // that existing off-main step; the drawer path has no step here and reads the outcome at its end (below).
+            if (device != null) step({
+                val departing = runCatching {
+                    seams.departingOutcome(captured.main)
+                }.getOrNull()
+                departing to runCatching { device!!.endSessions(captured.main) }.getOrDefault(false)
+            }) { (departing, web) ->
+                outcome(departing, web)
                 cleanup(captured)
             } else cleanup(captured)
         } else failRemovalAfterClear(captured.main, notesDiscarded)
+    }
+
+    private fun outcome(departing: io.silentsuite.sync.DepartingSession.Outcome?, web: Boolean) {
+        sessionsUnverified = departing == io.silentsuite.sync.DepartingSession.Outcome.UNVERIFIED || !web
+        serverSignOutRetries = departing == io.silentsuite.sync.DepartingSession.Outcome.RETRYING
     }
 
     /** Runs [work] through [offMain], then [then] with its result on the main thread; in flight until then. */
@@ -424,10 +446,15 @@ internal class CurrentAccountSignOutCoordinator(
                 if (state !is CurrentAccountSignOutState.CleaningUp) return@removeAndVerifyChildren
                 if (!success) failCleanup()
                 else if (device != null) step({ runCatching { device!!.deleteMarker(captured.main) } }) {
-                    transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified))
+                    transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified, serverSignOutRetries))
                     close()
                 } else {
-                    transition(CurrentAccountSignOutState.Complete(essentialCleanup.active))
+                    // On the main thread, so no wait, and no step that would delay the completion callers rely on.
+                    // An outcome not known yet is awaited after completion, outside this screen's lifetime.
+                    val now = runCatching { seams.departingOutcomeNow(captured.main) }.getOrNull()
+                    if (now == null) runCatching { seams.announceLateOutcome(captured.main) }
+                    outcome(now, true)
+                    transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified, serverSignOutRetries))
                     close()
                 }
             }

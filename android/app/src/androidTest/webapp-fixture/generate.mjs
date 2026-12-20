@@ -109,6 +109,11 @@ const sources = [
     cspOverride: ["frame-src 'none'", "frame-src 'self'"] },
   { urlPath: '/settings/channel-test-frame.html', extension: '.html', contentType: 'text/html', ...page('fixture frame', frameScript),
     cspOverride: ["frame-ancestors 'none'", "frame-ancestors 'self'"] },
+  // Only the headless probe host may load this page; the visible screen answers "not found".
+  { urlPath: '/sync-probe/', extension: '.html', contentType: 'text/html',
+    ...page('fixture sync probe', '<script src="/sync-probe.js"></script>\n') },
+  { urlPath: '/sync-probe.js', extension: '.js', contentType: 'text/javascript',
+    content: readFileSync(path.join(here, 'sync-probe.js')) },
   { urlPath: '/404.html', extension: '.html', contentType: 'text/html', ...page('fixture not found') },
   { urlPath: '/probe.js', extension: '.js', contentType: 'text/javascript', content: readFileSync(path.join(here, 'probe.js')) },
   { urlPath: '/overlay-back.js', extension: '.js', contentType: 'text/javascript', content: await buildOverlayFixture() },

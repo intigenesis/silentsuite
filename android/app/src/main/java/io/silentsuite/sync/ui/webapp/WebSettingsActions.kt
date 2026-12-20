@@ -80,21 +80,7 @@ internal class WebSettingsActions(
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
     /** The account's session for its own empty web home, or null. Shared rows only. */
-    fun adoptSession(row: ExactAccountIdentity): String? = runCatching {
-        val manager = AccountManager.get(activity)
-        val account = android.accounts.Account(row.name, row.type)
-        val evidence = io.silentsuite.sync.ui.setup.SharedSessionRows.Evidence(
-            manager.getUserData(account, AccountSettings.KEY_CREATION_ID), row.creationId,
-            AccountSettings.setupState(manager, account,
-                io.silentsuite.sync.ui.setup.PostLoginSetupMigration.isBootstrapped(activity)),
-            manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
-            AccountSettings.webHomeChoice(manager, account, row.creationId),
-        )
-        // The channel has already bound this view's profile to the exact row.
-        if (!io.silentsuite.sync.ui.setup.SharedSessionRows.allowsAdopt(evidence, profileBoundToRow = true, pageHasSession = false))
-            return@runCatching null
-        manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.takeIf { it.length <= ADOPT_SESSION_CHARS }
-    }.getOrNull()
+    fun adoptSession(row: ExactAccountIdentity): String? = sharedRowSession(activity, row)
 
     fun revokeReminders(row: ExactAccountIdentity) {
         reminders.invalidate()
@@ -914,4 +900,24 @@ internal class WebSettingsActions(
 }
 
 /** Fits the Settings channel's reply limit with room for the envelope. */
+/**
+ * The shared session a web sign-in row holds, for a view whose profile is already bound to that exact
+ * row (the web home's channel, or the probe host), or null. Shared rows only.
+ */
+internal fun sharedRowSession(context: android.content.Context, row: ExactAccountIdentity): String? = runCatching {
+    val manager = AccountManager.get(context)
+    val account = android.accounts.Account(row.name, row.type)
+    val evidence = io.silentsuite.sync.ui.setup.SharedSessionRows.Evidence(
+        manager.getUserData(account, AccountSettings.KEY_CREATION_ID), row.creationId,
+        AccountSettings.setupState(manager, account,
+            io.silentsuite.sync.ui.setup.PostLoginSetupMigration.isBootstrapped(context)),
+        manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
+        AccountSettings.webHomeChoice(manager, account, row.creationId),
+    )
+    // The caller has already bound its view's profile to the exact row.
+    if (!io.silentsuite.sync.ui.setup.SharedSessionRows.allowsAdopt(evidence, profileBoundToRow = true, pageHasSession = false))
+        return@runCatching null
+    manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.takeIf { it.length <= ADOPT_SESSION_CHARS }
+}.getOrNull()
+
 private const val ADOPT_SESSION_CHARS = 7000

@@ -5,7 +5,8 @@ import appPages from '../app/lib/android-pages.json' with { type: 'json' }
 
 /** Pages the bundle carries. Everything else the web app has stays out. */
 // /setup/ is the first-open sync choice. It is no app page, so it gets no app navigation.
-export const ALLOWED_PAGES = ['/login/', '/setup/', ...appPages]
+// /sync-probe/ is the UI-less document of the debug-only background sync probe; only its headless host loads it.
+export const ALLOWED_PAGES = ['/login/', '/setup/', '/sync-probe/', ...appPages]
 
 export const BUNDLE_NOTICES = {
   'LICENSE-AGPL-3.0.txt': '../../LICENSE',

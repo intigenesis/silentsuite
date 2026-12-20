@@ -8,4 +8,11 @@
             android:name="io.silentsuite.sync.ui.webapp.DebugWebAppActivity"
             android:exported="true"
             android:targetActivity="io.silentsuite.sync.ui.webapp.WebAppActivity" />
+        <!-- Debug builds only: background sync probe, off until QA switches it on. -->
+        <service android:name="io.silentsuite.sync.ui.webapp.SyncProbeJobService" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name="io.silentsuite.sync.ui.webapp.SyncProbeToggleReceiver" android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter><action android:name="io.silentsuite.sync.debug.SYNC_PROBE" /></intent-filter>
+        </receiver>
 </application></manifest>
