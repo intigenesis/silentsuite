@@ -58,6 +58,18 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
       fitHeight(field)
     }
     update()
+    // Something can move the field with no event for it: a save-failure notice grows the page and the pinned
+    // bar (NoteBar) then shifts by a transform. The room above the bottom edge is measured again when the field's
+    // top has moved, so the open field never reaches under the nav it was fitted above.
+    let top = fieldRef.current?.getBoundingClientRect().top
+    let frame = requestAnimationFrame(function follow() {
+      const moved = fieldRef.current?.getBoundingClientRect().top
+      if (moved !== top) {
+        top = moved
+        update()
+      }
+      frame = requestAnimationFrame(follow)
+    })
     viewport?.addEventListener('resize', update)
     viewport?.addEventListener('scroll', update)
     window.addEventListener('resize', update)
@@ -68,6 +80,7 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
     }
     document.addEventListener('pointerdown', closeOnOutsidePress, true)
     return () => {
+      cancelAnimationFrame(frame)
       viewport?.removeEventListener('resize', update)
       viewport?.removeEventListener('scroll', update)
       window.removeEventListener('resize', update)

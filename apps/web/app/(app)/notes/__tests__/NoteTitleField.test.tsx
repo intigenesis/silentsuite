@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NoteTitleField } from '../NoteTitleField'
 
 function Harness({ initial = 'A title that is long enough to wrap onto more lines' }: { initial?: string }) {
@@ -84,6 +84,7 @@ describe('NoteTitleField', () => {
 
   describe('room above the bottom navigation', () => {
     afterEach(() => {
+      vi.restoreAllMocks()
       delete (window as { visualViewport?: unknown }).visualViewport
       document.querySelectorAll('.bottom-nav-safe').forEach((nav) => nav.remove())
     })
@@ -115,6 +116,50 @@ describe('NoteTitleField', () => {
 
     it('ignores a nav that is not shown', () => {
       expect(openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 0 }).style.maxHeight).toBe('688px')
+    })
+
+    it('follows the field when something moves it down after it opened, with no resize or scroll', () => {
+      // A save-failure notice grows the page and the pinned bar (NoteBar) shifts by a transform after
+      // the title opened. Neither fires a resize or a scroll event on the window or the visual viewport.
+      const frames: FrameRequestCallback[] = []
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback))
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const events: string[] = []
+      const record = (event: Event) => events.push(event.type)
+      for (const name of ['resize', 'scroll']) window.addEventListener(name, record)
+      const field = openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 64 })
+      expect(field.style.maxHeight).toBe('588px')
+      let top = 100
+      field.getBoundingClientRect = () => ({ top, height: 40, bottom: top + 40, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) })
+      top = 206
+      // The trigger: the field now sits 106 px lower and no event was sent for it.
+      expect(field.getBoundingClientRect().top).toBe(206)
+      expect(events).toEqual([])
+      act(() => { frames.splice(0).forEach((callback) => callback(0)) })
+      // The room is what is left between the field's new top and the nav, not the old 588 px that now reaches under it.
+      expect(field.style.maxHeight).toBe('482px')
+      // The same frame loop keeps watching: a second move is followed too, and a frame with no move changes nothing.
+      act(() => { frames.splice(0).forEach((callback) => callback(0)) })
+      expect(field.style.maxHeight).toBe('482px')
+      top = 150
+      act(() => { frames.splice(0).forEach((callback) => callback(0)) })
+      expect(field.style.maxHeight).toBe('538px')
+      for (const name of ['resize', 'scroll']) window.removeEventListener(name, record)
+    })
+
+    it('stops watching for a moved field once it closes', () => {
+      const frames: FrameRequestCallback[] = []
+      let lastId = 0
+      const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return ++lastId })
+      const field = openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 64 })
+      // Each frame asks for the next, so the id to cancel is the latest one, not the first.
+      act(() => { frames.splice(0).forEach((callback) => callback(0)) })
+      act(() => { frames.splice(0).forEach((callback) => callback(0)) })
+      expect(lastId).toBe(3)
+      act(() => field.blur())
+      expect(cancel).toHaveBeenLastCalledWith(3)
+      expect(field.style.maxHeight).toBe('')
     })
   })
 })
