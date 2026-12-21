@@ -194,12 +194,15 @@ async function otherTabsWithNoteText(locks: LockManager): Promise<Set<string> | 
  * it, or changes kept at a session end deleted), which names none of them: each tab
  * reads its own records again. A tab that counted its note text as kept in a record
  * that is gone, or at a later revision, counts it as only in its page again (leave
- * prompt, Log out count, the lock above). A page listens before it first reads or
- * writes a held record and keeps one channel for its life, which it also posts on,
- * so it never hears its own messages. Messages carry only the note ID, the record's
- * queue ID and a revision number: no text, title or account data. Nothing is
- * stored. Outside a page, or without BroadcastChannel, nothing is sent or heard:
- * another tab then learns of the change when the user comes back to it.
+ * prompt, Log out count, the lock above). Also a record replay held as the note's
+ * text because this account can no longer edit its notebook: each tab opens that
+ * record as it is then and takes it in as its own replay would. A page listens
+ * before it first reads or writes a held record and keeps one channel for its
+ * life, which it also posts on, so it never hears its own messages. Messages carry
+ * only the note ID, the record's queue ID and a revision number: no text, title or
+ * account data. Nothing is stored. Outside a page, or without BroadcastChannel,
+ * nothing is sent or heard: another tab then learns of the change when the user
+ * comes back to it, and reopens text replay held as read-only at its next page start.
  */
 const HELD_RECORDS_CHANNEL = 'silentsuite-held-note-records'
 
@@ -207,6 +210,7 @@ type HeldRecordChange =
   | { type: 'held-record-discarded'; noteId: string; recordId: string }
   | { type: 'held-record-written'; noteId: string; recordId: string; rev: number }
   | { type: 'held-records-removed' }
+  | { type: 'held-record-read-only'; noteId: string; recordId: string }
 
 export interface HeldRecordListeners {
   /** Another tab deleted the note's held record `recordId`. */
@@ -215,6 +219,8 @@ export interface HeldRecordListeners {
   written: (noteId: string, recordId: string, rev: number) => void
   /** Another tab removed held records, or kept copies of them, for good. */
   removed: () => void
+  /** Another tab's replay held the note's queued edit in record `recordId`: its notebook turned read-only. */
+  readOnly: (noteId: string, recordId: string) => void
 }
 
 let heldRecords: BroadcastChannel | null = null
@@ -226,7 +232,7 @@ function readChange(data: unknown): HeldRecordChange | null {
   const { type, noteId, recordId, rev } = message
   if (type === 'held-records-removed') return { type }
   if (typeof noteId !== 'string' || noteId.length === 0 || typeof recordId !== 'string' || recordId.length === 0) return null
-  if (type === 'held-record-discarded') return { type, noteId, recordId }
+  if (type === 'held-record-discarded' || type === 'held-record-read-only') return { type, noteId, recordId }
   if (type === 'held-record-written' && typeof rev === 'number' && Number.isSafeInteger(rev) && rev > 0) {
     return { type, noteId, recordId, rev }
   }
@@ -243,6 +249,7 @@ function heldRecordsChannel(): BroadcastChannel | null {
       if (!change || !heldRecordListeners) return
       if (change.type === 'held-record-discarded') heldRecordListeners.discarded(change.noteId, change.recordId)
       else if (change.type === 'held-record-written') heldRecordListeners.written(change.noteId, change.recordId, change.rev)
+      else if (change.type === 'held-record-read-only') heldRecordListeners.readOnly(change.noteId, change.recordId)
       else heldRecordListeners.removed()
     }
     heldRecords = channel
@@ -276,6 +283,14 @@ export function postHeldRecordDiscarded(noteId: string, recordId: string): void 
 /** Tells the other tabs of this browser that this page stored its text in the note's held record `recordId` at `rev`. */
 export function postHeldRecordWritten(noteId: string, recordId: string, rev: number): void {
   postHeldRecordChange({ type: 'held-record-written', noteId, recordId, rev })
+}
+
+/**
+ * Tells the other tabs of this browser that this page's replay held the note's queued edit in record
+ * `recordId`, because this account can no longer edit the note's notebook.
+ */
+export function postHeldRecordReadOnly(noteId: string, recordId: string): void {
+  postHeldRecordChange({ type: 'held-record-read-only', noteId, recordId })
 }
 
 /**

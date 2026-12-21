@@ -56,6 +56,7 @@ describe('Android first-open sync choice', () => {
     expect((screen.getByRole('group', { name: 'Contacts' }).querySelector('input[value="androidOnly"]') as HTMLInputElement).checked).toBe(true)
     const tasks = screen.getByRole('group', { name: 'Tasks' })
     expect((tasks.querySelector('input[value="webOnly"]') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByRole('radio', { name: 'Synced to the phone app (Not recommended)' })).toBe(tasks.querySelector('input[value="androidOnly"]'))
     expect(screen.getByText('Notes')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Notes' })).toBeNull()
     expect(screen.getByText('Other allowed apps can read phone copies. Change this anytime in Settings.')).toBeTruthy()

@@ -310,6 +310,9 @@
     "copyFailedElsewhere": "Not copied: an earlier copy of this text may already be in <notebook></notebook>. To save your text onto that copy rather than make a second one, choose that notebook.",
     "notebookUnavailable": "This note's notebook is no longer available to this account, so your text was not saved. Your text is still here. Choose a notebook below to save it there as a copy.",
     "notebookUnavailableNoTarget": "This note's notebook is no longer available to this account, so your text was not saved. Your text is still here. To save it as a copy, add a notebook or show a hidden one, then choose it below.",
+    "notebookReadOnly": "You can no longer edit this note's notebook, so your text was not saved. Your text is still here. Choose a notebook below to save it there as a copy.",
+    "notebookReadOnlyNoTarget": "You can no longer edit this note's notebook, so your text was not saved. Your text is still here. To save it as a copy, add a notebook or show a hidden one, then choose it below.",
+    "textLetGo": "This text was not saved: it was discarded in this browser, or another tab kept newer text for this note. Your text is still here. Edit it to save it, or save it as a copy.",
     "copyTargetLabel": "Notebook for the copy",
     "copyTargetPlaceholder": "Choose a notebook",
     "allNotebooks": "All notebooks",
@@ -551,6 +554,7 @@
     "next": "Next"
   },
   "AndroidSettings": {
+    "notRecommended": "Not recommended",
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
     "enableReminders": "Notify me in SilentSuite",
@@ -1043,6 +1047,7 @@
     "legacyPaused": "Can't be verified, won't be sent automatically; changes paused.",
     "heldRetryExhausted": "The server didn't confirm this change. Kept on this device.",
     "heldTargetMissing": "Not saved to the server: this item was deleted or isn't available to this account. Your edit is kept on this device.",
+    "heldReadOnly": "Not saved to the server: you can no longer edit this note's notebook. Your edit is kept on this device. Retry saves it once you can edit the notebook again; until then, it puts the edit back in the note, where you can save it as a copy.",
     "heldUnreadable": "Can't be read on this device right now; it may not have been saved.",
     "heldBaseChanged": "Not saved to the server: this item changed somewhere else after your edit, so it wasn't saved over it. Your edit is kept on this device.",
     "keptChanged": "{count, plural, one {# change kept when a session ended won't be sent: its item changed or was deleted on the server since.} other {# changes kept when a session ended won't be sent: their items changed or were deleted on the server since.}}",

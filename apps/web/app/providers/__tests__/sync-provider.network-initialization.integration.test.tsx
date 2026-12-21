@@ -250,6 +250,45 @@ describe('SyncProvider network initialization with a queued offline change (#748
     engineControl.real = false
   })
 
+  it('offers only writable snapshot calendars for new events before online discovery', async () => {
+    fakeServer()
+    const { useCalendarListStore } = await import('@/app/stores/use-calendar-list-store')
+    const resumeModule = await import('@/app/lib/offline-resume')
+    const { OFFLINE_GENERATION } = await import('@/app/lib/offline-generation')
+    const resume = vi.spyOn(resumeModule, 'resumeOfflineCopy').mockImplementation(async account =>
+      new resumeModule.OfflineResume(account, {
+        current: () => true, profile: TEST_FINGERPRINT, generation: 'test', seal: vi.fn(), open: vi.fn(),
+      }))
+    const read = vi.spyOn(resumeModule.OfflineResume.prototype, 'read').mockImplementation(async domain =>
+      domain !== CALENDAR ? null : {
+        syncedAt: Date.now(),
+        collections: [0, 1, 2].map(accessLevel => ({
+          collection: {
+            uid: 'cal-' + accessLevel, encryptedCollection: { accessLevel },
+            get accessLevel() { return this.encryptedCollection.accessLevel },
+            getContent: async () => '', getMeta: () => ({}),
+          } as any, items: [], cursor: null,
+        })),
+      })
+    localStorage.setItem(OFFLINE_GENERATION, 'test')
+    let restored: unknown
+    try {
+      await useEtebaseStore.getState().initialize({ onEngineReady: () => {}, onDomainLoaded: event => {
+        if (event.local && event.type === 'calendar') {
+          const { calendars, defaultCalendarId } = useCalendarListStore.getState()
+          restored = [defaultCalendarId, calendars.map(c => c.accessLevel)]
+        }
+        return true
+      } })
+      expect(restored).toEqual(['cal-1', [0, 2, 2]])
+    } finally {
+      useEtebaseStore.getState().destroy()
+      localStorage.removeItem(OFFLINE_GENERATION)
+      read.mockRestore()
+      resume.mockRestore()
+    }
+  })
+
   it.each(['startup', 'reconcile'])('replays queued edits after offline access retires during %s', async phase => {
     const server = fakeServer()
     const resumeModule = await import('@/app/lib/offline-resume')

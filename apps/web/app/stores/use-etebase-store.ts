@@ -32,6 +32,7 @@ import type {
   ScopedCalendarItems,
 } from '@silentsuite/core'
 import {
+  calendarCreateBinding,
   enqueue,
   casStub,
   getAll as getQueuedMutations,
@@ -75,6 +76,7 @@ import {
   sealedPayloadDigest as cacheSealedPayloadDigest,
 } from '@/app/lib/data-cache'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
+import { markDisplayOnlyNotebook, recordNotebookListSource } from '@/app/lib/display-only-notebooks'
 import { RestoreDiagnosticsRecorder, classifySessionPersistence } from '@/app/lib/sync-restore-diagnostics'
 import {
   AccountBoundaryChangedError,
@@ -1008,21 +1010,34 @@ export async function writeHeldNoteRecord(
  * session end kept of it (#1267). False when neither can be read in this account.
  */
 export async function heldNoteTextStillKept(itemUid: string, known: HeldNoteRecordRef): Promise<boolean> {
+  return await heldNoteTextKeptState(itemUid, known) === 'kept'
+}
+
+/**
+ * heldNoteTextStillKept, telling a record that is gone or holds other text ('gone': neither the
+ * queue nor a copy a session end kept holds that text) from one that cannot be read ('unknown').
+ */
+export async function heldNoteTextKeptState(itemUid: string, known: HeldNoteRecordRef): Promise<'kept' | 'gone' | 'unknown'> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
-  if (!guard) return false
+  if (!guard) return 'unknown'
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
   assertGuard()
-  if (current?.rev === known.rev) return true
+  if (current?.rev === known.rev) return 'kept'
   let plaintext: string | null = null
-  if (!current) plaintext = await readKeptRecordPayload(account as unknown as KeepingAccount, guard.accountFingerprint, known.id)
-  else if (current.sealed) {
+  if (!current) {
+    plaintext = await readKeptRecordPayload(account as unknown as KeepingAccount, guard.accountFingerprint, known.id)
+    assertGuard()
+    if (plaintext === null) return 'gone'
+  } else {
+    if (!current.sealed) return 'unknown'
     const opened = await cacheOpenQueuePayload(current.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
-    if (opened.kind === 'opened') plaintext = opened.plaintext
+    assertGuard()
+    if (opened.kind !== 'opened') return 'unknown'
+    plaintext = opened.plaintext
   }
-  assertGuard()
-  return plaintext !== null && await heldRecordPayloadDigest(plaintext) === known.payload
+  return await heldRecordPayloadDigest(plaintext) === known.payload ? 'kept' : 'gone'
 }
 
 /** Deletes a held note record at its revision only (#1113 D1); false when it moved on or is gone. */
@@ -1061,11 +1076,14 @@ function settleKeptChangesReturn(accountEpoch: number): void {
  * and each opens only under its own `<fingerprint>|notes|<itemUid>` binding. Each is
  * decoded on its own; one that does not open or validate is left as it is. Resolves
  * 'not-ready' when the key is not available yet, so nothing can be known. Reads the
- * queue only once changes kept at the last session end are back in it.
+ * queue only once changes kept at the last session end are back in it. With `only`,
+ * opens that record alone, and only while it is at that revision when one is given.
  */
-export async function openHeldNoteRecords(): Promise<ReopenedHeldNote[] | 'not-ready'> {
+export async function openHeldNoteRecords(only?: { id: string; rev?: number }): Promise<ReopenedHeldNote[] | 'not-ready'> {
   const accountEpoch = getAccountEpoch()
-  const returning = keptChangesReturn?.accountEpoch === accountEpoch ? keptChangesReturn.returned : null
+  // One record named by `only` is not among the kept changes still returning, so it does not wait
+  // for them: a replay asks for it while it holds the replay lock their return needs.
+  const returning = !only && keptChangesReturn?.accountEpoch === accountEpoch ? keptChangesReturn.returned : null
   if (returning) {
     await returning
     if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
@@ -1078,6 +1096,7 @@ export async function openHeldNoteRecords(): Promise<ReopenedHeldNote[] | 'not-r
   assertGuard()
   const reopened: ReopenedHeldNote[] = []
   for (const entry of entries) {
+    if (only && (entry.id !== only.id || (only.rev !== undefined && entry.rev !== only.rev))) continue
     if (entry.accountFingerprint !== guard.accountFingerprint) continue
     if (entry.type !== 'sealed-update' || entry.collectionType !== 'notes' || !isHeldTextReason(entry.held)) continue
     const reason = entry.held
@@ -1173,9 +1192,10 @@ type UpdateItemOptions = NonNullable<Parameters<EtebaseActions['updateItem']>[3]
 
 /**
  * Why a note save was refused, when known: the note moved on, or its notebook was
- * deleted elsewhere or can no longer be read by this account (no longer shared).
+ * deleted elsewhere or can no longer be read by this account (no longer shared), or
+ * this account can still read its notebook but no longer edit it (made read-only).
  */
-export type NoteSaveRefusal = 'changed' | 'notebook-deleted'
+export type NoteSaveRefusal = 'changed' | 'notebook-deleted' | 'read-only'
 
 /**
  * Notes notebooks a fresh read found deleted on the server, or no longer readable by
@@ -1376,6 +1396,20 @@ function afterRunningPoll(): Promise<void> {
 export function notebookDeletedOnServer(collectionUid: string, accountEpoch: number): void {
   if (!isCurrentAccountEpoch(accountEpoch)) return
   notebookFoundDeleted(collectionUid, accountEpoch)
+  reconcileNotebooksAfterPoll(accountEpoch)
+}
+
+/**
+ * A fresh read after a refused write found a notes notebook live and read-only for this account:
+ * the notebooks are reconciled as for one found deleted, so the list shows it read-only without
+ * waiting for a sync, but it is not marked deleted and stays listed.
+ */
+export function notebookAccessLostOnServer(accountEpoch: number): void {
+  if (!isCurrentAccountEpoch(accountEpoch)) return
+  reconcileNotebooksAfterPoll(accountEpoch)
+}
+
+function reconcileNotebooksAfterPoll(accountEpoch: number): void {
   if (deletedNotebookReconcile?.accountEpoch === accountEpoch) {
     // One still waiting for the poll lists after this; one already listing may have missed it.
     if (deletedNotebookReconcile.started) deletedNotebookReconcile.again = true
@@ -1449,9 +1483,32 @@ async function updateNoteAtCapturedBase(
   const meta = options.meta
   const assertGuard = () => assertOfflineQueueAccountGuard(offlineQueueGuard, get())
   let admissionRevision: string | null = knownRevision(base.revision) ? base.revision : null
+  // What the fresh read is compared with: the base the text was typed on, or the base of the held
+  // record the save goes on as (goOnAsHeldRecord), which is never proved by text.
+  let proofBase: SealedEditingBase = base
+  // The held record that save goes on as, at the revision it was read: retired once the save lands.
+  let heldRecord: { id: string; rev: number } | null = null
+  // Replay may have held this note's queued text, which this save was typed on (title and text, at
+  // no server revision), as the note's own held text: its notebook turned read-only. The save then
+  // goes on from that record's own base, as an editor that took the record in does: once write
+  // access is back, it is written only over the revision the record was typed on, never checked
+  // against queued text the server never had, and it retires the record once it lands.
+  const goOnAsHeldRecord = async (records: QueueEntry[]): Promise<boolean> => {
+    if (base.digestOnly !== undefined || base.revision !== null) return false
+    const held = await openHeldRefusedTextRecord(records, itemUid, offlineQueueGuard, accountEpoch)
+    assertGuard()
+    const payload = held === null ? null : parseSealedNotePayload(held)
+    if (payload?.v !== 2 || payload.body.meta.name !== base.title || payload.body.content !== base.content) return false
+    proofBase = { title: '', content: '', revision: payload.base.revision, digestOnly: payload.base.digest }
+    admissionRevision = knownRevision(proofBase.revision) ? proofBase.revision : null
+    heldRecord = { id: records[0]!.id, rev: records[0]!.rev as number }
+    return true
+  }
   let sawConflict = false
   let proving = false
   let standIn = false
+  // The server refused this save's write itself with 403 (not a read before it).
+  let writeRefused = false
   const admitOffline = async (): Promise<'queued' | false> => {
     let storageFailed = false
     const queued = await queueOfflineUpdate(
@@ -1494,18 +1551,44 @@ async function updateNoteAtCapturedBase(
       ownRefusedText = false
     }
   }
+  // Held by replay before this save read the queue. A record that does not open again here is
+  // still the note's own held text: the save goes on as for that text, from its own base.
+  if (ownRefusedText) {
+    try {
+      await goOnAsHeldRecord(outstanding)
+    } catch (err) {
+      if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
+    }
+  }
+  // Typed on queued text (no server revision, no digest) that replay then held, and not going on
+  // from the held record's base: the server never had that text, so a fresh read that differs
+  // from it proves nothing about the note moving on.
+  const baseNeverOnServer = ownRefusedText && heldRecord === null && base.digestOnly === undefined && base.revision === null
   if (outstanding.length > 0 && !ownRefusedText) {
     options.onCustodyObserved?.()
     try {
       const merged = await replaceNoteStubWithDescendant(
         outstanding, itemUid, content, meta, base, offlineQueueGuard, accountEpoch, get,
       )
-      return merged ? 'queued' : refuse()
+      if (merged) return 'queued'
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
       logger.warn('[etebase-store] Sealed note succession failed', getSafeErrorDetails(err))
       return isQueueStorageFailure(err) ? false : refuse()
     }
+    // Held by replay while this save tried to replace the stub: the save goes on as that record,
+    // and is refused with the reason while the notebook stays read-only.
+    let goesOn = false
+    try {
+      const now = await readOutstanding({ collectionType: 'notes', itemUid }, offlineQueueGuard)
+      assertGuard()
+      goesOn = now.length > 0 && await goOnAsHeldRecord(now)
+    } catch (err) {
+      if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
+      // Storage that failed this read is a failed save, as for the succession above.
+      if (isQueueStorageFailure(err)) return false
+    }
+    if (!goesOn) return refuse()
   }
   // No notebook object in memory (reload while offline): only checked admission is possible.
   // An obligated save can never be admitted offline, so it refuses.
@@ -1534,6 +1617,12 @@ async function updateNoteAtCapturedBase(
     }
     let notebook: any = await readNotebook()
     if (!notebook) return refuse('notebook-deleted')
+    // This account may only read the notebook now (its owner made it read-only): the server would
+    // refuse the write, so none is sent, and the notebook list is read again.
+    if (notebook.accessLevel === READ_ONLY_ACCESS_LEVEL) {
+      notebookAccessLostOnServer(accountEpoch)
+      return refuse('read-only')
+    }
     // After a refused write: whether the notebook changed since the write read it (its rename,
     // not the note, may have refused the write), or was deleted. It is read again either way.
     const notebookMoved = async (): Promise<boolean | 'deleted'> => {
@@ -1546,17 +1635,42 @@ async function updateNoteAtCapturedBase(
     // The write depends on the notebook as read, so a delete that lands first is refused (409).
     // It goes through the notebook object already held, with the cached item or one fetched
     // through that notebook.
-    const dispatch = (source: any, etag: string) => core.updateItemIfUnchanged(account, collection, source, content, meta, {
-      etagOverride: etag,
-      deps: [notebook.item],
-      beforeDispatch: assertGuard,
-    })
+    const dispatch = async (source: any, etag: string) => {
+      try {
+        return await core.updateItemIfUnchanged(account, collection, source, content, meta, {
+          etagOverride: etag,
+          deps: [notebook.item],
+          beforeDispatch: assertGuard,
+        })
+      } catch (err) {
+        if (sdkErrorNamed(err, 'PermissionDeniedError')) writeRefused = true
+        throw err
+      }
+    }
+    // The save went on as the held record replay made of its stub, and the server took it: the
+    // record's text is superseded by this save's, which was typed on it. The record is deleted at
+    // the revision read, as a page deletes the record of its own held text once that text is
+    // saved, and the pages are told, as for a Discard. A record that moved on is left as it is.
+    const retireHeldRecord = async (record: { id: string; rev: number }) => {
+      try {
+        if (!await casStub(record.id, record.rev, 'delete', offlineQueueGuard)) return
+        assertGuard()
+        const { heldNoteRecordDiscarded } = await import('@/app/stores/use-note-store')
+        assertGuard()
+        heldNoteRecordDiscarded(itemUid, record.id)
+      } catch (err) {
+        if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+        // The text is on the server either way; a record left behind stays listed in the banner.
+        logger.warn('[etebase-store] Deleting a held note record a save superseded failed', getSafeErrorDetails(err))
+      }
+    }
     // `replaced` is the revision the write went over; null when the server already held the text.
     const publish = async (saved: { item: any; etag: string }, replaced: string | null): Promise<'remote'> => {
       assertGuard()
       const nextCache = new Map(get().itemCache)
       nextCache.set(itemUid, saved.item)
       set({ itemCache: nextCache })
+      if (heldRecord) await retireHeldRecord(heldRecord)
       options.onSaved?.(saved.etag, replaced)
       return 'remote'
     }
@@ -1591,8 +1705,11 @@ async function updateNoteAtCapturedBase(
         const heldRevision = core.savedRevisionOf(fresh)
         if (heldRevision) return await publish({ item: fresh, etag: heldRevision }, null)
       }
-      // A digest-only base cannot be compared, so a mismatch proves nothing about it.
-      if (!await noteMatchesBase(core, fresh, itemUid, base, assertGuard)) return base.digestOnly !== undefined ? refuse() : refuse('changed')
+      // A digest-only base cannot be compared, so a mismatch proves nothing about it; nor about
+      // queued text the server never had.
+      if (!await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)) {
+        return proofBase.digestOnly !== undefined || baseNeverOnServer ? refuse() : refuse('changed')
+      }
       const freshRevision = core.savedRevisionOf(fresh)
       if (!freshRevision) return refuse()
       if (!admissionRevision) admissionRevision = freshRevision
@@ -1611,7 +1728,31 @@ async function updateNoteAtCapturedBase(
     // A refused session token (401) ends the session and keeps this text (#1267): the sign-in
     // page says what was kept, with no message to try again.
     if (isSyncSessionRefusal(err) && await endSessionOnSyncRefusal(err)) return false
-    if (!isOfflineError(err)) {
+    // A request the server refused with 403 is never admitted offline, even if the browser went
+    // offline meanwhile: it would only be refused again. After a refused write, a fresh read of
+    // the notebook says why; a read the server refused says nothing more when sent again.
+    const refused = sdkErrorNamed(err, 'PermissionDeniedError') && Boolean(collection)
+    if (refused && writeRefused) {
+      let access: 'deleted' | 'read-only' | 'unknown' = 'unknown'
+      try {
+        const core = await import('@silentsuite/core')
+        assertGuard()
+        access = await notebookAccessAfterRefusedWrite(core, account, collection.uid, assertGuard, accountEpoch)
+      } catch (readErr) {
+        if (!isCurrentAccountEpoch(accountEpoch) || readErr instanceof AccountBoundaryChangedError) return false
+        if (isSyncSessionRefusal(readErr) && await endSessionOnSyncRefusal(readErr)) return false
+      }
+      if (access === 'deleted') {
+        notebookDeletedOnServer(collection.uid, accountEpoch)
+        return refuse('notebook-deleted')
+      }
+      if (access === 'read-only') {
+        // The notebook list is read again, so the note turns read-only without waiting for a sync.
+        notebookAccessLostOnServer(accountEpoch)
+        return refuse('read-only')
+      }
+    }
+    if (refused || !isOfflineError(err)) {
       console.error('[etebase-store] Failed to update notes item', getSafeErrorDetails(err))
       // An obligated save writes only after a fresh proof, so a failed read refuses it, as a
       // failed proof does.
@@ -1906,6 +2047,42 @@ async function commitNewNotes(
   }
   if (currentUsage()?.revision !== usage.revision) throw new ReplayNotConfirmedError('Notebook choice changed.')
   await manager.transaction(items, [notebook.item], { stoken: notebook.stoken })
+}
+
+/** The Etebase access level of a member who can read a collection but not write to it. */
+const READ_ONLY_ACCESS_LEVEL = 0
+
+/**
+ * Why the server refused a note write into a notebook with 403, as a fresh read of the notebook
+ * shows it: 'deleted' when it is deleted or this account can no longer read it (404), 'read-only'
+ * when it is live and this account may only read it. Anything else is 'unknown': the notebook
+ * reads as writable (the server refused the write for another reason, such as a write permission
+ * of its own), or the read failed. A 403 alone never shows which. Throws only at an account boundary.
+ */
+async function notebookAccessAfterRefusedWrite(
+  core: typeof import('@silentsuite/core'),
+  account: any,
+  notebookUid: string,
+  assertGuard: () => void,
+  accountEpoch: number,
+): Promise<'deleted' | 'read-only' | 'unknown'> {
+  assertGuard()
+  const readStart = notebookReadStart()
+  let read: any
+  try {
+    read = await readNotebookFresh(core, account, notebookUid)
+  } catch (err) {
+    if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+    assertGuard()
+    // A refused session token (401) says nothing about the notebook: it reaches the caller, which
+    // ends the session as for the write's own 401 (#1267).
+    if (isSyncSessionRefusal(err)) throw err
+    return sdkErrorNamed(err, 'NotFoundError') ? 'deleted' : 'unknown'
+  }
+  assertGuard()
+  if (read.isDeleted) return 'deleted'
+  notebookReadLive(notebookUid, readStart, accountEpoch)
+  return read.accessLevel === READ_ONLY_ACCESS_LEVEL ? 'read-only' : 'unknown'
 }
 
 /**
@@ -2347,6 +2524,20 @@ function parseSealedFavoritePayload(plaintext: string): SealedFavoritePayload | 
   return value as SealedFavoritePayload
 }
 
+function pimUid(content: string): string | null {
+  const unfolded = content.replace(/\r?\n[ \t]/g, '')
+  const match = unfolded.match(/^UID(?:;[^:]*)?:(.*)$/im)
+  return match?.[1]?.trim() || null
+}
+
+async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
+  if (!entry.sealed) return entry.content
+  if (!entry.tempId || !entry.collectionUid) return undefined
+  const opened = await cacheOpenQueuePayload(entry.sealed,
+    calendarCreateBinding(guard.accountFingerprint, entry.collectionUid, entry.tempId), guard.accountEpoch)
+  return opened.kind === 'opened' ? opened.plaintext : undefined
+}
+
 // Display only. The SDK maps, server revisions and resume cursors always belong
 // to the remote base. A queued body cannot prove a later conditional write.
 // `report.unreadable` counts queued edits whose text could not be read and so are not shown: the
@@ -2377,7 +2568,13 @@ async function withQueuedEdits(
     if (!collectionUid || !owners.has(collectionUid)) continue
     let content = entry.content
     let meta: ItemMeta | undefined
-    if (entry.type === 'sealed-update') {
+    if (entry.type === 'create' && type === 'calendar') {
+      content = await calendarCreateContent(entry, guard)
+      check()
+      // A refresh may already include a create whose upload response was lost.
+      const eventUid = content && pimUid(content)
+      if (eventUid && items.some(item => item.collectionUid === collectionUid && pimUid(item.content) === eventUid)) continue
+    } else if (entry.type === 'sealed-update') {
       // Held text and prepared copies have their own recovery UI. Never
       // substitute the display cache for a missing or unreadable seal.
       if (entry.held || !entry.sealed || !entry.itemUid) continue
@@ -2983,6 +3180,7 @@ async function hydrateListStores(
       accessLevel: getCollectionAccessLevel(collection),
     })),
   )
+  if (!only || only === 'notes') recordNotebookListSource(collections.notes)
   if (!only || only === 'notes') notebookStore.useNotebookStore.getState().replaceListsFromRemote(
     collections.notes.map((collection, index) => ({
       id: collection.uid,
@@ -3998,8 +4196,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               itemCollectionMap: new Map<string, string>(),
             }
             const localCollections = snapshot.collections.map(({ collection, items }) => {
-              // Restore for display only. Online discovery supplies current permissions.
-              collection.encryptedCollection.accessLevel = 0
+              // The verified SDK snapshot carries the last known access. Allow local event
+              // drafts, never administration. Replay waits for fresh permissions.
+              collection.encryptedCollection.accessLevel = key === 'calendar' && canWriteCollection(collection) ? 2 : 0
+              if (key === 'notes') markDisplayOnlyNotebook(collection)
               for (const item of items) {
                 if (key === 'notes' && !core.isMarkdownNoteItem(item.getMeta())) continue
                 maps.itemCache.set(item.uid, item)
@@ -5255,9 +5455,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     const logicalUid = (content: string): string | null => {
       if (entry.collectionType !== 'calendar' && entry.collectionType !== 'tasks' && entry.collectionType !== 'contacts') return null
-      const unfolded = content.replace(/\r?\n[ \t]/g, '')
-      const match = unfolded.match(/^UID(?:;[^:]*)?:(.*)$/im)
-      return match?.[1]?.trim() || null
+      return pimUid(content)
     }
     const findRemoteItem = async (collection: any, wantedContent: string, confirmedUid?: string) => {
       const wantedLogicalUid = logicalUid(wantedContent)
@@ -5393,16 +5591,19 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     switch (entry.type) {
       case 'create': {
-        if (typeof entry.content !== 'string') throw new ReplayNotConfirmedError('Replay create content is unavailable')
+        const content = entry.collectionType === 'calendar' ? await calendarCreateContent(entry, guard) : entry.content
+        assertOfflineQueueAccountGuard(guard, get())
+        if (typeof content !== 'string') throw new ReplayNotConfirmedError('Replay create content is unavailable')
         const collection = requireCollection(entry.collectionUid, 'target')
-        let created = await findRemoteItem(collection, entry.content, entry.confirmedTargetUid)
+        if (entry.sealed && !canWriteCollection(collection)) throw new ReplayNotConfirmedError('Collection access changed')
+        let created = await findRemoteItem(collection, content, entry.confirmedTargetUid)
         if (!created) {
           if (entry.collectionType === 'notes' && useAuthStore.getState().hostedPlan === 'free'
             && !await canAddFreeNotes(collection.uid, 1, guard, true)) {
             throw new ReplayNotConfirmedError('Free note allowance reached. Your change remains queued.')
           }
           assertOfflineQueueAccountGuard(guard, get())
-          created = await replayCreate(collection, entry.content)
+          created = await replayCreate(collection, content)
         }
         const createdUid = created?.uid
         if (!createdUid) throw new ReplayNotConfirmedError('Replay create did not return a server UID')
@@ -5491,6 +5692,38 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           alreadySaved = resumed && digest === bodyDigest
           return digest === payload.base.digest || payload.prior.includes(digest) || digest === bodyDigest
         }
+        // The server refused this note edit because this account can no longer edit its notebook.
+        // The record becomes the note's held text, as a refused live save is held: the same body,
+        // base and prior in a v2 payload under the same binding (a v2 record keeps its own payload,
+        // with its prepared copy), held 'retry-exhausted' at its revision, so replay sends it no
+        // more until the user retries it. A record that moved on meanwhile is left as it is. The
+        // note's page text then reopens from it, in this tab and the others of this browser, and the
+        // notebook list is read again.
+        const holdAsReadOnlyNoteText = async (note: SealedNotePayload): Promise<never> => {
+          const assertGuard = () => assertOfflineQueueAccountGuard(guard, get())
+          let change: Partial<Pick<QueueEntry, 'held' | 'sealed'>> = { held: 'retry-exhausted' }
+          if (note.v === 1) {
+            const text: SealedNotePayload = { v: 2, kind: 'note', body: note.body, base: note.base, prior: note.prior }
+            const sealed = await cacheSealQueuePayload(JSON.stringify(text), `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
+            assertGuard()
+            // Not sealed: held as it is, still sent no more; a Retry tries again.
+            if (sealed) change = { sealed, held: 'retry-exhausted' }
+          }
+          const held = await casStub(entry.id, rev, change, guard)
+          assertGuard()
+          if (!held || typeof rev !== 'number') throw new ReplayNotConfirmedError('Sealed custody changed during replay')
+          notebookAccessLostOnServer(guard.accountEpoch)
+          try {
+            const { heldNoteRecordReadOnly } = await import('@/app/stores/use-note-store')
+            assertGuard()
+            await heldNoteRecordReadOnly(itemUid, { id: entry.id, rev: rev + 1 }, { tellOtherTabs: true })
+          } catch (err) {
+            if (err instanceof AccountBoundaryChangedError) throw err
+            // The record holds the text either way; the next page start reopens it.
+            logger.warn('[etebase-store] Reopening note text refused as read-only failed', getSafeErrorDetails(err))
+          }
+          throw new ReplayNotConfirmedError('Sealed custody held: read-only')
+        }
         for (let attempt = 0; attempt < 3; attempt++) {
           let collection: any
           try {
@@ -5535,12 +5768,25 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
           // A previous attempt may have committed before the tab closed or
           // the offline base could be retired. Acknowledge that exact body.
-          const written = alreadySaved ? { kind: 'saved' as const, etag: provedRevision }
-            : await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
-              etagOverride: provedRevision,
-              deps: [collection.item],
-              beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
-            })
+          let written: { kind: 'saved'; etag: string } | { kind: 'conflict' }
+          try {
+            written = alreadySaved ? { kind: 'saved' as const, etag: provedRevision }
+              : await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
+                etagOverride: provedRevision,
+                deps: [collection.item],
+                beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
+              })
+          } catch (err) {
+            // A note edit refused with 403 because this account can no longer edit its notebook is
+            // held at once, with no retry spent: sending it again would only be refused again.
+            if (payload.kind !== 'note' || !sdkErrorNamed(err, 'PermissionDeniedError')) throw err
+            const access = await notebookAccessAfterRefusedWrite(
+              core, account, entry.collectionUid, () => assertOfflineQueueAccountGuard(guard, get()), guard.accountEpoch,
+            )
+            if (access === 'deleted') return hold('target-missing')
+            if (access !== 'read-only') throw err
+            return holdAsReadOnlyNoteText(payload)
+          }
           assertOfflineQueueAccountGuard(guard, get())
           // No row or item is published locally; the next refresh brings the server copy and its paired revision.
           // A contact write obliges no note editor; once this exact record is acknowledged, its queued overlay retires.
@@ -5715,7 +5961,20 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const queueTempId = tempId ?? `pending-${Date.now()}`
       try {
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-        await enqueue({ type: 'create', collectionType: type, collectionUid: collection.uid, content, tempId: queueTempId }, offlineQueueGuard)
+        if (type === 'calendar' && tempId) {
+          if (!canWriteCollection(collection)) return null
+          await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) throw new Error('Offline encryption unavailable')
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          const sealed = await cacheSealQueuePayload(content,
+            calendarCreateBinding(offlineQueueGuard.accountFingerprint, collection.uid, tempId), accountEpoch)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!sealed) throw new Error('Offline encryption unavailable')
+          await enqueue({ type: 'create', collectionType: type, collectionUid: collection.uid, sealed, rev: 1, tempId }, offlineQueueGuard)
+        } else {
+          await enqueue({ type: 'create', collectionType: type, collectionUid: collection.uid, content, tempId: queueTempId }, offlineQueueGuard)
+        }
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         logger.warn(`[etebase-store] Offline — queued create for ${type} (tempId: ${queueTempId})`)
         options?.onQueued?.()
@@ -5730,6 +5989,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     let dispatched = retry
     try {
+      if (type === 'calendar' && tempId && (!navigator.onLine || get().offlineReplayBlocked)) return queueCreate()
       if (contactAttempt && !navigator.onLine) return retry ? null : queueCreate()
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())

@@ -999,6 +999,9 @@ describe('#744 the rendered note editor saves only through its captured base', (
 
     it('keeps a note read-only while its closing save runs, then shows the refused text', async () => {
       await refusedDraft()
+      // Refused text is sent again only once edited: an edit that ends on the same text makes the close send it.
+      fireEvent.change(titleBox(), { target: { value: `${DRAFT_TITLE} ` } })
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
       const closing = server.holdNext(isTransaction)
       fireEvent.click(otherRow())
       await closing.arrived
@@ -1094,6 +1097,15 @@ describe('#744 the rendered note editor saves only through its captured base', (
       // The peer puts the body back, so the server again matches the base the draft was typed on.
       await peerWrites(account, collection, peerItem, BASE_BODY)
 
+      // A hide sends refused text no more: it waits for an edit.
+      hideTab()
+      await settle()
+      expect(saveStatus()).toHaveTextContent('Not saved')
+      expect(await getAll(queueGuard())).toHaveLength(1)
+
+      // An edit that ends on the same text sends it.
+      fireEvent.change(titleBox(), { target: { value: `${DRAFT_TITLE} ` } })
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
       hideTab()
       await settle()
 

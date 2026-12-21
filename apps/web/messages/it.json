@@ -310,6 +310,9 @@
     "copyFailedElsewhere": "Copia non creata: una copia precedente di questo testo potrebbe essere già in <notebook></notebook>. Per salvare il testo su quella copia invece di crearne una seconda, scegli quel blocco appunti.",
     "notebookUnavailable": "Il blocco appunti di questa nota non è più disponibile per questo account, quindi il tuo testo non è stato salvato. Il tuo testo è ancora qui. Scegli qui sotto un blocco appunti per salvarlo lì come copia.",
     "notebookUnavailableNoTarget": "Il blocco appunti di questa nota non è più disponibile per questo account, quindi il tuo testo non è stato salvato. Il tuo testo è ancora qui. Per salvarlo come copia, aggiungi un blocco appunti o mostrane uno nascosto, poi sceglilo qui sotto.",
+    "notebookReadOnly": "Non puoi più modificare il blocco appunti di questa nota, quindi il tuo testo non è stato salvato. Il tuo testo è ancora qui. Scegli qui sotto un blocco appunti per salvarlo lì come copia.",
+    "notebookReadOnlyNoTarget": "Non puoi più modificare il blocco appunti di questa nota, quindi il tuo testo non è stato salvato. Il tuo testo è ancora qui. Per salvarlo come copia, aggiungi un blocco appunti o mostrane uno nascosto, poi sceglilo qui sotto.",
+    "textLetGo": "Questo testo non è stato salvato: è stato scartato in questo browser, oppure un'altra scheda ha conservato un testo più recente per questa nota. Il tuo testo è ancora qui. Modificalo per salvarlo, oppure salvalo come copia.",
     "copyTargetLabel": "Blocco appunti per la copia",
     "copyTargetPlaceholder": "Scegli un blocco appunti",
     "allNotebooks": "Tutti i blocchi appunti",
@@ -551,6 +554,7 @@
     "next": "Avanti"
   },
   "AndroidSettings": {
+    "notRecommended": "Non consigliato",
     "reminders": "Promemoria",
     "disableReminders": "Disattiva promemoria",
     "enableReminders": "Avvisami in SilentSuite",
@@ -1043,6 +1047,7 @@
     "legacyPaused": "Non verificabile, non verrà inviata automaticamente; modifiche in pausa.",
     "heldRetryExhausted": "Il server non ha confermato questa modifica. È conservata su questo dispositivo.",
     "heldTargetMissing": "Non salvata sul server: questo elemento è stato eliminato o non è disponibile per questo account. La tua modifica è conservata su questo dispositivo.",
+    "heldReadOnly": "Non salvata sul server: non puoi più modificare il blocco appunti di questa nota. La tua modifica è conservata su questo dispositivo. Riprova la salva quando potrai di nuovo modificare il blocco appunti; fino ad allora la riporta nella nota, dove puoi salvarla come copia.",
     "heldUnreadable": "Al momento non è leggibile su questo dispositivo; potrebbe non essere stata salvata.",
     "heldBaseChanged": "Non salvata sul server: questo elemento è stato modificato altrove dopo la tua modifica, quindi non è stato sovrascritto. La tua modifica è conservata su questo dispositivo.",
     "keptChanged": "{count, plural, one {# modifica conservata al termine di una sessione non verrà inviata: il suo elemento è stato modificato o eliminato sul server nel frattempo.} other {# modifiche conservate al termine di una sessione non verranno inviate: i loro elementi sono stati modificati o eliminati sul server nel frattempo.}}",

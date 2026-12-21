@@ -8,7 +8,7 @@ import { logger } from '@/app/lib/logger'
 import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
 import { captureAndroidNotesAccess } from '@/app/lib/android-presentation'
-import { storedEnvelopeKeyOpens } from '@/app/lib/data-cache'
+import { sealQueuePayload, storedEnvelopeKeyOpens } from '@/app/lib/data-cache'
 import { postHeldRecordsRemoved } from '@/app/lib/note-text-in-other-tabs'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -46,6 +46,10 @@ export interface QueueEntry {
    * sends it twice.
    */
   keptId?: string
+}
+
+export function calendarCreateBinding(fingerprint: string, collectionUid: string, tempId: string) {
+  return JSON.stringify([fingerprint, 'calendar-create', collectionUid, tempId])
 }
 
 export interface OfflineQueueAccountGuard {
@@ -409,7 +413,11 @@ async function compact(
   incoming: Omit<QueueEntry, 'id' | 'createdAt' | 'retryCount' | 'status'>,
   guard?: OfflineQueueAccountGuard,
 ): Promise<string | null> {
-  assertCanPersistEntry(incoming)
+  // An edit to a draft is sealed below. An unmatched edit still fails the
+  // plaintext check at insertion, as does every update at updateEntry.
+  if (!(incoming.collectionType === 'calendar' && incoming.type === 'update' && incoming.tempId)) {
+    assertCanPersistEntry(incoming)
+  }
   assertGuard(guard)
   const entries = await getAll(guard)
   assertGuard(guard)
@@ -421,6 +429,17 @@ async function compact(
       (e) => e.tempId === incoming.tempId && e.collectionType === incoming.collectionType,
     )
     if (existing) {
+      if (existing.type === 'create' && existing.collectionType === 'calendar' && existing.sealed &&
+        (incoming.type === 'update' || incoming.type === 'create')) {
+        const collectionUid = incoming.collectionUid ?? existing.collectionUid
+        if (!collectionUid || !guard) throw new OfflineQueueRefusedError('Missing draft calendar')
+        const sealed = incoming.sealed ?? (incoming.content && await sealQueuePayload(incoming.content,
+          calendarCreateBinding(guard.accountFingerprint, collectionUid, incoming.tempId), guard.accountEpoch))
+        assertGuard(guard)
+        if (!sealed) throw new OfflineQueueRefusedError('Cannot encrypt draft event')
+        await updateEntry({ ...existing, collectionUid, sealed, rev: (existing.rev ?? 0) + 1 }, guard)
+        return existing.id
+      }
       if (existing.type === 'create' && incoming.type === 'update') {
         // Merge: update content and target collection in the existing create entry.
         await updateEntry({ ...existing, collectionUid: incoming.collectionUid ?? existing.collectionUid, content: incoming.content }, guard)
@@ -1242,12 +1261,17 @@ export async function clearExpiredSessionEnded(maxAgeMs: number, now = Date.now(
 }
 
 /** Whether this account's record is still queued; a session end may have kept it meanwhile (#1267). */
-async function isStillQueued(id: string, guard: OfflineQueueAccountGuard): Promise<boolean> {
+const replayingCalendarCreates = new Set<string>()
+
+async function isStillQueued(id: string, guard: OfflineQueueAccountGuard, rev?: number): Promise<boolean> {
   const db = await openDB()
   assertGuard(guard)
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id)
-    request.onsuccess = () => resolve((request.result as QueueEntry | undefined)?.accountFingerprint === guard.accountFingerprint)
+    request.onsuccess = () => {
+      const current = request.result as QueueEntry | undefined
+      resolve(current?.accountFingerprint === guard.accountFingerprint && (rev === undefined || current.rev === rev))
+    }
     request.onerror = () => reject(request.error)
   })
 }
@@ -1418,14 +1442,22 @@ export async function replay(
     let remoteMutationConfirmed = false
     let remoteProgressConfirmed = false
     // A session end keeps records, and a sign-in returns them, under the exclusive lock (#1267):
-    // each record runs under the shared one, and only while it is still queued.
-    const release = await holdReplayLock('shared', lockWaitMs)
+    // recheck each record after taking the lock before sending it.
+    // Only one replay may look up a new event's UID and then create it. Web Locks
+    // cover other tabs. The set also covers overlapping retries without Web Locks.
+    const draft = entry.collectionType === 'calendar' && entry.type === 'create' && !!entry.sealed
+    const release = await holdReplayLock(draft ? 'exclusive' : 'shared', lockWaitMs)
     if (!release) break
+    if (draft && replayingCalendarCreates.has(entry.id)) {
+      release()
+      continue
+    }
+    if (draft) replayingCalendarCreates.add(entry.id)
     try {
       assertGuard(guard)
       let queued: boolean
       try {
-        queued = await isStillQueued(entry.id, guard)
+        queued = await isStillQueued(entry.id, guard, draft ? entry.rev : undefined)
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError) throw err
         // Unknown whether it is still queued: nothing was sent, so no retry is spent.
@@ -1521,7 +1553,8 @@ export async function replay(
       // If we've hit a network error, stop trying remaining entries
       if (!navigator.onLine) break
     } finally {
-      release?.()
+      if (draft) replayingCalendarCreates.delete(entry.id)
+      release()
     }
   }
 

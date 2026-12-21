@@ -41,6 +41,7 @@ import {
   hasReplayLock,
   holdReplayLock,
   REPLAY_LOCK_WAIT_MS,
+  calendarCreateBinding,
   putKeptEntries,
   removeKeptEntries,
   type OfflineQueueAccountGuard,
@@ -308,6 +309,9 @@ function randomId(): string {
  * (connected-calendars). Null for a record kind with no known binding.
  */
 export function payloadBinding(record: QueueEntry, accountFingerprint: string, serverUrl: string): string | null {
+  if (record.type === 'create' && record.collectionType === 'calendar' && record.collectionUid && record.tempId) {
+    return calendarCreateBinding(accountFingerprint, record.collectionUid, record.tempId)
+  }
   if (record.type === 'sealed-update') return `${accountFingerprint}|${record.collectionType}|${record.itemUid}`
   if (record.type === 'replica-intent') {
     return JSON.stringify([serverUrl, accountFingerprint, 'external-caldav-v1', record.collectionUid, record.itemUid])

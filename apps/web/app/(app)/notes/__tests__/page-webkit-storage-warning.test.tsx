@@ -79,6 +79,9 @@ vi.mock('@/app/stores/use-note-store', () => ({
   beginClosingNoteSave: () => {},
   endClosingNoteSave: () => {},
   getNoteCopyNotebook: () => undefined,
+  // As the store answers: a copy reopened from the held record (unconfirmed) may be on the server, and
+  // an offline one here sent nothing.
+  noteCopyMayHaveLanded: () => storeMock.held?.copy === 'unconfirmed',
   getNoteCopyInFlight: () => undefined,
   readNewerNoteVersion: async () => ({ kind: 'unknown' }),
 }))

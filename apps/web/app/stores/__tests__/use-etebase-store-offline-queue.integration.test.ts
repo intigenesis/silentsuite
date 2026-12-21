@@ -54,7 +54,7 @@ import { birthdayMarkerContent } from '@silentsuite/core'
 vi.setConfig({ testTimeout: 15_000 })
 
 const offlineError = () => new TypeError('Failed to fetch')
-const collection = (uid: string) => ({ uid, getMeta: vi.fn(() => ({})) })
+const collection = (uid: string) => ({ uid, accessLevel: 1, getMeta: vi.fn(() => ({})) })
 const cachedItem = (uid: string) => ({ uid, isDeleted: false, delete: vi.fn(), getContent: vi.fn(async () => 'OLD') })
 const remoteItem = (uid: string, content: string) => ({ uid, isDeleted: false, delete: vi.fn(), getContent: vi.fn(async () => content) })
 
@@ -645,6 +645,64 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     // This fake item carries no saved SDK revision, so its paired revision is unknown (#744).
     expect(items).toEqual([{ uid: 'note-1', content: 'BODY', collectionUid: 'notes-1', meta: { name: 'Note', mtime: 1 }, revision: null }])
     expect(useEtebaseStore.getState().itemCache.has('att-1')).toBe(false)
+  })
+
+  it.each(['cold', 'lost response'])('keeps new events encrypted through reload and replay (%s)', async mode => {
+    await resetDataCache()
+    _setEncryptedQueuePersistenceAvailableForTests(false)
+    setAccount()
+    useAuthStore.setState({ subscriptionStatus: 'active' })
+    useCalendarStore.setState({ events: [] })
+    useEtebaseStore.setState({ offlineReplayBlocked: mode === 'cold' })
+    const saved = remoteItem('remote', '')
+    if (mode === 'lost response') coreMock.createItem.mockRejectedValueOnce(offlineError())
+    const event = await useCalendarStore.getState().createEvent({
+      calendarId: 'col-1', title: 'Private draft', startDate: new Date(), endDate: new Date(),
+    })
+    expect(useCalendarStore.getState().events).toContainEqual(event)
+    const [queued] = await getAll(queueGuard())
+    expect(queued).toMatchObject({ type: 'create', tempId: event.id, sealed: expect.anything() })
+    expect(JSON.stringify(queued)).not.toContain('Private draft')
+    if (mode === 'cold') {
+      await useCalendarStore.getState().updateEvent(event.id, { title: 'Private draft amended' })
+      expect(JSON.stringify(await getAll(queueGuard()))).not.toContain('amended')
+    }
+    _setEnvelopeKeyForTests(null)
+    const [row] = await useEtebaseStore.getState().fetchAllItems('calendar', getAccountEpoch(), true)
+    expect(row?.content).toContain(mode === 'cold' ? 'Private draft amended' : 'Private draft')
+    if (mode === 'cold') {
+      expect(coreMock.createItem).not.toHaveBeenCalled()
+      coreMock.createItem.mockResolvedValueOnce(saved)
+    } else {
+      const uploaded = remoteItem('remote', row!.content)
+      coreMock.listItems.mockResolvedValue({ items: [uploaded], done: true })
+      useEtebaseStore.setState({
+        itemCache: new Map([['remote', uploaded]]), itemCollectionMap: new Map([['remote', 'col-1']]),
+        itemTypeMap: new Map([['remote', 'calendar' as const]]),
+      })
+      const refreshed = await useEtebaseStore.getState().fetchAllItems('calendar', getAccountEpoch(), true)
+      expect(refreshed.map(item => item.uid)).toEqual(['remote'])
+    }
+    useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase: vi.fn() })
+    await Promise.all([useSyncStore.getState().replayOfflineQueue(), useSyncStore.getState().replayOfflineQueue()])
+    await useSyncStore.getState().replayOfflineQueue()
+    expect(await getAll(queueGuard())).toEqual([])
+    expect(coreMock.createItem).toHaveBeenCalledTimes(1)
+    expect(useCalendarStore.getState().events.map(e => e.id)).toEqual(['remote'])
+  })
+
+  it('does not upload a draft if the calendar became read-only during disconnection', async () => {
+    await resetDataCache()
+    _setEncryptedQueuePersistenceAvailableForTests(false)
+    const target = collection('col-1')
+    setAccount({ collections: [target] })
+    useEtebaseStore.setState({ offlineReplayBlocked: true })
+    await useEtebaseStore.getState().createItem('calendar', 'UID:draft', 'draft', target.uid)
+    target.accessLevel = 0
+    useEtebaseStore.setState({ offlineReplayBlocked: false })
+    await useSyncStore.getState().replayOfflineQueue()
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect(await getAll(queueGuard())).toHaveLength(1)
   })
 
   it('real createItem fallback persists the active fingerprint and is visible to guarded count and replay', async () => {

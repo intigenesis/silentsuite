@@ -7,6 +7,7 @@ import {
   COLLECTION_TYPE_PREFERENCES, COLLECTION_TYPE_NOTES,
 } from '@silentsuite/core'
 import { collectionKeyPinStore, ensureFingerprint } from '../data-cache'
+import { isDisplayOnlyNotebook, notebookListedFromCopy } from '../display-only-notebooks'
 import type { OfflineAccess } from '../offline-admission'
 import { commitOfflineSnapshot, readOfflineSnapshot, type AcceptedSnapshot } from '../offline-copy'
 import { offlineDatabase, wipeOfflineGeneration } from '../offline-generation'
@@ -454,6 +455,9 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved', 'replay dur
     const local = useEtebaseStore.getState()
     expect(local.offlineReplayBlocked).toBe(true)
     expect(local.collections.notes[0].accessLevel).toBe(0)
+    // Listed for display only: no Notes screen reads that level as its owner making it read-only.
+    expect(isDisplayOnlyNotebook(local.collections.notes[0])).toBe(true)
+    expect(notebookListedFromCopy(local.collections.notes[0].uid)).toBe(true)
     expect(local.itemCache.get(note.uid).etag).toBe(note.etag)
     expect(local.itemTypeMap.get(note.uid)).toBe('notes')
     expect(local.itemCollectionMap.get(note.uid)).toBe(collection.uid)
@@ -484,6 +488,9 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved', 'replay dur
     const live = useEtebaseStore.getState()
     expect(live.offlineReplayBlocked).toBe(false)
     expect(live.collections.notes[0].accessLevel).toBe(1)
+    // The server's notebook replaces the copy's, and so does the notebook list built from it.
+    expect(isDisplayOnlyNotebook(live.collections.notes[0])).toBe(false)
+    expect(notebookListedFromCopy(live.collections.notes[0].uid)).toBe(false)
     const engine = live.syncEngine!
     if (scenario !== 'sync') {
       const write = vi.spyOn(core, 'updateItemIfUnchanged').mockResolvedValue({ kind: 'saved', item: note, etag: 'saved' })

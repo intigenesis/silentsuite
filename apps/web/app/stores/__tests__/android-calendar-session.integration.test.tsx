@@ -405,13 +405,32 @@ describe('Android calendar session and offline deletions', () => {
     expect(await pendingItems()).toEqual(['event-a', 'event-b', 'ownerless'])
   })
 
-  it('continues to refuse creating an event while offline', async () => {
+  it('encrypts a new event offline and uploads it once on reconnect', async () => {
     await login()
     await initializeVault()
-    await expect(useCalendarStore.getState().createEvent(event)).rejects.toThrow()
+    const draft = await useCalendarStore.getState().createEvent(event)
     expect(sdk.createItem).toHaveBeenCalledTimes(1)
-    expect(showErrorToast).toHaveBeenCalledWith('Failed to save event for offline sync. Please try again.')
-    expect(await pendingItems()).toEqual([])
+    expect(showErrorToast).not.toHaveBeenCalled()
+    const queued = await getAll()
+    expect(queued).toEqual([expect.objectContaining({ type: 'create', tempId: draft.id, sealed: expect.anything() })])
+    expect(JSON.stringify(queued)).not.toContain(event.title)
+    sdk.createItem.mockClear().mockResolvedValueOnce(item('uploaded'))
+    expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+    expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+    expect(sdk.createItem).toHaveBeenCalledTimes(1)
+    expect(await getAll()).toEqual([])
+  })
+
+  it('refuses creating an event offline when encryption fails', async () => {
+    await login()
+    await initializeVault()
+    const encrypt = vi.spyOn(crypto.subtle, 'encrypt').mockRejectedValueOnce(new Error('Encryption unavailable'))
+    try {
+      await expect(useCalendarStore.getState().createEvent(event)).rejects.toThrow()
+      expect(sdk.createItem).toHaveBeenCalledTimes(1)
+      expect(showErrorToast).toHaveBeenCalledWith('Failed to save event for offline sync. Please try again.')
+      expect(await pendingItems()).toEqual([])
+    } finally { encrypt.mockRestore() }
   })
 })
 

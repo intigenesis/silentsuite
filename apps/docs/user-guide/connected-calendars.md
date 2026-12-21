@@ -1,6 +1,8 @@
 # Connected calendars (Experimental)
 
-This experimental feature is planned and unavailable on the hosted service. On a server with support enabled, you can bring events from a CalDAV provider into [Calendar](./calendar.md) and, if you choose, send edits back. The SilentSuite server checks for changes even when all your devices are offline. This feature is off by default and requires a server that supports it.
+You can bring events from a CalDAV provider into [Calendar](./calendar.md) and, if you choose, send edits back. The SilentSuite server checks for changes even when all your devices are offline.
+
+Connected calendars are off by default. To add a calendar in the web app, your server must have calendar sync enabled. On the hosted service, you also need active access. If **Manage CalDAV connections** says server sync is disabled, you can still disconnect existing calendars.
 
 ::: warning The server can read connected calendars
 To find your calendars, you send the provider address, username and app password to your SilentSuite server. The server uses them to sign in to your provider. If you connect a calendar, the server keeps the login and a copy of the selected calendar, including event details, organizer and attendee addresses and any changes you submit. Even **Read only** gives the server access to these details.
@@ -25,7 +27,7 @@ Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge
 
 You can connect up to eight calendars. The list from **Find calendars** expires after five minutes. If it expires, cancel and start again. The server removes unused discovery data during cleanup.
 
-On Android, the **Connected calendars** switch is under **CalDAV** in the Android settings in SilentSuite. With calendar system sync and calendar permission enabled, Android also gets a copy. Other apps with calendar access on that device may be able to read it.
+On Android, look under **CalDAV** in SilentSuite’s Android settings. If your version has a **Connected calendars** switch, turn it on to sync a copy to Android. You also need to enable calendar system sync and grant calendar permission. Other apps with calendar access on that device may be able to read it.
 
 ## Check an edit
 

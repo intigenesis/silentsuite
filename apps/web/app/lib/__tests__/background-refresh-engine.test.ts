@@ -266,6 +266,7 @@ it('B4: pending and held queue entries, legacy rows of two accounts included, st
       const tx = open.result.transaction('mutations', 'readwrite')
       const store = tx.objectStore('mutations')
       store.put(row('pending', {}))
+      store.put(row('create', { type: 'create', itemUid: undefined, tempId: 'draft', sealed: { iv: [], ct: [] } }))
       store.put(row('held', { collectionType: 'tasks', collectionUid: 'list', held: 'retry-exhausted', status: 'failed', retries: 9 }))
       // Legacy plaintext rows the open app would purge, of this account and another one.
       store.put(row('legacy-a', { content: 'BEGIN:VCALENDAR' }))

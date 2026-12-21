@@ -27,6 +27,7 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { discardChangedKeptChanges, discardUnreadableKeptChanges, useKeptChangesStore } from '@/app/lib/kept-changes'
 import { logger } from '@/app/lib/logger'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
+import { isDisplayOnlyNotebook } from '@/app/lib/display-only-notebooks'
 
 type HeldReason = NonNullable<QueueEntry['held']>
 
@@ -39,6 +40,9 @@ const HELD_TEXT: Record<HeldReason, string> = {
   // Also refused note text kept on this device (#1113 D1), which was not an offline edit.
   'base-changed': 'heldBaseChanged',
 }
+
+/** The Etebase access level of a member who can read a notebook but not write to it. */
+const READ_ONLY_ACCESS_LEVEL = 0
 
 /** The label of a row whose item no current store names; nothing is read from the kept record. */
 const FALLBACK_LABEL: Partial<Record<QueueEntry['collectionType'], string>> = { notes: 'fallbackNote', contacts: 'fallbackContact' }
@@ -263,7 +267,14 @@ export function PendingSyncBanner() {
   const heldText = (notice: QueueNotice): string => {
     const notebookGone = notice.collectionType === 'notes' && notice.collectionUid !== undefined
       && (isNotebookKnownDeleted(notice.collectionUid) || (notesLoaded && !notebooks.some((notebook) => notebook.uid === notice.collectionUid)))
-    return notice.held === 'retry-exhausted' && notebookGone ? HELD_TEXT['target-missing'] : HELD_TEXT[notice.held!]
+    if (notice.held === 'retry-exhausted' && notebookGone) return HELD_TEXT['target-missing']
+    // Note text held because this account can no longer edit its notebook (its owner made it
+    // read-only) is kept as 'retry-exhausted' too: the row says so, from the notebook as listed.
+    // Not a notebook the offline copy lists until the server's replaces it: it lists every one at level 0.
+    const notebookReadOnly = notice.collectionType === 'notes'
+      && notebooks.some((notebook) => notebook.uid === notice.collectionUid && notebook.accessLevel === READ_ONLY_ACCESS_LEVEL && !isDisplayOnlyNotebook(notebook))
+    if (notice.held === 'retry-exhausted' && notebookReadOnly) return 'heldReadOnly'
+    return HELD_TEXT[notice.held!]
   }
 
   return (
@@ -331,8 +342,9 @@ export function PendingSyncBanner() {
       )}
 
       {/* Held and legacy records (#744 §12): each action is bound to its record and the rendered account. */}
-      {/* Note text kept because its notebook was deleted elsewhere or left this account (a refused save is
-          kept as 'retry-exhausted') says that, the present fact, rather than that the server did not confirm it. */}
+      {/* Note text kept because its notebook was deleted elsewhere, left this account or turned read-only for it
+          (a refused save is kept as 'retry-exhausted') says that, the present fact, rather than that the server
+          did not confirm it. */}
       {renderGuard && notices.map((notice) => {
         const title = titleOf(notice)
         return (

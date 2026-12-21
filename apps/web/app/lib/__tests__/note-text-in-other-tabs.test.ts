@@ -1,6 +1,6 @@
 // @vitest-environment node
-// The held record messages to other tabs (#1113 D1): a Discard, a record write and a removal
-// of several, what each carries, what a listener accepts, and what happens without
+// The held record messages to other tabs (#1113 D1): a Discard, a record write, a removal
+// of several and a record replay held as read-only, what each carries, what a listener accepts, and what happens without
 // BroadcastChannel or outside a page.
 // Each "tab" is its own copy of the module, sharing an in-memory BroadcastChannel.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,8 @@ function heard() {
   const discarded = vi.fn()
   const written = vi.fn()
   const removed = vi.fn()
-  return { listeners: { discarded, written, removed }, discarded, written, removed }
+  const readOnly = vi.fn()
+  return { listeners: { discarded, written, removed, readOnly }, discarded, written, removed, readOnly }
 }
 
 describe('telling other tabs that a held note record was discarded or written', () => {
@@ -48,11 +49,13 @@ describe('telling other tabs that a held note record was discarded or written', 
     tab.postHeldRecordDiscarded('note-1', 'record-1')
     tab.postHeldRecordWritten('note-1', 'record-1', 3)
     tab.postHeldRecordsRemoved()
+    tab.postHeldRecordReadOnly('note-1', 'record-1')
 
     expect(channels.posted).toEqual([
       { name: CHANNEL, data: { type: 'held-record-discarded', noteId: 'note-1', recordId: 'record-1' } },
       { name: CHANNEL, data: { type: 'held-record-written', noteId: 'note-1', recordId: 'record-1', rev: 3 } },
       { name: CHANNEL, data: { type: 'held-records-removed' } },
+      { name: CHANNEL, data: { type: 'held-record-read-only', noteId: 'note-1', recordId: 'record-1' } },
     ])
   })
 
@@ -67,19 +70,22 @@ describe('telling other tabs that a held note record was discarded or written', 
     a.postHeldRecordDiscarded('note-1', 'record-1')
     a.postHeldRecordWritten('note-2', 'record-2', 4)
     a.postHeldRecordsRemoved()
+    a.postHeldRecordReadOnly('note-3', 'record-3')
     await tasks()
 
     expect(inB.discarded.mock.calls).toEqual([['note-1', 'record-1']])
     expect(inB.written.mock.calls).toEqual([['note-2', 'record-2', 4]])
     expect(inB.removed).toHaveBeenCalledTimes(1)
+    expect(inB.readOnly.mock.calls).toEqual([['note-3', 'record-3']])
     expect(inA.discarded).not.toHaveBeenCalled()
     expect(inA.written).not.toHaveBeenCalled()
     expect(inA.removed).not.toHaveBeenCalled()
+    expect(inA.readOnly).not.toHaveBeenCalled()
   })
 
   it('ignores a message that is not exactly a removal, or a discard or a write with string ids and a revision', async () => {
     const tab = await openTab()
-    const { listeners, discarded, written, removed } = heard()
+    const { listeners, discarded, written, removed, readOnly } = heard()
     tab.listenForHeldRecordChanges(listeners)
     const other = new BroadcastChannel(CHANNEL)
 
@@ -101,18 +107,28 @@ describe('telling other tabs that a held note record was discarded or written', 
       { type: 'held-record-written', noteId: 'note-1', recordId: 'record-1', rev: 2.5 },
       { type: 'held-record-written', noteId: 'note-1', recordId: 'record-1', rev: Number.MAX_SAFE_INTEGER + 1 },
       { type: 'held-record-written', noteId: 7, recordId: 'record-1', rev: 3 },
+      { type: 'held-record-read-only', noteId: 'note-1' },
+      { type: 'held-record-read-only', recordId: 'record-1' },
+      { type: 'held-record-read-only', noteId: '', recordId: 'record-1' },
+      { type: 'held-record-read-only', noteId: 'note-1', recordId: '' },
+      { type: 'held-record-read-only', noteId: 'note-1', recordId: 7 },
+      { type: 'held-record-read-only', noteId: ['note-1'], recordId: 'record-1' },
+      { kind: 'held-record-read-only', noteId: 'note-1', recordId: 'record-1' },
     ]) other.postMessage(data)
     await tasks()
     expect(discarded).not.toHaveBeenCalled()
     expect(written).not.toHaveBeenCalled()
     expect(removed).not.toHaveBeenCalled()
+    expect(readOnly).not.toHaveBeenCalled()
 
     // Control: the same channel delivers well-formed ones.
     other.postMessage({ type: 'held-record-discarded', noteId: 'note-1', recordId: 'record-1' })
     other.postMessage({ type: 'held-record-written', noteId: 'note-1', recordId: 'record-1', rev: 3 })
+    other.postMessage({ type: 'held-record-read-only', noteId: 'note-1', recordId: 'record-1' })
     await tasks()
     expect(discarded.mock.calls).toEqual([['note-1', 'record-1']])
     expect(written.mock.calls).toEqual([['note-1', 'record-1', 3]])
+    expect(readOnly.mock.calls).toEqual([['note-1', 'record-1']])
     other.close()
   })
 
@@ -137,6 +153,7 @@ describe('telling other tabs that a held note record was discarded or written', 
       expect(() => tab.postHeldRecordDiscarded('note-1', 'record-1')).not.toThrow()
       expect(() => tab.postHeldRecordWritten('note-1', 'record-1', 2)).not.toThrow()
       expect(() => tab.postHeldRecordsRemoved()).not.toThrow()
+      expect(() => tab.postHeldRecordReadOnly('note-1', 'record-1')).not.toThrow()
     } finally {
       if (original) Object.defineProperty(globalThis, 'BroadcastChannel', original)
       channels = installBroadcastChannels()
@@ -151,6 +168,7 @@ describe('telling other tabs that a held note record was discarded or written', 
     tab.listenForHeldRecordChanges(heard().listeners)
     tab.postHeldRecordDiscarded('note-1', 'record-1')
     tab.postHeldRecordWritten('note-1', 'record-1', 2)
+    tab.postHeldRecordReadOnly('note-1', 'record-1')
 
     expect(channels.open()).toEqual([])
     expect(channels.posted).toEqual([])

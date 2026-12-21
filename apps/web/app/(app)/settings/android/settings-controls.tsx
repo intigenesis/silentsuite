@@ -467,13 +467,16 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                   {repairs?.batteryRestricted && repair(t('batteryRestricted'), action(t('batterySettings'), { operation: 'openBatterySettings', args: {} }))}
                   {integrationTypes.map(type => {
                     const current = account?.integrations[type]
+                    const labels = type === 'tasks'
+                      ? { ...modeLabels, androidOnly: `${modeLabels.androidOnly} (${t('notRecommended')})` }
+                      : modeLabels
                     const showTasks = repairs && type === 'tasks' && current?.mode !== 'webOnly'
                     const missing = showTasks && repairs.taskProvider === 'none'
                     const selected = showTasks && !missing && !repairs.installTasksOrg && !repairs.installOpenTasks
                       ? (repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks') : null
                     return (
                       <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined} className="space-y-1">
-                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode} options={integrationModes} labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode} options={integrationModes} labels={labels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
                         {!repairs ? (
                           <>
                             {current && <p className="text-xs text-[rgb(var(--muted))]">{availabilityLabels[current.availability]} · {current.automatic ? t('automaticSyncOn') : t('automaticSyncOff')}</p>}

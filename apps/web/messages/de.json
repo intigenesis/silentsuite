@@ -310,6 +310,9 @@
     "copyFailedElsewhere": "Nicht kopiert: Eine frühere Kopie dieses Textes ist vielleicht schon in <notebook></notebook>. Wähle dieses Notizbuch, um deinen Text auf diese Kopie zu speichern, statt eine zweite anzulegen.",
     "notebookUnavailable": "Das Notizbuch dieser Notiz ist für dieses Konto nicht mehr verfügbar, daher wurde dein Text nicht gespeichert. Dein Text ist noch hier. Wähle unten ein Notizbuch, um ihn dort als Kopie zu speichern.",
     "notebookUnavailableNoTarget": "Das Notizbuch dieser Notiz ist für dieses Konto nicht mehr verfügbar, daher wurde dein Text nicht gespeichert. Dein Text ist noch hier. Um ihn als Kopie zu speichern, füge ein Notizbuch hinzu oder blende ein ausgeblendetes ein und wähle es dann unten.",
+    "notebookReadOnly": "Du kannst das Notizbuch dieser Notiz nicht mehr bearbeiten, daher wurde dein Text nicht gespeichert. Dein Text ist noch hier. Wähle unten ein Notizbuch, um ihn dort als Kopie zu speichern.",
+    "notebookReadOnlyNoTarget": "Du kannst das Notizbuch dieser Notiz nicht mehr bearbeiten, daher wurde dein Text nicht gespeichert. Dein Text ist noch hier. Um ihn als Kopie zu speichern, füge ein Notizbuch hinzu oder blende ein ausgeblendetes ein und wähle es dann unten.",
+    "textLetGo": "Dieser Text wurde nicht gespeichert: Er wurde in diesem Browser verworfen, oder ein anderer Tab hat neueren Text für diese Notiz behalten. Dein Text ist noch hier. Bearbeite ihn, um ihn zu speichern, oder speichere ihn als Kopie.",
     "copyTargetLabel": "Notizbuch für die Kopie",
     "copyTargetPlaceholder": "Notizbuch wählen",
     "allNotebooks": "Alle Notizbücher",
@@ -551,6 +554,7 @@
     "next": "Weiter"
   },
   "AndroidSettings": {
+    "notRecommended": "Nicht empfohlen",
     "reminders": "Erinnerungen",
     "disableReminders": "Erinnerungen ausschalten",
     "enableReminders": "In SilentSuite benachrichtigen",
@@ -1043,6 +1047,7 @@
     "legacyPaused": "Kann nicht überprüft werden und wird nicht automatisch gesendet; Änderungen pausiert.",
     "heldRetryExhausted": "Der Server hat diese Änderung nicht bestätigt. Sie bleibt auf diesem Gerät gespeichert.",
     "heldTargetMissing": "Nicht auf dem Server gespeichert: Dieser Eintrag wurde gelöscht oder ist für dieses Konto nicht verfügbar. Deine Änderung bleibt auf diesem Gerät gespeichert.",
+    "heldReadOnly": "Nicht auf dem Server gespeichert: Du kannst das Notizbuch dieser Notiz nicht mehr bearbeiten. Deine Änderung bleibt auf diesem Gerät gespeichert. „Erneut versuchen“ speichert sie, sobald du das Notizbuch wieder bearbeiten kannst; bis dahin bringt es die Änderung zurück in die Notiz, wo du sie als Kopie speichern kannst.",
     "heldUnreadable": "Kann auf diesem Gerät gerade nicht gelesen werden; möglicherweise wurde sie nicht gespeichert.",
     "heldBaseChanged": "Nicht auf dem Server gespeichert: Dieser Eintrag wurde nach deiner Änderung an anderer Stelle geändert und deshalb nicht überschrieben. Deine Änderung bleibt auf diesem Gerät gespeichert.",
     "keptChanged": "{count, plural, one {# Änderung, die beim Ende einer Sitzung aufbewahrt wurde, wird nicht gesendet: Der zugehörige Eintrag wurde seitdem auf dem Server geändert oder gelöscht.} other {# Änderungen, die beim Ende einer Sitzung aufbewahrt wurden, werden nicht gesendet: Die zugehörigen Einträge wurden seitdem auf dem Server geändert oder gelöscht.}}",

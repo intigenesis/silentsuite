@@ -13,6 +13,7 @@ const icons = { calendar: CalendarDays, contacts: Users, tasks: ListChecks }
 
 export function AndroidSyncSetup() {
   const t = useTranslations('SyncSetup')
+  const settings = useTranslations('AndroidSettings')
   const [modes, setModes] = useState(recommended)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -63,7 +64,7 @@ export function AndroidSyncSetup() {
                       checked={modes[type] === mode}
                       onChange={() => setModes((current) => ({ ...current, [type]: mode }))}
                     />
-                    {t(mode)}
+                    {t(mode)}{type === 'tasks' && mode === 'androidOnly' && ` (${settings('notRecommended')})`}
                   </label>
                 ))}
               </div>

@@ -781,7 +781,7 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
 
     const [queued] = (await getAll(queueGuard())).filter((record) => record.itemUid === landed.uid)
     expect(await casStub(queued!.id, queued!.rev, 'delete', queueGuard())).toBe(true)
-    expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!)).toEqual({ kind: 'copied', id: landed.uid })
+    expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!)).toEqual({ kind: 'copied', id: landed.uid, notebookId: collection.uid })
     await reload(collection, peerItem)
     expect(getHeldNoteDraft(item.uid)).toBeUndefined()
     expect(getHeldNoteDraft(landed.uid)?.draft.content).toBe(NEWER)
