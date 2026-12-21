@@ -237,6 +237,24 @@ describe('NotebookListPanel', () => {
     expect(classes).toEqual(expect.arrayContaining(['text-xs', 'max-md:text-base', '[@media(pointer:coarse)]:text-base']))
   })
 
+  // The note title field's settings (NoteTitleField.tsx).
+  const writingAidsOff = { spellcheck: 'false', writingsuggestions: 'false', autocomplete: 'off', 'data-gramm': 'false' }
+
+  it('turns off browser writing aids on the new notebook name field, as on the note title', () => {
+    renderWithIntl(<NotebookListPanel />)
+    fireEvent.click(screen.getByLabelText('Add notebook'))
+    const field = screen.getByLabelText('Notebook name')
+    for (const [attribute, value] of Object.entries(writingAidsOff)) expect(field).toHaveAttribute(attribute, value)
+  })
+
+  it('turns off browser writing aids on the rename notebook field, as on the note title', () => {
+    renderWithIntl(<NotebookListPanel />)
+    fireEvent.click(screen.getByLabelText('Open Personal actions'))
+    fireEvent.click(screen.getByText('Rename'))
+    const field = screen.getByLabelText('Rename Personal')
+    for (const [attribute, value] of Object.entries(writingAidsOff)) expect(field).toHaveAttribute(attribute, value)
+  })
+
   it('leaves the default notebook unchanged when it creates one', async () => {
     mockEtebaseState.createCollection.mockResolvedValue('notes-4')
     renderWithIntl(<NotebookListPanel />)

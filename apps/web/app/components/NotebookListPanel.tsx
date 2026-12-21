@@ -189,6 +189,7 @@ export function NotebookListPanel() {
             deleteLabel={t('deleteNotebook')}
             // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
             renameInputClassName="max-md:text-base [@media(pointer:coarse)]:text-base"
+            renameWritingAidsOff
             newItem={canWriteNotebook(list)
               ? { label: t('newNoteInNotebook', { name: list.name }), disabled: !createInNotebook || !!atLimitFor?.(list.id), onClick: () => createInNotebook?.(list.id) }
               : null}
@@ -233,6 +234,12 @@ export function NotebookListPanel() {
               }}
               placeholder={t('notebookName')}
               aria-label={t('notebookName')}
+              // The note title field's writing-aid settings (NoteTitleField.tsx).
+              spellCheck={false}
+              // Not in React's attribute types yet.
+              {...{ writingsuggestions: 'false' }}
+              autoComplete="off"
+              data-gramm="false"
               // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
               className="flex-1 min-w-0 bg-transparent text-xs max-md:text-base [@media(pointer:coarse)]:text-base text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] rounded focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
             />

@@ -712,3 +712,13 @@ describe('CollectionListItem default star in the menu', () => {
     expect(star?.getAttribute('class')).not.toContain('amber')
   })
 })
+
+describe('CollectionListItem rename field', () => {
+  it('keeps the browser writing aids without the Notes-only setting', () => {
+    renderItem()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const field = screen.getByLabelText('Rename Personal')
+    for (const attribute of ['spellcheck', 'writingsuggestions', 'autocomplete', 'data-gramm']) expect(field).not.toHaveAttribute(attribute)
+  })
+})

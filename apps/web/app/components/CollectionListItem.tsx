@@ -27,6 +27,11 @@ interface CollectionListItemProps {
   /** Extra classes for the rename field. Absent for Calendar, Contacts and Tasks, which keep the base size. */
   renameInputClassName?: string
   /**
+   * Notes only: the rename field takes the note title field's writing-aid settings. Absent for
+   * Calendar, Contacts and Tasks, whose rename field keeps the browser defaults.
+   */
+  renameWritingAidsOff?: boolean
+  /**
    * Notes only: a button before the actions button that starts a new item in this collection.
    * null keeps its room on a row that cannot take one, so the counts line up. Absent for
    * Calendar, Contacts and Tasks, whose rows keep their width.
@@ -56,6 +61,12 @@ interface CollectionListItemProps {
 /** The longest gap between two clicks that still count as one double-click on a name. */
 const DOUBLE_CLICK_MS = 600
 
+/**
+ * The note title field's writing-aid settings (NoteTitleField.tsx). writingsuggestions is not in
+ * React's attribute types yet, so it goes in through a spread.
+ */
+const WRITING_AIDS_OFF = { spellCheck: false, writingsuggestions: 'false', autoComplete: 'off', 'data-gramm': 'false' } as const
+
 export function CollectionListItem({
   name,
   color,
@@ -70,6 +81,7 @@ export function CollectionListItem({
   count,
   countLabel,
   renameInputClassName,
+  renameWritingAidsOff,
   newItem,
   selection,
   onToggleVisibility,
@@ -242,6 +254,7 @@ export function CollectionListItem({
               }
             }}
             aria-label={t('renameNamed', { name })}
+            {...(renameWritingAidsOff ? WRITING_AIDS_OFF : {})}
             className={`w-full rounded bg-transparent text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
               renameInputClassName ? ` ${renameInputClassName}` : ''
             }`}

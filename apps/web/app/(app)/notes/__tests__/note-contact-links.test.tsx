@@ -148,7 +148,9 @@ describe('private Notes and Contacts links', () => {
     fireEvent.click(dialog.getByRole('checkbox', { name: 'Mara second-contact@example.invalid' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Link 2 contacts' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(opener).toHaveFocus()
+    // The dialog closes after the saves resolve, outside act: React removes it in its commit and runs
+    // the focus restore in a passive-effect task scheduled afterward, which the wait above can beat.
+    await waitFor(() => expect(opener).toHaveFocus())
     expect(mocks.setLinked.mock.calls).toEqual([
       [linkedNote.id, linkedContact.id, true],
       [linkedNote.id, secondContact.id, true],
