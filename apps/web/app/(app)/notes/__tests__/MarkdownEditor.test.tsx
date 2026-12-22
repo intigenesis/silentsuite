@@ -287,6 +287,88 @@ describe('MarkdownEditor', () => {
     expect(view.state.doc.toString()).toBe('**adopted** words then mine')
   })
 
+  describe('the selection when a value from outside is adopted', () => {
+    // In these texts "[" and "]" are the ends of the selection, and "|" is a cursor.
+    const placed = (marked: string) => {
+      const text = marked.replace(/[[\]|]/g, '')
+      const cursor = marked.indexOf('|')
+      return cursor >= 0
+        ? { text, from: cursor, to: cursor }
+        : { text, from: marked.indexOf('['), to: marked.indexOf(']') - 1 }
+    }
+    // One UTF-16 half is the same in both of each pair: the first half, then the second.
+    const [GRINNING, SMILING] = [String.fromCodePoint(0x1f600), String.fromCodePoint(0x1f603)]
+    const NEUTRAL_KING = String.fromCodePoint(0x1fa00)
+
+    it.each([
+      // The selected text is outside the change: it stays selected.
+      ['text added after it', 'Buy [rice] and eggs\nCall Ana', 'Buy [rice] and eggs\nCall Ana\nAdded elsewhere'],
+      ['text added before it', 'Buy [rice] and eggs\nCall Ana', 'Added elsewhere\nBuy [rice] and eggs\nCall Ana'],
+      ['text removed before it', 'Old line\nBuy [rice] and eggs', 'Buy [rice] and eggs'],
+      ['a word added right before it', 'Buy [rice] and eggs', 'Buy brown [rice] and eggs'],
+      ['a word added right after it', 'Buy [rice]', 'Buy [rice], milk'],
+      ['a line added below a whole selected note', '[Buy rice]', '[Buy rice]\nAdded elsewhere'],
+      // The change is within the selected text: both ends keep their text.
+      ['text added within it', 'Buy [rice and eggs] today', 'Buy [rice, milk and eggs] today'],
+      // The selected text is in the change, or the change reaches into it: a cursor there.
+      ['the selected word replaced', 'Buy [rice] and eggs', 'Buy |pasta and eggs'],
+      ['the selected word removed', 'Buy [rice ]and eggs', 'Buy |and eggs'],
+      ['a change that reaches into its start', 'List\nBuy [rice and] eggs', 'List\n|Get milk and eggs'],
+      ['a change that reaches into its end', 'Buy [rice and] eggs', 'Buy rice |or milk'],
+      ['a whole selected note replaced', '[Buy rice]', '|Call Ana'],
+      ['the note emptied', 'Buy [rice] and eggs', '|'],
+      // A cursor stays with its text, or goes to the change it was in.
+      ['text added before a cursor', 'Buy rice| and eggs', 'Added elsewhere\nBuy rice| and eggs'],
+      ['text removed before a cursor', 'Old line\nBuy rice| and eggs', 'Buy rice| and eggs'],
+      ['text added after a cursor', 'Buy rice| and eggs', 'Buy rice| and eggs\nAdded elsewhere'],
+      ['text added below a cursor at the end', 'Call Ana|', 'Call Ana|\nAdded elsewhere'],
+      ['the word around a cursor replaced', 'Buy bro|wn rice', 'Buy |white rice'],
+      ['changes on both sides of a cursor', 'List\nOne\nBuy| rice\nTwo', 'List\n|1\nBuy rice\n2'],
+      ['text in a note that was empty', '|', '|Added elsewhere'],
+      // The change never starts or ends in the middle of an emoji.
+      ['an emoji replaced by one with the same first half', `a ${GRINNING} o|n b`, `a |${SMILING} off b`],
+      ['a selected emoji replaced by one with the same second half', `a [${GRINNING}] b`, `a |${NEUTRAL_KING} b`],
+    ])('%s', (_name, before, after) => {
+      const start = placed(before)
+      const expected = placed(after)
+      for (const backward of start.from === start.to ? [false] : [false, true]) {
+        const onChange = vi.fn()
+        const { container, rerender, unmount } = render(<MarkdownEditor value={start.text} onChange={onChange} ariaLabel="Note body" />)
+        const view = viewOf(container)
+        select(view, backward ? start.to : start.from, backward ? start.from : start.to)
+
+        rerender(<MarkdownEditor value={expected.text} onChange={onChange} ariaLabel="Note body" />)
+
+        const { from, to, anchor, head } = view.state.selection.main
+        expect(view.state.doc.toString()).toBe(expected.text)
+        expect({ from, to }).toEqual({ from: expected.from, to: expected.to })
+        if (from !== to) expect(anchor > head).toBe(backward)
+        expect(onChange).not.toHaveBeenCalled()
+
+        type(view, 'x')
+        expect(onChange).toHaveBeenLastCalledWith(`${expected.text.slice(0, expected.from)}x${expected.text.slice(expected.to)}`)
+        unmount()
+      }
+    })
+
+    it('measures in the document, whose lines end in LF, when the value has CR LF', () => {
+      const { container, rerender } = render(<MarkdownEditor value={'One\r\nTwo\r\nBuy rice\r\nCall Ana'} onChange={() => {}} ariaLabel="Note body" />)
+      const view = viewOf(container)
+      select(view, 12, 16)
+      expect(selectedText(view)).toBe('rice')
+
+      rerender(<MarkdownEditor value={'One\r\nTwo and a half\r\nBuy rice\r\nCall Ana'} onChange={() => {}} ariaLabel="Note body" />)
+
+      expect(view.state.doc.toString()).toBe('One\nTwo and a half\nBuy rice\nCall Ana')
+      expect(selectedText(view)).toBe('rice')
+
+      // The same lines with the other line ending: nothing in the document changes.
+      rerender(<MarkdownEditor value={'One\nTwo and a half\nBuy rice\nCall Ana'} onChange={() => {}} ariaLabel="Note body" />)
+      rerender(<MarkdownEditor value={'One\r\nTwo and a half\r\nBuy rice\r\nCall Ana'} onChange={() => {}} ariaLabel="Note body" />)
+      expect(selectedText(view)).toBe('rice')
+    })
+  })
+
   it('blocks editing while read-only and re-enables it afterwards', () => {
     const { container, rerender } = render(<MarkdownEditor value="locked" onChange={() => {}} ariaLabel="Note body" readOnly />)
     const view = viewOf(container)

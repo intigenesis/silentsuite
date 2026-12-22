@@ -190,4 +190,39 @@ describe('NotesPage with the real editor', () => {
     expect(editor.state.doc.toString()).toBe('milk from the other device')
     expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
   })
+
+  it('saves an adopted version with only the selected word replaced by the key typed next', async () => {
+    vi.useFakeTimers()
+    storeMock.noteState.notes = [note({ content: 'Buy rice and eggs\nCall Ana' })]
+    const view = renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Groceries/ }))
+    const editor = await noteEditor()
+    act(() => editor.focus())
+    act(() => editor.dispatch({ selection: { anchor: 4, head: 8 } }))
+
+    // Another device adds a line, and the clean editor adopts it.
+    storeMock.noteState.notes = [note({ content: 'Buy rice and eggs\nCall Ana\nAdded elsewhere', revision: 'r3' })]
+    view.rerender(<NotesPage />)
+    expect(document.getSelection()?.toString()).toBe('rice')
+
+    // jsdom does not type: this is what a browser does with a key, on the selection the page holds.
+    await act(async () => {
+      const selection = document.getSelection()!
+      const range = selection.getRangeAt(0)
+      range.deleteContents()
+      const typed = document.createTextNode('x')
+      range.insertNode(typed)
+      selection.collapse(typed, 1)
+      await vi.advanceTimersByTimeAsync(60)
+    })
+    await waitPastSaveDelay()
+
+    // Before the fix the whole note was selected in the page, and one key replaced it.
+    expect(storeMock.noteState.updateNote.mock.calls.map(([, draft]) => draft.content)).toEqual(['Buy x and eggs\nCall Ana\nAdded elsewhere'])
+    expect(storeMock.noteState.updateNote).toHaveBeenLastCalledWith(
+      'note-1',
+      expect.anything(),
+      expect.objectContaining({ base: { title: 'Groceries', content: 'Buy rice and eggs\nCall Ana\nAdded elsewhere', revision: 'r3' } }),
+    )
+  })
 })

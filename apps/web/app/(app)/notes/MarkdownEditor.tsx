@@ -899,6 +899,42 @@ function refuseInputWithoutText(report: (refused: RefusedInput) => void): Extens
 }
 
 /**
+ * The one part of `before` that a value from outside changes: with `insert` in place of `from` to
+ * `to`, it reads as `after`. It never starts or ends between the two halves of an emoji, so a
+ * cursor put there cannot split one.
+ */
+function changedPart(before: string, after: string): { from: number; to: number; insert: string } {
+  const shorter = Math.min(before.length, after.length)
+  let start = 0
+  while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) start += 1
+  if (start > 0 && /[\uD800-\uDBFF]/.test(before[start - 1])) start -= 1
+  let tail = 0
+  while (tail < shorter - start && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail += 1
+  if (tail > 0 && /[\uDC00-\uDFFF]/.test(before[before.length - tail])) tail -= 1
+  return { from: start, to: before.length - tail, insert: after.slice(start, after.length - tail) }
+}
+
+/**
+ * The selection after such a change: each end stays with its text. Selected text that the change
+ * replaced, or reaches into from one side, is no longer what was selected, so a cursor is left at
+ * the change and the next key deletes nothing. Left to itself, CodeMirror maps the ends of a
+ * selection inside a replaced part past each other: the browser then selects text that is not
+ * drawn as selected, up to the whole note, and one key replaces it.
+ */
+function selectionAfter(range: SelectionRange, change: { from: number; to: number; insert: string }): { anchor: number; head: number } {
+  const { from, to } = change
+  const shift = change.insert.length - (to - from)
+  const inside = (pos: number) => pos > from && pos < to
+  const replaced = !range.empty && range.from >= from && range.to <= to
+  if (replaced || inside(range.from) || inside(range.to)) return { anchor: from, head: from }
+  // Text added exactly at an end stays outside the selection, and after a cursor.
+  const end = range.to <= from ? range.to : range.to + shift
+  if (range.empty) return { anchor: end, head: end }
+  const start = range.from >= to ? range.from + shift : range.from
+  return range.anchor <= range.head ? { anchor: start, head: end } : { anchor: end, head: start }
+}
+
+/**
  * Plain-text Markdown editor built on CodeMirror 6: syntax highlighting, list
  * and quote continuation on Enter, Tab/Shift-Tab indentation, undo history
  * (redo on Mod-Shift-z everywhere and Ctrl-y outside macOS; it starts afresh
@@ -1022,7 +1058,9 @@ export function MarkdownEditor({
   }, [focusRequest])
 
   // A value that differs from the document came from outside (a sync refresh
-  // the parent adopted); replace the document without reporting it as an edit.
+  // the parent adopted); take it into the document without reporting it as an edit.
+  // Only the part that differs is replaced, and the selection is set with it: a
+  // replacement of the whole text leaves the cursor and the selection no place.
   // Undo starts afresh from that text. An older step would bring back the text
   // it replaced, or, mapped through the replacement, mix older local text into
   // it, and the parent would save either one as an edit. The replacement runs
@@ -1037,8 +1075,11 @@ export function MarkdownEditor({
     if (!view) return
     const current = view.state.doc.toString()
     if (current === value) return
+    // Compared as the document holds it: its lines end in LF, where the value may have CR LF.
+    const change = changedPart(current, view.state.toText(value).toString())
     view.dispatch({
-      changes: { from: 0, to: current.length, insert: value },
+      changes: change,
+      selection: selectionAfter(view.state.selection.main, change),
       annotations: externalChange.of(true),
       effects: compartments.history.reconfigure([]),
     })
