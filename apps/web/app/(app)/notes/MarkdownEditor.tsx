@@ -35,7 +35,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
-import { visibleTop } from './visible-area'
+import { keyboardOpen, visibleTop } from './visible-area'
 
 interface MarkdownEditorProps {
   value: string
@@ -257,10 +257,7 @@ const caretAboveNav = EditorView.scrollHandler.of((view) => {
 export function revealCaretAboveKeyboard(view: EditorView) {
   const viewport = window.visualViewport
   if (!viewport || view.contentDOM !== view.dom.ownerDocument.activeElement || Math.abs(viewport.scale - 1) >= 0.01) return
-  // innerHeight counts a horizontal scrollbar, which the visual viewport does not, so a desktop page that
-  // scrolls sideways would read as a keyboard. clientHeight leaves the scrollbar out.
-  const layoutHeight = view.dom.ownerDocument.documentElement.clientHeight || window.innerHeight
-  if (layoutHeight - viewport.height <= 1) return
+  if (!keyboardOpen(viewport)) return
   const { head, assoc } = view.state.selection.main
   const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
   // A selector list returns the first match in document order, which can be a secondary cursor.

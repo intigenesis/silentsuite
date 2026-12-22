@@ -11,3 +11,11 @@
 export function visibleTop(viewport: VisualViewport): number {
   return document.documentElement.getBoundingClientRect().top + viewport.pageTop
 }
+
+/** Whether an on-screen keyboard is up: it covers part of the page without resizing it. */
+export function keyboardOpen(viewport: VisualViewport): boolean {
+  // innerHeight counts a horizontal scrollbar, which the visual viewport does not, so a desktop page that
+  // scrolls sideways would read as a keyboard. clientHeight leaves the scrollbar out.
+  const layoutHeight = document.documentElement.clientHeight || window.innerHeight
+  return layoutHeight - viewport.height > 1
+}
