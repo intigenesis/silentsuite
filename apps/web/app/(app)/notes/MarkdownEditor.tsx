@@ -35,6 +35,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
+import { visibleTop } from './visible-area'
 
 interface MarkdownEditorProps {
   value: string
@@ -270,9 +271,10 @@ export function revealCaretAboveKeyboard(view: EditorView) {
   const pinned = bar && getComputedStyle(bar).position === 'sticky' ? bar : null
   const barHeight = pinned ? pinned.offsetHeight : 0
   // Where the bar really ends: below the app's header when the page is not panned up to it.
-  const coveredTo = pinned ? Math.max(viewport.offsetTop, pinned.getBoundingClientRect().bottom) : viewport.offsetTop
+  const seenFrom = visibleTop(viewport)
+  const coveredTo = pinned ? Math.max(seenFrom, pinned.getBoundingClientRect().bottom) : seenFrom
   const clearTop = coveredTo + 4
-  const clearBottom = viewport.offsetTop + viewport.height - 8
+  const clearBottom = seenFrom + viewport.height - 8
   if (caret.top >= clearTop && caret.bottom <= clearBottom) return
   cursor.style.scrollMarginTop = `${barHeight + 8}px`
   cursor.style.scrollMarginBottom = '12px'

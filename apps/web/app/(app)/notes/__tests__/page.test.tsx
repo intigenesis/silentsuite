@@ -2257,6 +2257,7 @@ describe('NotesPage', () => {
           configurable: true,
           value: {
             get offsetTop() { return viewport.offsetTop },
+            get pageTop() { return viewport.offsetTop },
             get height() { return viewport.height },
             addEventListener: (name: string, listener: () => void) => {
               if (!listeners.has(name)) listeners.set(name, new Set())

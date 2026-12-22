@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { visibleTop } from './visible-area'
 
 /**
  * The classes and parts that turn the top of an open note into one bar on a phone: Back beside
@@ -94,7 +95,7 @@ function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
       // Where the bar sits without the shift, so the next shift is measured from there.
       const natural = element.getBoundingClientRect().top - shift
       const areaTop = scrollArea ? scrollArea.getBoundingClientRect().top + scrollArea.clientTop : 0
-      const next = pinned ? Math.max(0, Math.round(Math.max(viewport.offsetTop, areaTop) - natural)) : 0
+      const next = pinned ? Math.max(0, Math.round(Math.max(visibleTop(viewport), areaTop) - natural)) : 0
       if (next === shift) return
       shift = next
       element.style.transform = next > 0 ? `translateY(${next}px)` : ''

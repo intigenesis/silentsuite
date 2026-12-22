@@ -10,6 +10,8 @@ function mount({ keyboard = true, scale = 1, caret = { top: 300, bottom: 320 } a
   const viewport = {
     scale,
     offsetTop,
+    // The window itself is not scrolled in these tests.
+    pageTop: offsetTop,
     height: keyboard ? 180 : 439,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -94,6 +96,35 @@ describe('MarkdownEditor with the on-screen keyboard open', () => {
     const { view, scrollIntoView } = mount({ offsetTop: 0, bar: 49, barBottom: 105, caret: { top: 60, bottom: 80 } })
     revealCaretAboveKeyboard(view)
     expect(scrollIntoView).toHaveBeenCalled()
+  })
+
+  describe('where rects are measured from what the person sees, as on an iPhone', () => {
+    // The page moved up 160 px: offsetTop and pageTop say so, and the rects already include it.
+    beforeEach(() => { document.documentElement.getBoundingClientRect = () => ({ top: -160 }) as DOMRect })
+    afterEach(() => { Reflect.deleteProperty(document.documentElement, 'getBoundingClientRect') })
+
+    it('brings a caret behind the keyboard into view', () => {
+      // 180 px can be seen, from 0: the caret is under the keyboard, not inside 160 to 340.
+      const { view, scrollIntoView } = mount({ offsetTop: 160, caret: { top: 200, bottom: 220 } })
+      revealCaretAboveKeyboard(view)
+      expect(scrollIntoView).toHaveBeenCalled()
+    })
+
+    it('leaves a caret in view alone', () => {
+      const { view, scrollIntoView } = mount({ offsetTop: 160, caret: { top: 100, bottom: 120 } })
+      revealCaretAboveKeyboard(view)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+    })
+
+    it('keeps the caret out from under the pinned bar, and leaves one just below it alone', () => {
+      // The bar covers 0 to 49.
+      const under = mount({ offsetTop: 160, bar: 49, barBottom: 49, caret: { top: 20, bottom: 40 } })
+      revealCaretAboveKeyboard(under.view)
+      expect(under.scrollIntoView).toHaveBeenCalled()
+      const below = mount({ offsetTop: 160, bar: 49, barBottom: 49, caret: { top: 60, bottom: 80 } })
+      revealCaretAboveKeyboard(below.view)
+      expect(below.scrollIntoView).not.toHaveBeenCalled()
+    })
   })
 
   it('scrolls to the main cursor when a secondary one comes first', () => {

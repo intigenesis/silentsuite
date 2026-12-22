@@ -90,10 +90,10 @@ describe('NoteTitleField', () => {
     })
 
     // jsdom lays nothing out: the viewport, the field and the nav are stubbed with the rects a phone would report.
-    function openWithRoom({ viewportHeight, navTop, navHeight }: { viewportHeight: number; navTop: number; navHeight: number }) {
+    function openWithRoom({ viewportHeight, navTop, navHeight, moved = 0 }: { viewportHeight: number; navTop: number; navHeight: number; moved?: number }) {
       Object.defineProperty(window, 'visualViewport', {
         configurable: true,
-        value: { offsetTop: 0, height: viewportHeight, addEventListener: () => {}, removeEventListener: () => {} },
+        value: { offsetTop: moved, pageTop: moved, height: viewportHeight, addEventListener: () => {}, removeEventListener: () => {} },
       })
       const nav = document.createElement('nav')
       nav.className = 'bottom-nav-safe'
@@ -112,6 +112,16 @@ describe('NoteTitleField', () => {
 
     it('stops at the keyboard when the keyboard is higher than the nav', () => {
       expect(openWithRoom({ viewportHeight: 500, navTop: 700, navHeight: 64 }).style.maxHeight).toBe('388px')
+    })
+
+    it('stops at the keyboard on a moved page whose rects already include the move, as on an iPhone', () => {
+      document.documentElement.getBoundingClientRect = () => ({ top: -256 }) as DOMRect
+      try {
+        // 500 px can be seen, from 0, not from 256: the field at 100 has 388 px of room.
+        expect(openWithRoom({ viewportHeight: 500, navTop: 700, navHeight: 64, moved: 256 }).style.maxHeight).toBe('388px')
+      } finally {
+        Reflect.deleteProperty(document.documentElement, 'getBoundingClientRect')
+      }
     })
 
     it('ignores a nav that is not shown', () => {
