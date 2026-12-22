@@ -899,39 +899,47 @@ function refuseInputWithoutText(report: (refused: RefusedInput) => void): Extens
 }
 
 /**
- * The one part of `before` that a value from outside changes: with `insert` in place of `from` to
- * `to`, it reads as `after`. It never starts or ends between the two halves of an emoji, so a
- * cursor put there cannot split one.
+ * The change that a value from outside makes: with `insert` in place of `from` to `to`, `before`
+ * reads as `after`. It never starts or ends between the two halves of an emoji, so a cursor put
+ * there cannot split one. Text that was only added, or only removed, can often be read in more
+ * than one place: a line "- eggs" added above "- rice" is also "eggs", a new line and "- " added
+ * inside "- rice". A place outside the selected text is taken when there is one, and otherwise
+ * the place nearest to where that text began.
  */
-function changedPart(before: string, after: string): { from: number; to: number; insert: string } {
+function changedPart(before: string, after: string, selected: SelectionRange): { from: number; to: number; insert: string } {
   const shorter = Math.min(before.length, after.length)
   let start = 0
   while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) start += 1
   if (start > 0 && /[\uD800-\uDBFF]/.test(before[start - 1])) start -= 1
   let tail = 0
-  while (tail < shorter - start && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail += 1
+  while (tail < shorter && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail += 1
   if (tail > 0 && /[\uDC00-\uDFFF]/.test(before[before.length - tail])) tail -= 1
+  if (start + tail >= shorter) {
+    // Only added or only removed: any place from `first` to `last` gives the same text.
+    const removed = Math.max(0, before.length - after.length)
+    const first = shorter - tail
+    const last = start
+    if (first + removed <= selected.from) start = first
+    else if (last >= selected.to) start = last
+    else start = Math.min(Math.max(selected.from, first), last)
+    tail = shorter - start
+  }
   return { from: start, to: before.length - tail, insert: after.slice(start, after.length - tail) }
 }
 
 /**
- * The selection after such a change: each end stays with its text. Selected text that the change
- * replaced, or reaches into from one side, is no longer what was selected, so a cursor is left at
- * the change and the next key deletes nothing. Left to itself, CodeMirror maps the ends of a
- * selection inside a replaced part past each other: the browser then selects text that is not
- * drawn as selected, up to the whole note, and one key replaces it.
+ * The selection after such a change: the same text, or a cursor at the change if any of the
+ * selected text changed. The next key then never deletes text that was not selected. Left to
+ * itself, CodeMirror maps the ends of a selection inside a replaced part past each other: the
+ * browser then selects text that is not drawn as selected, up to the whole note, and one key
+ * replaces it.
  */
 function selectionAfter(range: SelectionRange, change: { from: number; to: number; insert: string }): { anchor: number; head: number } {
-  const { from, to } = change
-  const shift = change.insert.length - (to - from)
-  const inside = (pos: number) => pos > from && pos < to
-  const replaced = !range.empty && range.from >= from && range.to <= to
-  if (replaced || inside(range.from) || inside(range.to)) return { anchor: from, head: from }
-  // Text added exactly at an end stays outside the selection, and after a cursor.
-  const end = range.to <= from ? range.to : range.to + shift
-  if (range.empty) return { anchor: end, head: end }
-  const start = range.from >= to ? range.from + shift : range.from
-  return range.anchor <= range.head ? { anchor: start, head: end } : { anchor: end, head: start }
+  const { from, to, insert } = change
+  if (range.to <= from) return { anchor: range.anchor, head: range.head }
+  if (range.from < to) return { anchor: from, head: from }
+  const shift = insert.length - (to - from)
+  return { anchor: range.anchor + shift, head: range.head + shift }
 }
 
 /**
@@ -1076,10 +1084,11 @@ export function MarkdownEditor({
     const current = view.state.doc.toString()
     if (current === value) return
     // Compared as the document holds it: its lines end in LF, where the value may have CR LF.
-    const change = changedPart(current, view.state.toText(value).toString())
+    const selected = view.state.selection.main
+    const change = changedPart(current, view.state.toText(value).toString(), selected)
     view.dispatch({
       changes: change,
-      selection: selectionAfter(view.state.selection.main, change),
+      selection: selectionAfter(selected, change),
       annotations: externalChange.of(true),
       effects: compartments.history.reconfigure([]),
     })
