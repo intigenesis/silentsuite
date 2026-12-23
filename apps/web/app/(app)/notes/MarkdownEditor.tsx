@@ -932,7 +932,9 @@ interface ChangedPart {
  * leave part of one. Text that was only added, or only removed, can often be read in more than
  * one place: a line "- eggs" added above "- rice" is also "eggs", a new line and "- " added
  * inside "- rice". A place where whole lines were added or removed is taken first, then a place
- * outside the selected text, and otherwise the place nearest to where that text began.
+ * outside the selected text, and otherwise the place nearest to where that text began. But when
+ * the lines of the selected text can be the removed ones, they are taken: equal lines are left,
+ * and it is not known which ones went.
  */
 function changedPart(before: string, after: string, selected: SelectionRange): ChangedPart {
   const shorter = Math.min(before.length, after.length)
@@ -951,11 +953,14 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
     const first = shorter - tail
     const last = start
     touched = [longer.slice(first, last + size)]
-    const outside = (at: number) => at + removed <= selected.from || at >= selected.to
+    const rank = (at: number) => {
+      if (selected.from < selected.to && at <= selected.from && at + removed >= selected.to) return -1 - at
+      return at + removed <= selected.from || at >= selected.to ? 1 : 2 + Math.abs(at - selected.from)
+    }
     let wholeLines = -1
-    for (let at = first; at <= last && !(wholeLines >= 0 && outside(wholeLines)); at += 1) {
+    for (let at = first; at <= last; at += 1) {
       if (!atLineEdge(longer, at) || !atLineEdge(longer, at + size)) continue
-      if (wholeLines < 0 || outside(at) || Math.abs(at - selected.from) < Math.abs(wholeLines - selected.from)) wholeLines = at
+      if (wholeLines < 0 || rank(at) < rank(wholeLines)) wholeLines = at
     }
     if (wholeLines >= 0) start = wholeLines
     else if (first + removed <= selected.from) start = first
@@ -968,12 +973,14 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
 
 /**
  * The selection after such a change: the same text, or a cursor at the change if any of the
- * selected text changed. The next key could delete text that was not selected in two more cases,
+ * selected text changed. The next key could delete text that was not selected in three more cases,
  * and a cursor is left there too. The added or removed text can hold the same text, and reaches
  * into the line of the selection: it is then not known which of the two was selected, as when one
- * "rice" is removed from "Buy rice, rice, rolls". Or the selected text began or ended a word on
- * the side of the change and now continues a longer one there: "rice" replaced by "milk" and a
- * line "Check price" is also "milk", a new line and "Check p" added before "rice".
+ * "rice" is removed from "Buy rice, rice, rolls". Or words with a line break were added or removed
+ * within that line: "Check rice" below "Buy milk" can be a new line, with "rice" replaced by
+ * "milk". Or the selected text began or ended a word on the side of the change and now continues a
+ * longer one there: "rice" replaced by "milk" and a line "Check price" is also "milk", a new line
+ * and "Check p" added before "rice".
  *
  * Left to itself, CodeMirror maps the ends of a selection inside a replaced part past each other:
  * the browser then selects text that is not drawn as selected, up to the whole note, and one key
@@ -992,7 +999,9 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
       before.slice(Math.min(changeSide, side), Math.max(changeSide, side)).includes('\n') ||
       (atLineEdge(before, changeSide) && atLineEdge(after, changeSide + shift))
     const selected = before.slice(range.from, range.to)
-    if (touched.some((text) => text.includes(selected)) && !otherLine) return cursor
+    const lineParted =
+      touched.length === 1 && touched[0].includes('\n') && /[\p{L}\p{N}]/u.test(touched[0]) && !atLineEdge(from === to ? before : after, from)
+    if (!otherLine && (lineParted || touched.some((text) => text.includes(selected)))) return cursor
     if (withinWord(after, side + shift) && !withinWord(before, side)) return cursor
   }
   return { anchor: range.anchor + shift, head: range.head + shift }

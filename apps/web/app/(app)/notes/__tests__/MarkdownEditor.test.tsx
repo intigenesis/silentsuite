@@ -336,6 +336,13 @@ describe('MarkdownEditor', () => {
       ['the same word added at the end of a line above it', 'Call Ana\nBuy [rice]', 'Call Ana about rice\nBuy [rice]'],
       ['words within a line below it replaced by the same word', 'Buy [rice]\nCall Ana now', 'Buy [rice]\nCall about rice now'],
       ['words within a line above it replaced by the same word', 'Call Ana now\nBuy [rice]', 'Call about rice now\nBuy [rice]'],
+      ['an equal line added beside its line', '- [rice]\n- eggs', '- rice\n- [rice]\n- eggs'],
+      ['its line split before it', 'Buy milk and [rice] today', 'Buy milk and\n[rice] today'],
+      ['its list line split before it', '- milk and [rice]', '- milk and\n- [rice]'],
+      ['a line added above it and a word at the start of its line', 'Buy [rice]', 'Call Ana\nPlease Buy [rice]'],
+      ['a word added at the end of its line and a line below it', 'Buy [rice]', 'Buy [rice] today\nEggs'],
+      ['words replaced on the line above it and the two lines joined', 'Buy milk\nand [rice]', 'Buy oats and [rice]'],
+      ['a line below it parted with other words', 'Buy [rice]\nCall Ana', 'Buy [rice]\nCall Bob\nMeet Ana'],
       // The same text was added and it is not known which one was selected: a cursor at the change.
       ['the same word added on its line', 'Buy [rice] today', 'Buy| rice and rice today'],
       ['one of two such words removed on its line', 'Buy rice and [rice] today', 'Buy| rice today'],
@@ -348,6 +355,13 @@ describe('MarkdownEditor', () => {
       ['the same word after it replaced by a line below it', 'Buy [rice] and rice', 'Buy rice|\nEggs'],
       ['the line above it replaced by the same word on its line', 'Eggs\n[rice]', '|Check rice and rice'],
       ['the same word before it replaced by a line above it', 'Check rice and [rice]', '|Eggs\nrice'],
+      ['one of two equal lines removed, the first one selected', '- [rice]\n- rice\n- eggs', '|- rice\n- eggs'],
+      ['one of two equal lines removed, the second one selected', '- rice\n- [rice]\n- eggs', '- rice\n|- eggs'],
+      // One line became two, or two became one, with other words: the same text may be on the other line.
+      ['the selected word replaced and a line added that ends with the same word', 'Buy [rice]', 'Buy| milk\nCheck rice'],
+      ['the selected word replaced and a line added that begins with the same word', '[rice] today', 'rice| first\nmilk today'],
+      ['its line removed and the same word put in a line above it', 'Buy milk\nCheck [rice]', 'Buy| rice'],
+      ['its line removed and the same word added to the end of a line above it', 'Buy\nCheck [rice]', 'Buy| rice'],
       // The selected word is now the start or the end of a longer word, which may be another one: a cursor at the change.
       ['the selected word replaced and a line added with a longer word that ends as it does', 'Buy [rice]', 'Buy |milk\nCheck price'],
       ['the selected word replaced by a longer one that ends as it does', 'Buy [rice] today', 'Buy |no price today'],
@@ -379,6 +393,8 @@ describe('MarkdownEditor', () => {
       ['a list line added above a cursor', '- milk\n- |rice', '- milk\n- eggs\n- |rice'],
       ['a list line added below a cursor at the end of its line', '- milk|\n- rice', '- milk|\n- eggs\n- rice'],
       ['a list line added below a cursor that ends as its line does', '- |milk', '- |milk\n- oat milk'],
+      ['one of two equal lines removed, a cursor in the first one', '- r|ice\n- rice\n- eggs', '- r|ice\n- eggs'],
+      ['the line of a cursor removed from a list', '- milk\n- eg|gs\n- rice', '- milk\n|- rice'],
       ['a list line removed above a cursor', '- milk\n- eggs\n- |rice', '- milk\n- |rice'],
       ['words replaced before a cursor on its line', 'Buy milk and A|na', 'Get oat milk and A|na'],
       // The change never starts or ends in the middle of an emoji.
