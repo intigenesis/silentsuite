@@ -972,7 +972,7 @@ function linesWithoutNumbers(text: string, from: number, to: number): string[] {
   return text
     .slice(from === 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1, end < 0 ? text.length : end)
     .split('\n')
-    .map((line) => line.replace(/^([ \t]*)\d+(?=[.)][ \t])/, '$1'))
+    .map((line) => line.replace(/^([ \t>]*)\d+(?=[.)][ \t])/, '$1'))
 }
 
 /**
@@ -996,8 +996,9 @@ function selectedLineMayBeGone(before: string, after: string, selected: Selectio
 /**
  * The selection after such a change: the same text, or a cursor at the change if any of the
  * selected text changed. The next key could delete text that was not selected in four more cases,
- * and a cursor is left there too:
- * - The line of the selection can be a removed one, and an equal line is left.
+ * and only a cursor is left in them too:
+ * - The line of the selection can be a removed one, and an equal line is left. The cursor is then
+ *   where the selection would begin.
  * - The added or removed text can hold the same text, and reaches into the line of the selection. It
  *   is then not known which of the two was selected, as when one "rice" is removed from
  *   "Buy rice, rice, rolls".
@@ -1027,9 +1028,11 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
     const sameLine =
       linesWithoutNumbers(before, range.from, range.to - 1).join('\n') === linesWithoutNumbers(after, start, range.to - 1 + shift).join('\n')
     const selected = before.slice(range.from, range.to)
-    // Whether the line of the selection, as it was or as it is now, lies whole beside the change.
+    // Whether the line of the selection lies whole beside the change: as it was, or as it is now if text was only removed.
     const wholeLine =
-      atLineEdge(before, farSide) && atLineEdge(after, farSide + grown - shift) && (atLineEdge(before, changeSide) || atLineEdge(after, changeSide + shift))
+      atLineEdge(before, farSide) &&
+      atLineEdge(after, farSide + grown - shift) &&
+      (atLineEdge(before, changeSide) || (insert === '' && atLineEdge(after, changeSide + shift)))
     // The words of all lines from the change to the selection.
     const words = (text: string, end: number) =>
       linesWithoutNumbers(text, Math.min(from, range.from), end)
