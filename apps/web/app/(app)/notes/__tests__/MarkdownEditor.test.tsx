@@ -291,10 +291,10 @@ describe('MarkdownEditor', () => {
     // In these texts "[" and "]" are the ends of the selection, or "{" and "}" where a task has a box, and "|" is a cursor.
     const placed = (marked: string) => {
       const [open, close] = /\[[ x|]+\]/.test(marked) ? ['{', '}'] : ['[', ']']
-      const text = [open, close, '|'].reduce((left, mark) => left.replace(mark, ''), marked)
+      const text = [open, close, '|'].reduce((left, mark) => left.replaceAll(mark, ''), marked)
       const cursor = marked.indexOf('|')
       return cursor >= 0
-        ? { text: marked.replace('|', ''), from: cursor, to: cursor }
+        ? { text: marked.replaceAll('|', ''), from: cursor, to: cursor }
         : { text, from: marked.indexOf(open), to: marked.indexOf(close) - 1 }
     }
     // One UTF-16 half is the same in both of each pair: the first half, then the second.

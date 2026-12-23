@@ -84,23 +84,23 @@ describe('MarkdownEditor with an EditContext', () => {
   ])('takes a version that arrives while a word is being composed: %s', (_name, before, after) => {
     const onChange = vi.fn()
     const editor = (value: string) => <MarkdownEditor value={value} onChange={onChange} ariaLabel="Note body" />
-    const { container, rerender } = render(editor(before.replace('|', '')))
+    const { container, rerender } = render(editor(before.replaceAll('|', '')))
     const view = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!
     act(() => view.dispatch({ selection: { anchor: before.indexOf('|') } }))
 
     const word = 'Anastasiavill'
     for (let length = 1; length <= 3; length++) act(() => context.compose(word.slice(0, length)))
     expect(view.compositionStarted).toBe(true)
-    rerender(editor(after.replace('|', 'Ana')))
+    rerender(editor(after.replaceAll('|', 'Ana')))
     expect(view.compositionStarted).toBe(true)
     expect(view.state.selection.main).toMatchObject({ from: after.indexOf('|') + 3, to: after.indexOf('|') + 3 })
     for (let length = 4; length <= word.length; length++) act(() => context.compose(word.slice(0, length)))
-    expect(onChange).toHaveBeenLastCalledWith(after.replace('|', word))
+    expect(onChange).toHaveBeenLastCalledWith(after.replaceAll('|', word))
 
     // The next word goes where the first one ended.
     act(() => context.endComposition())
     act(() => context.compose(' now'))
-    expect(onChange).toHaveBeenLastCalledWith(after.replace('|', `${word} now`))
+    expect(onChange).toHaveBeenLastCalledWith(after.replaceAll('|', `${word} now`))
     expect(context.text).toBe(view.state.doc.toString())
   })
 })
