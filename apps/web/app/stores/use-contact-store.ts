@@ -8,6 +8,7 @@ import { AccountBoundaryChangedError, getAccountEpoch, isCurrentAccountEpoch } f
 import { requestBirthdayReconcile } from '@/app/lib/birthday-calendar/trigger'
 import { assertOfflineQueueAccountGuard, captureOfflineQueueAccountGuard } from '@/app/lib/offline-queue-account'
 import { readOutstanding } from '@/app/lib/offline-queue'
+import { contactSource } from '@/app/lib/contact-source'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { ImportIncompleteError, ImportReconcileFailedError, type ImportPositionOutcome } from '@/app/lib/import-outcome'
 import type { ImportFacts } from '@/app/lib/import-report'
@@ -41,9 +42,10 @@ interface NewContact {
 /**
  * A contact with the server revision its vCard was read at (#744), paired from
  * the same SDK item; null when unknown. In memory only: the core Contact type,
- * serializeContact and the display cache never carry it.
+ * serializeContact and the display cache never carry it. A record read from stored text
+ * also keeps that text; one written by this app serializes to the text that was sent.
  */
-export type StoredContact = Contact & { revision: string | null }
+export type StoredContact = Contact & { revision: string | null; [contactSource]?: string }
 
 export type CreateContactResult =
   | { kind: 'saved'; contact: StoredContact }
@@ -417,7 +419,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
               if (entry) replay.set(index, entry.item)
               // A replay uploads its original payload, so the record shows that payload.
               const contact: StoredContact = entry
-                ? { ...deserializeContact(entry.payload), id: tempId, listId: built.listId, revision: null }
+                ? { ...deserializeContact(entry.payload), id: tempId, listId: built.listId, revision: null, [contactSource]: entry.payload }
                 : { ...built, revision: null }
               return { position, tempId, contact, content: entry ? entry.payload : serializeContact(built) }
             })
@@ -572,9 +574,10 @@ export const useContactStore = create<ContactState & ContactActions>()(
       /**
        * Saves a contact at its captured record base (#744 §8). The account guard,
        * the base and the draft are fixed before the first await, so a later save
-       * sees this one's draft; the complete vCard witness is serialized from that
-       * captured base. Ordinary and photo fields are never sealed; a favorite alone
-       * may be. Saves of one contact dispatch in order.
+       * sees this one's draft; the complete vCard witness is that captured base's
+       * stored text, or its serialized form when this app wrote it. Ordinary and
+       * photo fields are never sealed; a favorite alone may be. Saves of one
+       * contact dispatch in order.
        */
       const saveContact = async (id: string, patch: Partial<Contact>, sealIntent?: 'favorite'): Promise<boolean> => {
         const accountEpoch = getAccountEpoch()
@@ -593,6 +596,8 @@ export const useContactStore = create<ContactState & ContactActions>()(
           ? refusedLedger.serverBase
           : base
         const draft: StoredContact = { ...base, ...patch, updated_at: new Date(), revision: null }
+        // The base's stored text is not this draft's text.
+        delete draft[contactSource]
         if ('photoUrl' in patch) {
           delete draft.photoSourceLine
           delete draft.photoIsUri
@@ -613,7 +618,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
             const { serializeContact } = await import('@silentsuite/core')
             // The account that captured the draft must still be the one dispatching it.
             assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-            const witness = serializeContact(proof)
+            const witness = proof[contactSource] ?? serializeContact(proof)
             const content = serializeContact(draft)
             outcome = await useEtebaseStore.getState().updateItem('contacts', id, content, {
               contactBase: { revision: proof.revision, witness },

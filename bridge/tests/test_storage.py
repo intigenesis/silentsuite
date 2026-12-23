@@ -1146,6 +1146,7 @@ class TestVCard3DataUriPhoto:
         assert card.uid.value == "photo-1", "BEHAVIOR: contact still served"
         assert len(card.contents.get("photo", [])) == 1, "BEHAVIOR: one photo in, one photo out"
         assert "ENCODING" not in card.photo.params, "BEHAVIOR: undecodable payload not served as binary"
+        assert card.photo.value == stored_line.partition(":")[2], "BEHAVIOR: whole URI served"
 
     @pytest.mark.parametrize("value", ["data:image/jpeg;base64,TQ", "data:image/jpeg;base64,TQ%3D"])
     def test_undecodable_base64_line_is_kept_unchanged(self, value):
@@ -1157,6 +1158,7 @@ def test_vcard4_undecodable_base64_photo_keeps_the_contact(mem_db, user):
     assert card.uid.value == "photo-1", "BEHAVIOR: contact still served"
     assert len(card.contents.get("photo", [])) == 1, "BEHAVIOR: one photo in, one photo out"
     assert "ENCODING" not in card.photo.params, "BEHAVIOR: undecodable payload not served as binary"
+    assert card.photo.value == "data:image/jpeg;base64,TQ", "BEHAVIOR: whole URI served"
 
 
 @patch("silentsuite_bridge.radicale.storage.start_sync_thread")

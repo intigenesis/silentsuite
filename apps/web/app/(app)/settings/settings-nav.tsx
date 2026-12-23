@@ -94,6 +94,8 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
 }
 
 export function isSettingsLinkActive(pathname: string, href: string): boolean {
+  // External sharing is a tab of the Sharing page on its own route.
+  if (href === '/settings/sharing' && pathname.startsWith('/settings/external-sharing')) return true
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 

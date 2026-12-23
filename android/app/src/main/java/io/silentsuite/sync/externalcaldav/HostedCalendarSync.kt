@@ -92,6 +92,8 @@ internal object HostedCalendarSync {
         run(context, account, provider, settings, principal)
     } catch (_: StaleSyncRunException) {
         ProviderOutcome.CANCELLED
+    } catch (_: InterruptedException) {
+        ProviderOutcome.CANCELLED
     } catch (_: Exception) {
         // Parser and network exceptions can contain private calendar text and addresses.
         ProviderOutcome.FAILURE

@@ -13,6 +13,7 @@ from silentsuite_bridge.radicale.creds import Credentials
 from tests.conftest import SAMPLE_VCALENDAR_VEVENT
 from tests.dav_fixtures import SdkCollection, dav_world  # noqa: F401
 from tests.test_carddav_remote_delete_convergence import SYNC_REPORT, _vcard
+from tests.mock_etebase import RemovedCollection
 from tests.test_macos_dav_discovery import ALLPROP_BODY, DAV, PROPNAME_BODY, USERNAME
 
 PROPS = b'<d:propfind xmlns:d="DAV:"><d:prop><d:displayname /></d:prop></d:propfind>'
@@ -160,7 +161,7 @@ def test_logical_collection_deletion_releases_alias(dav_world, retire):
         world.remote.queue_collection_page(*([obj] if retire == "remote" else []),
                                             stoken="collection-page-after")
         page = world.remote.collection_pages.popleft()
-        page.removed_memberships = [row.uid] if retire == "membership" else []
+        page.removed_memberships = [RemovedCollection(row.uid)] if retire == "membership" else []
         assert world.service()._apply_collection_list_page(world.remote.col_mgr, page) == (
             True, "collection-page-after",
         )

@@ -32,6 +32,7 @@ import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.utils.NotificationUtils
+import io.silentsuite.sync.wake.EXTRA_CALENDAR_WAKE
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import java.util.*
 import java.util.logging.Level
@@ -107,6 +108,13 @@ abstract class SyncAdapterService : Service() {
         protected open val outcomeService: SyncStatusStore.Service? = null
 
         protected abstract fun onPerformSyncDo(account: Account, extras: Bundle, authority: String, provider: ContentProviderClient, syncResult: SyncResult): Completion
+
+        /** Called when a running sync is stopped; the superclass interrupts its thread. */
+        override fun onSyncCanceled() {
+            // The address-book adapter has no service of its own: it syncs the contacts.
+            SyncStops.record(context, outcomeService ?: SyncStatusStore.Service.CONTACTS)
+            super.onSyncCanceled()
+        }
 
         override fun onPerformSync(account: Account, extras: Bundle, authority: String, provider: ContentProviderClient, syncResult: SyncResult) {
             val policy = SystemSyncPolicy(context)
@@ -219,6 +227,13 @@ abstract class SyncAdapterService : Service() {
             } catch (e: StaleSyncRunException) {
                 Logger.log.info("Sync stopped: its account or integration is no longer current")
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+            } catch (e: InterruptedException) {
+                // Android stopped this sync (network lost, time used up) and schedules the next one itself:
+                // not a failure to report. The status store can't write while the interrupt is still set.
+                Thread.interrupted()
+                Logger.log.info("Sync stopped by Android before it finished")
+                if (SystemSyncPolicy.runWanted()) syncResult.fullSyncRequested = true
+                persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
             } catch (e: TemporaryServerErrorException) {
                 if (!SystemSyncPolicy.runWanted()) {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
@@ -287,7 +302,9 @@ abstract class SyncAdapterService : Service() {
             // Notes has no sync authority, so a finished adapter sync is its periodic trigger. The
             // coordinator collapses adapters finishing together into one run, and a manual sync
             // dispatches Notes itself, so only uncorrelated (system-scheduled) syncs piggyback.
-            if (SystemSyncPolicy.runWanted() && syncRequestId(extras) == null && accountCreationId != null) {
+            // A calendar wake syncs calendars only.
+            if (SystemSyncPolicy.runWanted() && syncRequestId(extras) == null && accountCreationId != null &&
+                !extras.containsKey(EXTRA_CALENDAR_WAKE)) {
                 NotesSyncCoordinator.piggybackAfterAdapterSync(context, account, accountCreationId)
             }
         }
@@ -313,6 +330,13 @@ abstract class SyncAdapterService : Service() {
             val attemptId = syncAttempt(extras) ?: return SyncStatusStore.MutationResult.REJECTED
             val identity = syncMainIdentity(extras) ?: return SyncStatusStore.MutationResult.REJECTED
             return SyncStatusStore(context).finishWithoutOutcomeResult(identity, service, attemptId)
+        }
+
+        private fun dropUnstartedRequest(extras: Bundle): SyncStatusStore.MutationResult {
+            val service = outcomeService ?: return SyncStatusStore.MutationResult.REJECTED
+            val requestId = syncRequestId(extras) ?: return SyncStatusStore.MutationResult.REJECTED
+            val identity = syncMainIdentity(extras) ?: return SyncStatusStore.MutationResult.REJECTED
+            return SyncStatusStore(context).dropUnstartedRequest(identity, service, requestId)
         }
 
         private fun recordCompletedOutcome(account: Account, extras: Bundle, before: SyncCompletionSnapshot, result: SyncResult, forceFailure: Boolean = false) {
@@ -356,6 +380,9 @@ abstract class SyncAdapterService : Service() {
         override fun onSecurityException(account: Account, extras: Bundle, authority: String, syncResult: SyncResult) {
             Logger.log.log(Level.WARNING, "Security exception when opening content provider for $authority")
             syncResult.databaseError = true
+            // Without provider access Android calls this instead of onPerformSync. The request must not
+            // stay open, or it still reads as waiting after access is granted. A started attempt records itself.
+            if (syncAttempt(extras) == null) persistStatus(syncResult) { dropUnstartedRequest(extras) }
 
             val intent = Intent(context, PermissionsActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

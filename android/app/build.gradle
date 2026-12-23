@@ -23,8 +23,8 @@ android {
         minSdkVersion 29
         targetSdkVersion 36
 
-        versionCode 44
-        versionName "0.5.27-beta"
+        versionCode 45
+        versionName "0.5.27-beta.1"
 
         buildConfigField "boolean", "customCerts", "true"
     }
@@ -262,6 +262,9 @@ dependencies {
     implementation "org.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion"
     implementation "org.commonmark:commonmark-ext-task-list-items:$commonmarkVersion"
 
+    // UnifiedPush client for the opt-in faster calendar updates (Apache-2.0). Brings Tink for RFC 8291 decryption.
+    implementation 'org.unifiedpush.android:connector:3.3.6'
+
     implementation project(':cert4android')
     implementation project(':ical4android')
     implementation project(':vcard4android')
@@ -281,9 +284,11 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.11.0'
 
     testImplementation 'junit:junit:4.13.2'
-    // JSON parser for ProblemReport assertions only; nothing in the APK uses Gson.
+    // JSON parser for ProblemReport assertions only; the app's own code does not use Gson.
     testImplementation 'com.google.code.gson:gson:2.13.2'
     testImplementation "com.squareup.okhttp3:mockwebserver:$okhttp3Version"
+    // Compile-time supertypes of the connector's decryption class; the same version the connector brings.
+    testImplementation 'com.google.crypto.tink:tink:1.24.0'
     // Comparison oracle for NoteMetaCodec, unit tests only: not in the APK and not on the app or androidTest classpaths.
     // Two advisories were published against 0.9.12 when this was added (CVE-2026-90472, unpackValue;
     // CVE-2026-90473, skipValue; read 2026-10-09); see MsgpackCoreNoteMeta and NoteMetaCodecComparisonTest.

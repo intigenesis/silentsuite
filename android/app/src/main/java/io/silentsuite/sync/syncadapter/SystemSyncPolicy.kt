@@ -20,6 +20,8 @@ import io.silentsuite.sync.ui.setup.AccountCreationRegistry
 import io.silentsuite.sync.ui.setup.ContextualPermissionPlan
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.utils.TaskProviderHandling
+import io.silentsuite.sync.wake.CalendarWakeRequest
+import io.silentsuite.sync.wake.EXTRA_CALENDAR_WAKE
 import io.silentsuite.sync.widgets.WidgetRefresh
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -487,6 +489,8 @@ internal class SystemSyncPolicy(
         // work may precede the fresh row's setup choice or the native setup configuration.
         if (AccountSettings.setupState(manager, owner, false) in PRE_CONFIGURATION)
             return false
+        if (extras.containsKey(EXTRA_CALENDAR_WAKE) &&
+            !CalendarWakeRequest.admits(app, row.account, row.generation, authority, extras)) return false
         val setting = runCatching { load(row) }.getOrNull()?.settings?.getValue(type)
         if (setting != null) {
             if (authority == ContactsContract.AUTHORITY) {

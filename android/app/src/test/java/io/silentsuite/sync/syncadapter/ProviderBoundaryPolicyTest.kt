@@ -28,6 +28,18 @@ class ProviderBoundaryPolicyTest {
         )
     }
 
+    @Test fun `interrupted provider construction is a cancellation that keeps an earlier failure`() {
+        var retries = 0
+        val interrupted = cancelledIfInterrupted({ retries++ }) { throw InterruptedException() }
+        assertEquals(SyncManager.ProviderOutcome.CANCELLED, interrupted)
+        assertEquals(1, retries)
+        assertEquals(DirectProviderAggregate.FAILURE, aggregate(SyncManager.ProviderOutcome.FAILURE, interrupted))
+        assertEquals(DirectProviderAggregate.CANCELLED, aggregate(SyncManager.ProviderOutcome.SUCCESS, interrupted))
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS,
+            cancelledIfInterrupted({ retries++ }) { SyncManager.ProviderOutcome.SUCCESS })
+        assertEquals(1, retries)
+    }
+
     @Test fun `outer completion recording preserves known failure despite cancellation`() {
         val before = SyncCompletionSnapshot(0, 0, 0, 0, false, false)
         val cancelledAfterIoFailure = SyncCompletionSnapshot(0, 1, 0, 0, false, true)

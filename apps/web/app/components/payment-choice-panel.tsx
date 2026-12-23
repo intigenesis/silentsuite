@@ -79,7 +79,8 @@ type PostCancelVerdict = 'ok' | 'current-failed' | 'flow-present' | 'offer-faile
 type CurrentFlowResult = { ok: false } | { ok: true; flow: CurrentPaymentFlow | null }
 type OfferResult = { ok: false; error: unknown } | { ok: true; account: AccountAnnualOffer }
 
-const CURRENT_FLOW_KINDS = ['stripe_pay_now', 'btcpay_annual'] as const
+// `unknown` is Billing's own answer for a payment it holds but cannot identify.
+const CURRENT_FLOW_KINDS = ['stripe_pay_now', 'btcpay_annual', 'unknown'] as const
 
 type CurrentPaymentFlow = ReferralBenefit & {
   flowKind: (typeof CURRENT_FLOW_KINDS)[number]
@@ -892,6 +893,9 @@ export default function PaymentChoicePanel({
   }
 
   if (currentFlow) {
+    // Without a proven method there is nothing safe to continue: only the
+    // status is re-read, plus a cancellation if Billing allows one.
+    const unidentified = currentFlow.flowKind === 'unknown'
     const isBitcoin = currentFlow.flowKind === 'btcpay_annual' && btcpayAvailable
     const isStripe = currentFlow.flowKind === 'stripe_pay_now' && stripeAvailable
     // Recovery of an owned authority does not depend on today's offer; only
@@ -905,18 +909,20 @@ export default function PaymentChoicePanel({
     // A confirmed or conflicted authority is held: no payment continuation
     // (resume or direct invoice link) is offered, only its current status.
     const heldOutcome = currentFlow.status === 'provider_confirmed' || currentFlow.status === 'provider_creation_conflict'
-    const statusOnly = heldOutcome || unprovenBitcoin || (!currentFlow.cancellable && recoverBitcoin)
+    const statusOnly = unidentified || heldOutcome || unprovenBitcoin || (!currentFlow.cancellable && recoverBitcoin)
     return (
       <div className="space-y-5">
         <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">Payment already in progress</h2>
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-left">
           <h3 className="font-medium text-[rgb(var(--foreground))]">
-            {isBitcoin ? 'Cryptocurrency invoice in progress' : isStripe ? 'Card payment in progress' : 'Payment in progress'}
+            {isBitcoin ? 'Cryptocurrency invoice in progress' : isStripe ? 'Card payment in progress' : unidentified ? 'Payment method unavailable' : 'Payment in progress'}
           </h3>
           <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-            To prevent double payments, only one payment flow can be active at a time. Continue the current payment or cancel it before choosing another method.
+            {unidentified
+              ? 'We could not identify this payment, so you cannot continue it or start another one here. Check its status again or contact support.'
+              : 'To prevent double payments, only one payment flow can be active at a time. Continue the current payment or cancel it before choosing another method.'}
           </p>
-          {currentFlow.disclosure && (
+          {!unidentified && currentFlow.disclosure && (
             <p className="mt-2 text-sm text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(currentFlow.disclosure)} {referralBenefitCopy(currentFlow)}</p>
           )}
         </div>
@@ -947,10 +953,12 @@ export default function PaymentChoicePanel({
             onChange={setBitcoinCancelAcknowledged}
           />
         )}
-        <Button onClick={() => { void cancelCurrentFlow() }} disabled={cancellationDisabled || !currentFlow.cancellable} variant="outline" className="h-auto min-h-9 w-full whitespace-normal text-center">
-          {loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
-        </Button>
-        {!currentFlow.cancellable && (
+        {(!unidentified || currentFlow.cancellable) && (
+          <Button onClick={() => { void cancelCurrentFlow() }} disabled={cancellationDisabled || !currentFlow.cancellable} variant="outline" className="h-auto min-h-9 w-full whitespace-normal text-center">
+            {loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
+          </Button>
+        )}
+        {!unidentified && !currentFlow.cancellable && (
           <p className="text-xs text-[rgb(var(--muted))]">
             {currentFlow.status === 'provider_confirmed'
               ? 'This payment is already being confirmed. Please wait for the provider update or contact support.'

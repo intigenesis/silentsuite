@@ -207,6 +207,9 @@ cp .env "$FIXTURE_WORK/env"
 printf 'ETEBASE_WEBAUTHN_ORIGIN=https://cloud.example.org\n' >> .env
 rejected_with "$drift" "${upgrade[@]}"
 cp "$FIXTURE_WORK/env" .env
+printf 'ETEBASE_CALENDAR_WAKE_ORIGIN=https://push.example.org\n' >> .env
+rejected_with "$drift" "${upgrade[@]}"
+cp "$FIXTURE_WORK/env" .env
 printf 'ETEBASE_MFA_ENROLLMENT_ENABLED=true\n' >> .env
 rejected_with "$drift" "${upgrade[@]}"
 cp "$FIXTURE_WORK/env" .env
@@ -231,6 +234,7 @@ assert_original_bindings
 grep -qxF ETEBASE_MFA_ENROLLMENT_ENABLED=false "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_MFA_ENCRYPTION_KEY= "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_WEBAUTHN_ORIGIN= "$FIXTURE_WORK/server-env"
+grep -qxF ETEBASE_CALENDAR_WAKE_ORIGIN= "$FIXTURE_WORK/server-env"
 rm -- "$FIXTURE_WORK/server-env"
 probe read
 retry_rejected ./update.sh upgrade --version "$PRIOR"

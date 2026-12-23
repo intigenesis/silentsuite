@@ -3,6 +3,8 @@ package at.bitfire.cert4android
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.ServiceTestRule
@@ -101,6 +103,28 @@ class ConscryptProviderRuntimeTest {
                     generateSequence<Throwable>(failure) { it.cause }.any { it is CertificateException }
                 )
             }
+        }
+    }
+
+    /** Android stops a sync by interrupting its thread, which can be waiting for the service then. */
+    @Test
+    fun interruptedWaitForTheServiceThrowsInterruptedException() {
+        val mainThreadHeld = CountDownLatch(1)
+        val releaseMainThread = CountDownLatch(1)
+        // The service connection is delivered on the main thread: holding it keeps the manager waiting.
+        Handler(Looper.getMainLooper()).post {
+            mainThreadHeld.countDown()
+            releaseMainThread.await(20, TimeUnit.SECONDS)
+        }
+        assertTrue(mainThreadHeld.await(10, TimeUnit.SECONDS))
+        try {
+            Thread.currentThread().interrupt()
+            assertThrows(InterruptedException::class.java) {
+                CustomCertManager(context, interactive = false, trustSystemCerts = false)
+            }
+        } finally {
+            Thread.interrupted()
+            releaseMainThread.countDown()
         }
     }
 

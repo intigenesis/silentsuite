@@ -36,6 +36,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
+import { keyboardOpen, visibleTop } from './visible-area'
 
 interface MarkdownEditorProps {
   value: string
@@ -257,10 +258,7 @@ const caretAboveNav = EditorView.scrollHandler.of((view) => {
 export function revealCaretAboveKeyboard(view: EditorView) {
   const viewport = window.visualViewport
   if (!viewport || view.contentDOM !== view.dom.ownerDocument.activeElement || Math.abs(viewport.scale - 1) >= 0.01) return
-  // innerHeight counts a horizontal scrollbar, which the visual viewport does not, so a desktop page that
-  // scrolls sideways would read as a keyboard. clientHeight leaves the scrollbar out.
-  const layoutHeight = view.dom.ownerDocument.documentElement.clientHeight || window.innerHeight
-  if (layoutHeight - viewport.height <= 1) return
+  if (!keyboardOpen(viewport)) return
   const { head, assoc } = view.state.selection.main
   const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
   // A selector list returns the first match in document order, which can be a secondary cursor.
@@ -271,9 +269,10 @@ export function revealCaretAboveKeyboard(view: EditorView) {
   const pinned = bar && getComputedStyle(bar).position === 'sticky' ? bar : null
   const barHeight = pinned ? pinned.offsetHeight : 0
   // Where the bar really ends: below the app's header when the page is not panned up to it.
-  const coveredTo = pinned ? Math.max(viewport.offsetTop, pinned.getBoundingClientRect().bottom) : viewport.offsetTop
+  const seenFrom = visibleTop(viewport)
+  const coveredTo = pinned ? Math.max(seenFrom, pinned.getBoundingClientRect().bottom) : seenFrom
   const clearTop = coveredTo + 4
-  const clearBottom = viewport.offsetTop + viewport.height - 8
+  const clearBottom = seenFrom + viewport.height - 8
   if (caret.top >= clearTop && caret.bottom <= clearBottom) return
   cursor.style.scrollMarginTop = `${barHeight + 8}px`
   cursor.style.scrollMarginBottom = '12px'

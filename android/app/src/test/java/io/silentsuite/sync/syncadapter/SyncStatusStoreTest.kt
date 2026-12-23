@@ -1,6 +1,10 @@
 package io.silentsuite.sync.syncadapter
 
 import android.accounts.Account
+import io.silentsuite.sync.ui.account.AccountDashboardInput
+import io.silentsuite.sync.ui.account.AccountDashboardState
+import io.silentsuite.sync.ui.account.reduceAccountDashboardState
+import java.io.File
 import java.util.IdentityHashMap
 import java.security.MessageDigest
 import java.util.UUID
@@ -247,6 +251,50 @@ class SyncStatusStoreTest {
         assertEquals("admitted-attempt", status.activeAttemptId)
         assertEquals(11L, status.attemptStartedAt)
         assertEquals("setup-request", status.attemptRequestId)
+    }
+
+    @Test fun `a request Android refused to start stops waiting once access is granted`() {
+        val calendar = SyncStatusStore.Service.CALENDAR
+        val identity = store.identity(first)
+        fun state(permissionReady: Boolean) = reduceAccountDashboardState(AccountDashboardInput(
+            loaded = true, running = false, setupComplete = true, masterSyncEnabled = true,
+            permissionReady = permissionReady, providerReady = true, collectionsAvailable = true,
+            status = store.status(first, calendar))).state
+
+        assertTrue(store.recordRequested(first, setOf(calendar, SyncStatusStore.Service.CONTACTS), "setup-request", 10))
+        assertEquals(AccountDashboardState.REQUESTED, state(permissionReady = true))
+        assertEquals(SyncStatusStore.MutationResult.RECORDED,
+            store.dropUnstartedRequest(identity, calendar, "setup-request"))
+
+        assertEquals(AccountDashboardState.BLOCKED, state(permissionReady = false))
+        assertEquals(AccountDashboardState.NEVER_SYNCED, state(permissionReady = true))
+        assertNull(store.status(first, calendar).requestedAt)
+        assertEquals("setup-request", store.status(first, SyncStatusStore.Service.CONTACTS).activeRequestId)
+    }
+
+    @Test fun `a refused start leaves a newer request and a running attempt alone`() {
+        val calendar = SyncStatusStore.Service.CALENDAR
+        val identity = store.identity(first)
+        assertTrue(store.recordSuccess(first, calendar, 5))
+        assertTrue(store.recordRequested(first, setOf(calendar), "old-request", 10))
+        assertTrue(store.recordRequested(first, setOf(calendar), "new-request", 11))
+        assertEquals(SyncStatusStore.MutationResult.REJECTED,
+            store.dropUnstartedRequest(identity, calendar, "old-request"))
+        assertEquals("new-request", store.status(first, calendar).activeRequestId)
+
+        assertTrue(store.beginAttempt(first, calendar, "attempt", 12, "new-request"))
+        assertEquals(SyncStatusStore.MutationResult.REJECTED,
+            store.dropUnstartedRequest(identity, calendar, "new-request"))
+        val running = store.status(first, calendar)
+        assertEquals("attempt", running.activeAttemptId)
+        assertEquals("new-request", running.activeRequestId)
+        assertEquals(5L, running.lastSuccessAt)
+    }
+
+    @Test fun `the adapter drops its request when Android refuses provider access`() {
+        val source = File("src/main/java/io/silentsuite/sync/syncadapter/SyncAdapterService.kt").readText()
+        assertTrue(source.substringAfter("override fun onSecurityException(").substringBefore("NotificationUtils.notify(")
+            .contains("if (syncAttempt(extras) == null) persistStatus(syncResult) { dropUnstartedRequest(extras) }"))
     }
 
     @Test fun `cancelled attempt retains terminal history and stale work expires only without authority`() {

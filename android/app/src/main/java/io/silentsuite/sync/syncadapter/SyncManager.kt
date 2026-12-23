@@ -54,6 +54,20 @@ internal fun aggregateDirectProviderOutcome(
     else -> current
 }
 
+/**
+ * [sync] builds its [SyncManager] as well as running it. Android can stop the sync during either, and an exception
+ * here would skip the caller's aggregate and lose a failure that an earlier provider already reported.
+ */
+internal fun cancelledIfInterrupted(
+    onInterrupted: () -> Unit,
+    sync: () -> SyncManager.ProviderOutcome,
+): SyncManager.ProviderOutcome = try {
+    sync()
+} catch (_: InterruptedException) {
+    onInterrupted()
+    SyncManager.ProviderOutcome.CANCELLED
+}
+
 internal class UploadRun {
     private data class Accepted(val etag: String, val isPending: () -> Boolean)
     private val accepted = HashMap<String, Accepted>()

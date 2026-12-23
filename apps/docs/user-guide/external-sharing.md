@@ -11,9 +11,9 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 ## Turn It On
 
 1. In the web app, open **Settings → Experimental** and turn on **External sharing**. The setting applies to this account in this browser.
-2. Open **Settings → Sharing → Share**. Choose **SilentSuite user** for an end-to-end encrypted invitation, **Calendar app** for a CalDAV login, or **AI agent** to review a pairing code. The agent option appears on servers that support pairing.
+2. Open **Settings → Sharing** and choose the **Apps and AI agents** tab. Pick **CalDAV app** to create a login, or **AI agent** to review a pairing code. The agent option appears on servers that support pairing. For an end-to-end encrypted invitation, use the **SilentSuite users** tab.
 
-To review existing logins, choose **Manage external shares** beside **Share**. Giving an app a login lets it access your SilentSuite collections. To bring in a calendar from another provider, see [Connected calendars](./connected-calendars.md). Existing Bridge connections stay separate.
+Existing logins are listed on the same tab under **Existing shares**. Giving an app a login lets it access your SilentSuite collections. To bring in a calendar from another provider, see [Connected calendars](./connected-calendars.md). Existing Bridge connections stay separate.
 
 Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
 
@@ -21,7 +21,7 @@ Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the 
 
 This option requires a server that supports calendar shares after sign-out. It is off by default.
 
-1. Choose **Calendar app → Share connected or always-on calendars**.
+1. Choose **CalDAV app → Share connected or always-on calendars**.
 2. Select **Availability only** for a scheduling service that only checks for conflicts. Tick the calendars you want to combine. The recipient sees busy times without event names, descriptions or participants. Use **Scheduling access** only if you also want it to create bookings. Select one writable destination for those bookings.
 3. Enter a recipient label and check the time zone, selected calendars and permissions. Confirm and select **Create calendar share**.
 4. Copy the CalDAV address, username and one-time password to the recipient. Try an event with a distinctive test title. Check that the time is blocked and the title is absent in the receiving calendar.
@@ -155,7 +155,7 @@ Pairing is experimental. A remote AI provider may receive the data your agent re
    ```
 
 2. Have the agent pass you only the settings address, the separate code and the deadline over a trusted channel. You have ten minutes, including the time it takes the agent to collect the login.
-3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → Sharing → Share → AI agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
+3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → Sharing → Apps and AI agents → AI agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
 4. Review the request, choose your own share label and select up to eight collections. Start with **Read only**. You can choose **Full access** only if the agent requested it with `--access read_write`. Even then you can grant less. The agent can't choose collections, request Scheduling access or manage your account.
 5. Check the selection and warnings, tick the confirmation box and choose **Approve agent**. Choose **Cancel pairing** to stop a waiting share before pickup. An unclaimed request expires automatically.
 

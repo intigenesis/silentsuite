@@ -348,11 +348,11 @@ check_effective_config() {
       if ($source[0].services.server.environment | has($mfa[0]) or has($mfa[1]) | not) and
         (.services.server.environment | [.[$mfa[]]]) == ["false", ""]
       then del(.services.server.environment[$mfa[]]) else . end |
-      # An installation may already have MFA settings when key support arrives.
-      "ETEBASE_WEBAUTHN_ORIGIN" as $origin |
-      if ($source[0].services.server.environment | has($origin) | not) and
-        .services.server.environment[$origin] == ""
-      then del(.services.server.environment[$origin]) else . end
+      # Later settings arrive one by one, each only with its empty default.
+      reduce ("ETEBASE_WEBAUTHN_ORIGIN", "ETEBASE_CALENDAR_WAKE_ORIGIN") as $origin (.;
+        if ($source[0].services.server.environment | has($origin) | not) and
+          .services.server.environment[$origin] == ""
+        then del(.services.server.environment[$origin]) else . end)
     ' "$RUN_DIR/target-config") ||
     die "The target changes the installed Compose services or resource bindings."
 

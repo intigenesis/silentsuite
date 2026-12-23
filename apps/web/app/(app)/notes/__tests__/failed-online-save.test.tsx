@@ -997,4 +997,63 @@ describe('a note save that fails while the browser stays online', () => {
     await syncNotes(collection)
     expect(shown()).toEqual({ title: BASE_TITLE, body: NEWER_BODY, label: '' })
   })
+
+  /** Types `body` into the open note and holds its save's upload while a sync lists the note at its old revision. */
+  async function listedWhileSaving(note: { collection: any; item: any }, body: string) {
+    const upload = server.holdNext((method, path) => method === 'post' && path.endsWith('item/transaction'))
+    onTestFinished(() => upload.release(false))
+    fireEvent.change(bodyBox(), { target: { value: body } })
+    hideTab()
+    await act(() => upload.arrived)
+    const rows = await syncNotes(note.collection)
+    expect(rows.find((row) => row.id === note.item.uid)).toMatchObject({ content: BASE_BODY, revision: note.item.etag })
+    return upload
+  }
+
+  it('keeps the typed text when a sync lists the note during its save and that save then loses its connection', async () => {
+    const note = await openSavedNote()
+    const upload = await listedWhileSaving(note, TYPED_BODY)
+    // The list does not fall back to the old text while the save runs.
+    expect(storedNote(note.item.uid)).toMatchObject({ content: TYPED_BODY })
+
+    server.offline = true
+    upload.release(true)
+    await settle()
+
+    expect(await queuedEntries()).toEqual([`sealed-update:${note.item.uid}`])
+    expect(storedNote(note.item.uid)).toMatchObject({ content: TYPED_BODY })
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+  })
+
+  it('opens again on the text of such a save, takes typing on it, and sends the last text once the server answers', async () => {
+    const { account, collection, item, other } = await openSavedNote({ secondNote: true })
+    const upload = await listedWhileSaving({ collection, item }, TYPED_BODY)
+    server.offline = true
+    upload.release(true)
+    await settle()
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+    act(() => showTab())
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(OTHER_TITLE) }))
+    await settle()
+    expect(bodyBox().value).toBe(OTHER_BODY)
+    fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
+    await settle()
+    expect(shown()).toEqual({ title: BASE_TITLE, body: TYPED_BODY, label: ONLINE_LABEL })
+
+    fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+    hideTab()
+    await settle()
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+    server.offline = false
+    act(() => showTab())
+    await successfulPoll()
+    expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+    expect(await serverText(account, collection, other.uid)).toBe(OTHER_BODY)
+    expect(await queuedEntries()).toEqual([])
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Saved' })
+  })
 })

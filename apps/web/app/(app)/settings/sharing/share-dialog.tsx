@@ -1,7 +1,5 @@
 'use client'
 
-import Link from 'next/link'
-import type { ExternalShareOptions } from '@/app/lib/outbound-caldav/settings-entry'
 import type { ReactNode } from 'react'
 import type { CollectionAccessLevel } from '@silentsuite/core'
 import { SheetDialog } from './sharing-dialogs'
@@ -20,34 +18,6 @@ export type ShareForm = {
 }
 
 const fieldClass = 'max-md:min-h-[44px] w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))]'
-
-export function ShareChooser({ pairing, protocols, onNative, onClose }: ExternalShareOptions & {
-  onNative: () => void
-  onClose: () => void
-}) {
-  const option = 'block w-full rounded-lg border border-[rgb(var(--border))] p-3 text-left text-sm font-medium hover:bg-[rgb(var(--surface))]'
-  const hint = 'block mt-1 text-xs font-normal text-[rgb(var(--muted))]'
-  return (
-    <SheetDialog title="Share with" onClose={onClose}>
-      <div className="space-y-2">
-        <button type="button" className={option} onClick={onNative}>
-          SilentSuite user
-          <span className={hint}>End-to-end encrypted invitation</span>
-        </button>
-        <Link className={option} href="/settings/external-sharing?mode=dav">
-          Calendar app / {protocols}
-          <span className={hint}>SilentSuite stores a readable copy.</span>
-        </Link>
-        {pairing && (
-          <Link className={option} href="/settings/external-sharing?mode=agent">
-            AI agent
-            <span className={hint}>Your agent may send shared data to its AI provider.</span>
-          </Link>
-        )}
-      </div>
-    </SheetDialog>
-  )
-}
 
 export function ShareDialog({
   cards,

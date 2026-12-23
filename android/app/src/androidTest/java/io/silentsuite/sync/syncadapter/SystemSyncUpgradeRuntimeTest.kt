@@ -38,6 +38,9 @@ import io.silentsuite.sync.ui.webapp.WebHomeGateOverride
 import io.silentsuite.sync.ui.webapp.offer
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.widgets.WidgetSettings
+import io.silentsuite.sync.wake.CalendarWake
+import io.silentsuite.sync.wake.calendarWakeConnectorEnabled
+import io.silentsuite.sync.wake.checkCalendarWakeAfterUpgrade
 import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Test
@@ -72,6 +75,9 @@ class SystemSyncUpgradeRuntimeTest {
         assertEquals(3600L, before.interval)
         assertTrue(account in WidgetSettings.access(context).accounts)
         assertCalendarStillPresent()
+        // Faster calendar updates stay off, with nothing saved and nothing exported, until someone opts in.
+        assertNull(CalendarWake.store(context).get(generation))
+        assertFalse(calendarWakeConnectorEnabled(context))
 
         // Exercise the new adapter against a real pre-upgrade account and provider.
         checkHostedCalendarUpgrade(context, account, generation)
@@ -217,6 +223,8 @@ class SystemSyncUpgradeRuntimeTest {
                 ContentResolver.getPeriodicSyncs(account, CalendarContract.AUTHORITY).any { it.period == 3600L }
             }
             assertTrue(account in WidgetSettings.access(context).accounts)
+            assertCalendarStillPresent()
+            checkCalendarWakeAfterUpgrade(context, account, generation)
             assertCalendarStillPresent()
             // The marker is durable, but a fresh process without a bundled home
             // can still open the exact native dashboard.

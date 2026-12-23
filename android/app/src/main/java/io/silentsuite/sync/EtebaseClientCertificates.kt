@@ -93,11 +93,15 @@ internal object EtebaseClientCertificates {
         return http.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
     }
 
-    fun client(context: Context, http: OkHttpClient, serverUrl: String?): Client {
+    fun client(context: Context, http: OkHttpClient, serverUrl: String?): Client =
+        Client.create(httpClient(context, http, serverUrl), serverUrl)
+
+    /** The HTTP client for [serverUrl], with its selected client certificate if there is one. */
+    fun httpClient(context: Context, http: OkHttpClient, serverUrl: String?): OkHttpClient {
         val serverOrigin = serverUrl?.toHttpUrlOrNull()?.let(::origin)
         val alias = serverOrigin?.let { alias(context, it) }
         if (serverOrigin == null || alias == null)
-            return Client.create(withoutCertificate(http, serverUrl), serverUrl)
+            return withoutCertificate(http, serverUrl)
 
         val appContext = context.applicationContext
         val trustManager = requireNotNull(http.x509TrustManager)
@@ -123,7 +127,7 @@ internal object EtebaseClientCertificates {
         val tls = SSLContext.getInstance("TLS").apply {
             init(arrayOf(keyManager), arrayOf(trustManager), null)
         }
-        val scoped = http.newBuilder()
+        return http.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
             // Keep HTTP/1.1 for per-path client certificate requests because HTTP/2 forbids renegotiation and post-handshake authentication (RFC 9113 §9.2).
@@ -136,6 +140,5 @@ internal object EtebaseClientCertificates {
                 chain.proceed(request)
             }
             .build()
-        return Client.create(scoped, serverUrl)
     }
 }

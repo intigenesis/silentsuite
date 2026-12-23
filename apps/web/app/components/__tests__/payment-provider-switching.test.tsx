@@ -619,6 +619,49 @@ describe('post-cancellation provider creation stays closed until the lookup prov
 })
 
 describe('a 2xx current-flow lookup releases creation only when the body proves no flow', () => {
+  it('offers only a status check for an unidentified, non-cancellable payment until Billing reports no flow', async () => {
+    const unidentified = flow({
+      flowKind: 'unknown', provider: 'unknown', cancellable: false, authorityId: serverFlowId,
+      disclosure: accountTerms(3600, 300, 'stripe'), checkoutUrl: 'https://btcpay.test/i/abc123',
+    })
+    let current: typeof unidentified | null = unidentified
+    mockBilling({ currentFlow: async () => response({ flow: current }) })
+    renderPanel()
+
+    expect(await screen.findByText(/payment method unavailable/i)).toBeInTheDocument()
+    expect(screen.getByText(/contact support/i)).toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: 'Check payment status' })
+    expect(screen.getAllByRole('button').filter(button => !button.hasAttribute('disabled'))).toEqual([retry])
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+
+    current = null
+    fireEvent.click(retry)
+    expect(await screen.findByRole('button', { name: CREATE_CARD })).toBeEnabled()
+    expect(screen.getByRole('button', { name: CREATE_BITCOIN })).toBeEnabled()
+  })
+
+  it('keeps cancellation, but no continuation, for an unidentified payment Billing says can be cancelled', async () => {
+    let current: ReturnType<typeof flow> | null = flow({ flowKind: 'unknown', provider: 'unknown', authorityId: serverFlowId })
+    mockBilling({
+      currentFlow: async () => response({ flow: current }),
+      cancel: async () => {
+        const { body } = vi.mocked(fetch).mock.calls.findLast(([input]) => String(input).endsWith('/payment-flows/cancel'))![1]!
+        if (!JSON.parse(String(body)).confirmNoBitcoinSent) return response({ type: 'bitcoin-cancellation-acknowledgement-required' }, false, 400)
+        current = null
+        return response({ cancelled: true, flowKind: 'btcpay_annual' })
+      },
+    })
+    renderPanel()
+
+    const cancel = await screen.findByRole('button', { name: 'Cancel payment' })
+    expect(screen.getAllByRole('button')).toEqual([screen.getByRole('button', { name: 'Check payment status' }), cancel])
+
+    fireEvent.click(cancel)
+    fireEvent.click(await screen.findByRole('checkbox', { name: /have not sent cryptocurrency/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel payment' }))
+    expect(await screen.findByRole('button', { name: CREATE_CARD })).toBeEnabled()
+  })
+
   const MALFORMED_BODIES: ReadonlyArray<readonly [string, unknown]> = [
     ['an empty object', {}],
     ['an explicitly undefined flow', { flow: undefined }],
@@ -630,7 +673,8 @@ describe('a 2xx current-flow lookup releases creation only when the body proves 
     ['a boolean body', true],
     ['a non-object flow', { flow: 'stripe_pay_now' }],
     ['an array flow', { flow: [flow()] }],
-    ['an unknown flow kind', { flow: flow({ flowKind: 'paypal_annual' }) }],
+    ['an unsupported flow kind', { flow: flow({ flowKind: 'paypal_annual' }) }],
+    ['an unidentified flow without a timestamp', { flow: flow({ flowKind: 'unknown', createdAt: '' }) }],
     ['a missing flow kind', { flow: flow({ flowKind: undefined }) }],
     ['a non-boolean cancellable', { flow: flow({ cancellable: 'yes' }) }],
     ['a missing cancellable', { flow: flow({ cancellable: undefined }) }],

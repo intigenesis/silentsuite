@@ -4,8 +4,11 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, replay } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
+import * as core from '@silentsuite/core'
 import { deserializeContact, serializeContact } from '@silentsuite/core'
+import { contactSource } from '@/app/lib/contact-source'
+import { createWebPageConsumer } from '@/app/lib/sync-page-consumer'
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 const build = vi.hoisted(() => ({ android: false }))
@@ -14,12 +17,13 @@ vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
   get isAndroidBundle() { return build.android },
 }))
+vi.mock('@/app/lib/birthday-calendar/trigger', () => ({ requestBirthdayReconcile: vi.fn() }))
 vi.mock('@/app/stores/use-label-suggestions-store', () => ({
   useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) },
 }))
 
 import { useEtebaseStore } from '../use-etebase-store'
-import { useContactStore } from '../use-contact-store'
+import { resetContactLifecycle, useContactStore } from '../use-contact-store'
 import { useContactListStore } from '../use-contact-list-store'
 import { useAuthStore } from '../use-auth-store'
 import {
@@ -633,5 +637,201 @@ describe('#744 the contact store saves through the captured record base', () => 
 
     expect(held?.sealed).toEqual(queued?.sealed)
     expect(await serverFavorite(account, collection, item.uid)).toBe(false)
+  })
+
+  describe('a contact whose stored text this app would write differently', () => {
+    // Written by another app: its own PRODID, REV format, property order and final line break.
+    const FOREIGN = ['BEGIN:VCARD', 'VERSION:3.0', 'PRODID:-//Example//Other app//EN', 'FN:Foreign Person', 'N:Person;Foreign;;;',
+      'UID:foreign-card', 'NOTE:A note long enough to be folded over', '  two lines', 'X-OTHER-APP:kept', 'REV:2026-01-01T00:00:00Z', 'END:VCARD', ''].join('\r\n')
+
+    /** Shows the account's contacts through the sync page consumer, as a poll does. */
+    async function pollContacts(account: any, collection: any, items?: any[]) {
+      const rows = items ?? (await account.getCollectionManager().getItemManager(collection).list()).data
+      const page = await createWebPageConsumer(core, account, getAccountEpoch()).begin('etebase.vcard', collection.uid)!(rows, true, () => true)
+      if (!page) throw new Error('Expected a contact page')
+      page.check()
+      page.publish()
+    }
+
+    async function shownForeignContact() {
+      const shown = await shownSavedContact(FOREIGN)
+      await pollContacts(shown.account, shown.collection)
+      expect(stored(shown.item.uid)).toMatchObject({ displayName: 'Foreign Person', revision: shown.item.etag })
+      expect(serializeContact(stored(shown.item.uid))).not.toBe(FOREIGN)
+      return shown
+    }
+
+    /** Another device stores `text` at a new revision this context has not seen. */
+    async function peerStores(account: any, collection: any, uid: string, text: string) {
+      const manager = account.getCollectionManager().getItemManager(collection)
+      const peer = await manager.fetch(uid)
+      const before = peer.etag
+      await peer.setContent(text)
+      await manager.transaction([peer])
+      expect(peer.etag).not.toBe(before)
+      return peer
+    }
+
+    it('saves an edit once at a new revision that holds the same text', async () => {
+      const { account, collection, item } = await shownForeignContact()
+      const peer = await peerStores(account, collection, item.uid, FOREIGN)
+      const sent = server.transactions.length
+
+      await expect(useContactStore.getState().updateContact(item.uid, { organization: 'Edited org' })).resolves.toBe(true)
+
+      // The shown revision was refused; the one retry is conditional on the revision just read.
+      expect(server.transactions.slice(sent).map((write) => write.items[0].etag)).toEqual([item.etag, peer.etag])
+      const text = (await serverText(account, collection, item.uid))!
+      expect(text).toContain('ORG:Edited org')
+      expect(text).toContain('X-OTHER-APP:kept')
+      expect(saveStateOf(item.uid)).toBeUndefined()
+
+      // The next edit is proved against the text just written, not the text first read.
+      await peerStores(account, collection, item.uid, text)
+      await expect(useContactStore.getState().updateContact(item.uid, { title: 'Edited title' })).resolves.toBe(true)
+      await peerStores(account, collection, item.uid, FOREIGN)
+      await expect(useContactStore.getState().updateContact(item.uid, { title: 'Refused title' })).resolves.toBe(false)
+      expect(await serverText(account, collection, item.uid)).toBe(FOREIGN)
+    })
+
+    it.each([
+      ['a supported field', FOREIGN.replace('FN:Foreign Person', 'FN:Changed Person')],
+      ['a property this app does not show', FOREIGN.replace('X-OTHER-APP:kept', 'X-OTHER-APP:changed')],
+      ['line folding only', FOREIGN.replace('\r\n  two', ' two')],
+    ])('refuses an edit when the new revision differs in %s', async (_what, changed) => {
+      expect(changed).not.toBe(FOREIGN)
+      const { account, collection, item } = await shownForeignContact()
+      await peerStores(account, collection, item.uid, changed)
+      const sent = server.transactions.length
+
+      await expect(useContactStore.getState().updateContact(item.uid, { organization: 'Edited org' })).resolves.toBe(false)
+
+      expect(server.transactions.length).toBe(sent + 1)
+      expect(await serverText(account, collection, item.uid)).toBe(changed)
+      expect([stored(item.uid).organization, saveStateOf(item.uid)]).toEqual(['Edited org', 'refused'])
+    })
+
+    it('refuses an edit of a contact deleted elsewhere, and one that meets a second change', async () => {
+      const { account, collection, item } = await shownForeignContact()
+      await peerStores(account, collection, item.uid, FOREIGN)
+      const first = server.holdNext(isItemWrite)
+      const saving = useContactStore.getState().updateContact(item.uid, { organization: 'Edited org' })
+      await first.arrived
+      const second = server.holdNext(isItemWrite)
+      first.release(false)
+      await second.arrived
+      const changed = FOREIGN.replace('X-OTHER-APP:kept', 'X-OTHER-APP:raced')
+      await peerStores(account, collection, item.uid, changed)
+      second.release(false)
+      await expect(saving).resolves.toBe(false)
+      expect(await serverText(account, collection, item.uid)).toBe(changed)
+
+      const manager = account.getCollectionManager().getItemManager(collection)
+      const gone = await manager.fetch(item.uid)
+      gone.delete()
+      await manager.transaction([gone])
+      const sent = server.transactions.length
+      await expect(useContactStore.getState().updateContact(item.uid, { title: 'Edited title' })).resolves.toBe(false)
+      expect(server.transactions.length).toBe(sent + 1)
+      expect((await manager.fetch(item.uid)).isDeleted).toBe(true)
+    })
+
+    it('saves an edit refused offline once back online at a new revision that holds the same text', async () => {
+      const { account, collection, item } = await shownForeignContact()
+      server.offline = true
+      await expect(useContactStore.getState().updateContact(item.uid, { organization: 'Offline org' })).resolves.toBe(false)
+      expect(await getAll(queueGuard())).toEqual([])
+      server.offline = false
+      await peerStores(account, collection, item.uid, FOREIGN)
+
+      await expect(useContactStore.getState().updateContact(item.uid, { notes: 'Later note' })).resolves.toBe(true)
+
+      const saved = deserializeContact((await serverText(account, collection, item.uid))!)
+      expect([saved.organization, saved.notes]).toEqual(['Offline org', 'Later note'])
+    })
+
+    it('keeps the text proof when a refused favorite returns to the record it was toggled on', async () => {
+      const { account, collection, item } = await shownForeignContact()
+      build.android = true
+      server.offline = true
+      await expect(useContactStore.getState().setContactFavorite(item.uid, true)).resolves.toBe(false)
+      server.offline = false
+      await peerStores(account, collection, item.uid, FOREIGN)
+
+      await expect(useContactStore.getState().setContactFavorite(item.uid, true)).resolves.toBe(true)
+      expect(await serverFavorite(account, collection, item.uid)).toBe(true)
+    })
+
+    it.each([false, true])('replays an offline favorite at a new revision only when the text is the same (changed: %s)', async (change) => {
+      const { account, collection, item } = await shownForeignContact()
+      server.offline = true
+      await expect(useContactStore.getState().setContactFavorite(item.uid, true)).resolves.toBe(true)
+      server.offline = false
+      const text = change ? FOREIGN.replace('X-OTHER-APP:kept', 'X-OTHER-APP:changed') : FOREIGN
+      await peerStores(account, collection, item.uid, text)
+
+      await replayQueue()
+
+      const records = await readAllRecords('silentsuite-offline-queue', 'mutations')
+      if (change) {
+        expect(records.map((record) => record.held)).toEqual(['base-changed'])
+        expect(await serverText(account, collection, item.uid)).toBe(text)
+      } else {
+        expect(records).toEqual([])
+        expect(await serverFavorite(account, collection, item.uid)).toBe(true)
+      }
+    })
+
+    it('toggles a queued favorite again after the list was reloaded with the queued text over it', async () => {
+      const { account, collection, item } = await shownForeignContact()
+      server.offline = true
+      await expect(useContactStore.getState().setContactFavorite(item.uid, true)).resolves.toBe(true)
+      // A reloaded page has no draft of its own: it shows the queued text, through the same page consumer.
+      useEtebaseStore.setState({ offlineReplayBlocked: true })
+      const rows = await useEtebaseStore.getState().fetchAllItems('contacts', getAccountEpoch(), true)
+      expect(rows).toMatchObject([{ uid: item.uid, revision: null }])
+      resetContactLifecycle()
+      await pollContacts(account, collection, rows.map((row) => ({
+        uid: row.uid, isDeleted: false, etag: null, encryptedItem: { lastEtag: null }, getMeta: () => ({}), getContent: async () => row.content,
+      })))
+      expect(stored(item.uid)).toMatchObject({ favorite: true, revision: null })
+      useEtebaseStore.setState({ offlineReplayBlocked: undefined, itemCache: new Map([[item.uid, item]]) })
+
+      await expect(useContactStore.getState().setContactFavorite(item.uid, false)).resolves.toBe(true)
+
+      server.offline = false
+      await replayQueue()
+      expect(await readAllRecords('silentsuite-offline-queue', 'mutations')).toEqual([])
+      expect(await serverFavorite(account, collection, item.uid)).toBe(false)
+    })
+
+    it('saves over a replayed favorite and a refused edit at a new revision that holds the favorite text', async () => {
+      const { account, collection, item } = await shownForeignContact()
+      server.offline = true
+      await useContactStore.getState().setContactFavorite(item.uid, true)
+      await expect(useContactStore.getState().updateContact(item.uid, { organization: 'Offline org' })).resolves.toBe(false)
+      server.offline = false
+      await replayQueue()
+      const text = (await serverText(account, collection, item.uid))!
+      expect(deserializeContact(text).favorite).toBe(true)
+      await peerStores(account, collection, item.uid, text)
+
+      await expect(useContactStore.getState().updateContact(item.uid, { notes: 'Later note' })).resolves.toBe(true)
+
+      const saved = deserializeContact((await serverText(account, collection, item.uid))!)
+      expect([saved.favorite, saved.organization, saved.notes]).toEqual([true, 'Offline org', 'Later note'])
+    })
+
+    it('never puts the stored text into JSON or onto a draft', async () => {
+      const { item } = await shownForeignContact()
+      const shown = stored(item.uid)
+      expect(shown[contactSource]).toBe(FOREIGN)
+      expect(JSON.stringify(shown)).not.toContain('PRODID:-//Example')
+      server.offline = true
+      await useContactStore.getState().updateContact(item.uid, { organization: 'Offline org' })
+      expect(stored(item.uid)[contactSource]).toBeUndefined()
+      // The record the draft was made on is unchanged.
+      expect(shown[contactSource]).toBe(FOREIGN)
+    })
   })
 })

@@ -2,29 +2,33 @@
 
 import Link from 'next/link'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { useState, type ReactNode } from 'react'
-import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
+import { useState } from 'react'
 import { verifiedNativeOrigin } from './control'
-import { setSharingPreference, useCanShare, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
+import { setSharingPreference, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
 
 const manageButton = 'max-md:min-h-[44px] inline-flex items-center rounded-lg border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--surface))]'
 
-export type ExternalShareOptions = { pairing: boolean; protocols: string }
+const TABS = [
+  { id: 'people', label: 'SilentSuite users', href: '/settings/sharing' },
+  // Without a mode the page opens on the agent code field, which pairing links rely on.
+  { id: 'apps', label: 'Apps and AI agents', href: '/settings/external-sharing?mode=dav' },
+] as const
 
-export function ExternalSharingLink({ children }: { children?: (options?: ExternalShareOptions) => ReactNode }) {
+/** Joins the two sharing pages once External sharing is on in this browser. */
+export function SharingTabs({ current }: { current: typeof TABS[number]['id'] }) {
   const session = useOutboundSession()
   const enabled = useExternalSharingEnabled(session)
   const status = useOutboundStatus(session)
-  const canShare = useCanShare(enabled)
-  const notesEnabled = useNotesEnabled()
-  if (!enabled || status?.availability !== 'ready') return children?.() ?? null
-  const protocols = ['CalDAV']
-  if (status.kinds?.includes('contacts')) protocols.push('CardDAV')
-  if (notesEnabled && status.kinds?.includes('notes')) protocols.push('WebDAV')
-  return <>
-    {children?.(canShare ? { pairing: !!status.agentPairing && !!status.kinds, protocols: protocols.join(' / ') } : undefined)}
-    <Link className={manageButton} href="/settings/external-sharing">Manage external shares</Link>
-  </>
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  if (!enabled || free || status?.availability === 'disabled') return null
+  return <nav aria-label="Sharing with" className="flex border-b border-[rgb(var(--border))]">
+    {TABS.map(({ id, label, href }) => (
+      <Link key={id} href={href} aria-current={id === current ? 'page' : undefined}
+        className={`-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-sm font-medium ${id === current
+          ? 'border-[rgb(var(--primary-text))] text-[rgb(var(--foreground))]'
+          : 'border-transparent text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'}`}>{label}</Link>
+    ))}
+  </nav>
 }
 
 export function ExternalSharingSetting() {

@@ -538,3 +538,62 @@ class HostedUpload(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     size = models.PositiveBigIntegerField()
     expires = models.DateTimeField(db_index=True)
+
+
+# Calendar wakes: an optional self-host feature (fastapi/calendar_wake.py).
+#
+# These foreign keys have no database constraint on purpose. An operator can go back to an older
+# image and keep these tables. That image does not know them, so with a constraint its logout and
+# user deletion would fail. Without one it leaves rows that no query here uses (every read joins
+# the parents) and that the next cleanup removes.
+
+
+class CalendarWakeUser(models.Model):
+    """Per-user lock and verification budget. Kept when registrations are removed or replaced."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE, db_constraint=False
+    )
+    verify_window_started = models.DateTimeField(default=timezone.now)
+    verify_count = models.PositiveSmallIntegerField(default=0)
+
+    objects: models.manager.BaseManager["CalendarWakeUser"]
+
+
+class CalendarWakeRegistration(models.Model):
+    """One phone's push address for calendar changes. It ends with its login session."""
+
+    session = models.OneToOneField("token_auth.AuthToken", on_delete=models.CASCADE, db_constraint=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, db_constraint=False)
+    enrollment_id = models.CharField(max_length=22)
+    # Binds the verification challenge to this row. Never returned or logged.
+    nonce = models.BinaryField(max_length=32)
+    # Replaced whenever the calendars or the active state change, so older results are not applied.
+    version = models.CharField(max_length=32)
+    endpoint = models.CharField(max_length=300)
+    p256dh = models.BinaryField(max_length=65)
+    auth = models.BinaryField(max_length=16)
+    active = models.BooleanField(default=False)
+    # Every change up to this Stoken id is handled.
+    checked_stoken = models.BigIntegerField()
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    # Active: rejected pushes in a row. Inactive: verification pushes tried since the last PUT.
+    attempts = models.PositiveSmallIntegerField(default=0)
+    last_error = models.CharField(max_length=16, blank=True, default="")
+    expires_at = models.DateTimeField(db_index=True)
+
+    objects: models.manager.BaseManager["CalendarWakeRegistration"]
+
+
+class CalendarWakeCollection(models.Model):
+    registration = models.ForeignKey(
+        CalendarWakeRegistration, related_name="calendars", on_delete=models.CASCADE, db_constraint=False
+    )
+    collection = models.ForeignKey(
+        Collection, related_name="calendar_wakes", on_delete=models.CASCADE, db_constraint=False
+    )
+
+    objects: models.manager.BaseManager["CalendarWakeCollection"]
+
+    class Meta:
+        unique_together = ("registration", "collection")

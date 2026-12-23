@@ -469,12 +469,19 @@ class AppSettingsActivity : BaseActivity() {
         @VisibleForTesting internal var savedNetworkDialog: AlertDialog? = null
         /** The Birthdays switch's state check, or its turn and the check after it, while one runs. */
         private var birthdaysWork: Job? = null
+        private var calendarWake: CalendarWakeSetting? = null
+        @VisibleForTesting internal val calendarWakeDialog get() = calendarWake?.dialog
 
         /** Whether the Birthdays switch's state check or turn is still running, for the runtime tests. */
         @VisibleForTesting internal val birthdaysBusy: Boolean get() = birthdaysWork?.isActive == true
 
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
             super.onViewCreated(view, savedInstanceState)
+            calendarWake?.let { setting ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) { setting.watch() }
+                }
+            }
             if (category != SettingsCategory.SYNC) return
             viewLifecycleOwner.lifecycleScope.launch {
                 viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -493,6 +500,7 @@ class AppSettingsActivity : BaseActivity() {
             loginDialog = null
             savedNetworkDialog?.dismiss()
             savedNetworkDialog = null
+            calendarWake?.dismiss()
             super.onDestroyView()
         }
 
@@ -655,6 +663,9 @@ class AppSettingsActivity : BaseActivity() {
         private fun setupExperimental() {
             val account = exactSelectedAccount()
             renderWebCalendarSettings()
+            calendarWake = CalendarWakeSetting(this, requirePreference("calendar_wake_enabled")) {
+                exactSelectedAccount()?.let { exact -> host.selectedCreationId?.let { exact to it } }
+            }
             requirePreference<SwitchPreferenceCompat>("notes_enabled").apply {
                 isEnabled = account != null
                 isChecked = account != null && AccountSettings.notesEnabled(AccountManager.get(requireContext()), account)

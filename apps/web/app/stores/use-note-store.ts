@@ -379,14 +379,22 @@ const optimisticNoteRecords = new WeakMap<StoredNote, StoredNote>()
  */
 const queuedNoteRecords = new WeakSet<StoredNote>()
 
-/** The last listed row a queued record was kept over, applied once the record no longer counts as queued. */
-const deferredListings = new WeakMap<StoredNote, StoredNote>()
+/** Records of saves made here that still run: not yet accepted, refused, failed or queued. */
+const runningNoteRecords = new WeakSet<StoredNote>()
+
 /**
- * Records of saves queued over a row they were not typed on: another device's edit came in while
- * the user kept typing, and the save joined the waiting edit. That row is not what the waiting
- * edit was typed on, so a listing of it is never kept out.
+ * The last listed row a running or queued record was kept over, shown once that save is refused
+ * or fails, or its edit no longer waits (rowUnderRecord). `overQueued`: a queued edit kept it out,
+ * so it may be older than that edit, and a later save that fails ends on the edit, not on this row.
  */
-const queuedOverOtherText = new WeakSet<StoredNote>()
+interface KeptListing { row: StoredNote; overQueued: boolean }
+const deferredListings = new WeakMap<StoredNote, KeptListing>()
+/**
+ * Records of saves made over a row they were not typed on: another device's edit came in while
+ * the user kept typing. That row is not what the edit was typed on, so a listing of it is never
+ * kept out, neither while the save runs nor once it joined the waiting edit.
+ */
+const typedOverOtherText = new WeakSet<StoredNote>()
 /** The one watch of each note's queued records, by note id; the note's newest queued record takes it over. */
 const queuedNoteWatches = new Map<string, { check: () => void; textChanged: () => void; stop: () => void }>()
 /** How many watches are running (tests only read it). */
@@ -547,13 +555,9 @@ function showServerCopy(record: StoredNote): void {
   if (!androidDomainVisible('notes')) return
   const shown = useNoteStore.getState().notes.find((note) => note.id === record.id)
   if (shown !== record) return
-  // The listing may have been kept over a record this one was typed over.
-  let listed: StoredNote | undefined
-  for (let typed: StoredNote | undefined = record; typed && !listed; typed = optimisticNoteRecords.get(typed)) listed = deferredListings.get(typed)
-  if (listed && (readBeforeOwnWrite(listed, shown) || listedBeforeQueuedSave(listed, shown))) return
-  // Not through the checks of a listed row: the first save's row has no known revision when its
-  // base revision was unknown, and readBeforeOwnWrite refuses any such row over a record.
-  const row = listed ?? rowBeforeRunningSaves(record)
+  // With no listing, not through the checks of a listed row: the first save's row has no known
+  // revision when its base revision was unknown, and readBeforeOwnWrite refuses any such row over a record.
+  const row = rowUnderRecord(record, false) ?? (keptListing(record) ? record : rowBeforeRunningSaves(record))
   if (row === record) return
   useNoteStore.setState((state) => ({ notes: state.notes.map((note) => (note === record ? row : note)) }))
 }
@@ -574,28 +578,102 @@ function rowBeforeRunningSaves(row: StoredNote): StoredNote {
   return current
 }
 
+/** Whether a listed row is the server's copy of `typedOn`: by its revision, or by its title and body when that is unknown. */
+function isListingOf(row: StoredNote, typedOn: StoredNote): boolean {
+  if (typedOn.revision !== null) return row.revision === typedOn.revision
+  // The server lists a blank title as "Untitled".
+  return listedTitle(row.title) === listedTitle(typedOn.title) && row.content === typedOn.content
+}
+
 /**
- * Whether a listed row is the server's copy that a save queued on this page was typed on: the
- * row the first of the running saves started from, by its revision, or by its title and body
- * when that revision is unknown. The record of a save still running over a queued one counts as
- * queued, since its rollback brings the queued record back. Such a row says only that the edit
- * has not reached the server yet, so the queued record stays shown until replay sends it.
+ * Whether a listed row is the server's copy of text that a save waiting on this page, running or
+ * queued, was typed over: the row the first of the saves started from, or an edit of this page
+ * that the server has by now. Such a row says only that the waiting edit has not reached the
+ * server yet, so its record stays shown until the save ends or replay sends the edit.
  */
-function listedBeforeQueuedSave(row: StoredNote, shown: StoredNote | undefined): boolean {
+function listedBeforeWaitingSave(row: StoredNote, shown: StoredNote | undefined): boolean {
   if (!shown) return false
-  let queued = false
-  let base = shown
+  let waiting = false
+  let typedOn = shown
   // Each record maps to a row that existed before it, so the walk ends.
-  for (let earlier = optimisticNoteRecords.get(base); earlier; earlier = optimisticNoteRecords.get(base)) {
-    if (queuedNoteRecords.has(base)) {
-      if (queuedOverOtherText.has(base)) return false
-      queued = true
+  for (let earlier = optimisticNoteRecords.get(typedOn); earlier; earlier = optimisticNoteRecords.get(typedOn)) {
+    if (queuedNoteRecords.has(typedOn)) {
+      if (typedOverOtherText.has(typedOn)) return false
+      waiting = true
+    } else if (runningNoteRecords.has(typedOn) && !typedOverOtherText.has(typedOn)) {
+      // One typed on other text keeps nothing out itself, but a queued edit under it still does.
+      waiting = true
     }
-    base = earlier
+    typedOn = earlier
+    if (waiting && isListingOf(row, typedOn)) return true
   }
-  if (!queued) return false
-  if (base.revision !== null) return row.revision === base.revision
-  return row.title === base.title && row.content === base.content
+  return false
+}
+
+/** Whether `shown` is a queued record, or the record of a save typed over one. */
+function showsOverQueuedRecord(shown: StoredNote): boolean {
+  for (let typed: StoredNote | undefined = shown; typed; typed = optimisticNoteRecords.get(typed)) {
+    if (queuedNoteRecords.has(typed)) return true
+  }
+  return false
+}
+
+/**
+ * Whether a queued edit was typed over the text `row` lists. With several records of that text,
+ * the oldest counts: the row may be the server's copy from before the edits typed over it.
+ */
+function queuedOverListed(row: StoredNote, shown: StoredNote): boolean {
+  let queued = false
+  let overListed = false
+  let typedOn = shown
+  for (let earlier = optimisticNoteRecords.get(typedOn); earlier; earlier = optimisticNoteRecords.get(typedOn)) {
+    if (queuedNoteRecords.has(typedOn)) queued = true
+    typedOn = earlier
+    if (isListingOf(row, typedOn)) overListed = queued
+  }
+  return overListed
+}
+
+/**
+ * Whether `row` lists text further back than the row `record` was typed over. Once the server has
+ * accepted `record`, it had that row's text before it, so such a listing is older than the save,
+ * even when the edits between no longer count as queued.
+ */
+function listsEarlierText(row: StoredNote, record: StoredNote): boolean {
+  const typedOver = optimisticNoteRecords.get(record)
+  for (let earlier = typedOver && optimisticNoteRecords.get(typedOver); earlier; earlier = optimisticNoteRecords.get(earlier)) {
+    if (isListingOf(row, earlier)) return true
+  }
+  return false
+}
+
+/** The newest listing kept over `record` or over a record it was typed over. */
+function keptListing(record: StoredNote): KeptListing | undefined {
+  for (let typed: StoredNote | undefined = record; typed; typed = optimisticNoteRecords.get(typed)) {
+    const kept = deferredListings.get(typed)
+    if (kept) return kept
+  }
+  return undefined
+}
+
+/**
+ * What the list shows in place of `record` once its save was refused or failed (`saveFailed`), or
+ * its edit no longer waits: the newest record under it that still waits, which the kept listing
+ * then waits under, or the kept listing. Undefined when neither is there, when that listing is
+ * older than a save of this page that the server accepted, or, for a failed save, when a queued
+ * edit kept it out: the list then ends on the row the save started from.
+ */
+function rowUnderRecord(record: StoredNote, saveFailed: boolean): StoredNote | undefined {
+  const kept = keptListing(record)
+  for (let earlier = optimisticNoteRecords.get(record); earlier; earlier = optimisticNoteRecords.get(earlier)) {
+    // The server has that text, so the listing shows it, with its revision.
+    if (kept && !kept.overQueued && isListingOf(kept.row, earlier)) break
+    if (!runningNoteRecords.has(earlier) && !queuedNoteRecords.has(earlier)) continue
+    if (kept) deferredListings.set(earlier, { row: kept.row, overQueued: kept.overQueued || queuedNoteRecords.has(earlier) })
+    return earlier
+  }
+  if (!kept || (saveFailed && kept.overQueued) || readBeforeOwnWrite(kept.row, record)) return undefined
+  return kept.row
 }
 
 /** A listing kept `shown`: its note's watch checks the queue again, as another tab may have changed it. */
@@ -2503,11 +2581,20 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         // The optimistic record has no known revision until its own save is accepted.
         const pending: StoredNote = { ...existing, ...patch, updated_at: new Date(), revision: null }
         optimisticNoteRecords.set(pending, existing)
+        // Typed on the row it replaces, or on text another device's row has since replaced.
+        const typedOnShown = capture.base.revision !== null
+          ? capture.base.revision === existing.revision
+          : !capture.base.digestOnly && listedTitle(capture.base.title) === listedTitle(existing.title) && capture.base.content === existing.content
+        if (!typedOnShown) typedOverOtherText.add(pending)
         set((state) => ({ notes: state.notes.map((n) => (n.id === id ? pending : n)) }))
-        // Only this save's own record is ever rolled back; a newer published one stays.
+        // Only this save's own record is ever rolled back; a newer published one stays. A listing
+        // kept out while the save ran is shown in its place, as it would have been without the save.
         const rollback = () => {
           if (!isCurrentAccountEpoch(accountEpoch)) return
-          set((state) => ({ notes: state.notes.map((n) => (n === pending ? existing : n)) }))
+          if (get().notes.includes(pending)) {
+            const row = rowUnderRecord(pending, true) ?? existing
+            set((state) => ({ notes: state.notes.map((n) => (n === pending ? row : n)) }))
+          }
           // A queued record this save was typed over is shown again; its watch waited for this save.
           queuedNoteWatches.get(id)?.check()
         }
@@ -2519,6 +2606,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         // above), is not sent.
         const run: HeldTextRun | undefined = text && { id, text, dropped: heldAtStart && !heldDraftIs(id, text) }
         if (run) heldTextRuns.add(run)
+        runningNoteRecords.add(pending)
         try {
           const { noteToItemMeta } = await import('@silentsuite/core')
           if (!isCurrentAccountEpoch(accountEpoch)) return false
@@ -2561,7 +2649,14 @@ export const useNoteStore = create<NoteState & NoteActions>()(
               const older = noteWriteAccepted(id, etag, [capture.base.revision, existing.revision, replaced])
               const saved: StoredNote = { ...pending, revision: etag }
               const givesWay = (n: StoredNote) => n === pending || (n.id === id && n.revision !== null && older.has(n.revision))
-              set((state) => ({ notes: state.notes.map((n) => (givesWay(n) ? saved : n)) }))
+              // A listing kept out while the save ran, at a revision this page has not moved past, may
+              // be newer than this save: it is shown, not the saved text.
+              const shown = get().notes.find((n) => n.id === id)
+              const kept = shown && keptListing(shown)
+              const other = kept && kept.row.revision !== null && !older.has(kept.row.revision) && !listsEarlierText(kept.row, pending) ? kept.row : undefined
+              // A later save typed over this one is shown: if it is refused, the list ends on this one's row.
+              if (shown && !other && saveRunsOver(pending)) deferredListings.set(shown, { row: saved, overQueued: false })
+              set((state) => ({ notes: state.notes.map((n) => (givesWay(n) ? other ?? saved : n)) }))
               capture.onSaved?.(etag)
             },
           })
@@ -2588,11 +2683,8 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           }
           if (outcome === 'queued') {
             queuedNoteRecords.add(pending)
-            // Typed on the row it replaced, or on text another device's row has since replaced.
-            const typedOnShown = capture.base.revision !== null
-              ? capture.base.revision === existing.revision
-              : !capture.base.digestOnly && listedTitle(capture.base.title) === listedTitle(existing.title) && capture.base.content === existing.content
-            if (!typedOnShown) queuedOverOtherText.add(pending)
+            const kept = deferredListings.get(pending)
+            if (kept) kept.overQueued = true
             watchQueuedRecord(id, pending)
             capture.onQueued?.()
           }
@@ -2607,6 +2699,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
           rollback()
           return false
         } finally {
+          runningNoteRecords.delete(pending)
           if (run) heldTextRuns.delete(run)
         }
       }
@@ -2843,13 +2936,19 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       for (const row of remoteNotes) {
         const own = shown.get(row.id)
         if (!readBeforeOwnWrite(row, own)) {
-          // A queued edit that has not reached the server stays shown; the display cache gets
-          // the server's text, as for any listed row.
-          if (own && listedBeforeQueuedSave(row, own)) {
+          // An edit that has not reached the server, its save running or queued, stays shown; the
+          // display cache gets the server's text, as for any listed row.
+          if (own && listedBeforeWaitingSave(row, own)) {
             rows.push(own)
-            deferredListings.set(own, row)
-            askQueuedRecordsAgain(own)
-            keptWaiting = true
+            const overQueued = showsOverQueuedRecord(own)
+            // A listing of an edit this page still counts as queued says that another tab sent it:
+            // only an edit queued over that one kept it out.
+            deferredListings.set(own, { row, overQueued: queuedOverListed(row, own) })
+            // A save that only runs has nothing in the queue to check or to send again.
+            if (overQueued) {
+              askQueuedRecordsAgain(own)
+              keptWaiting = true
+            }
           } else {
             rows.push(row)
           }

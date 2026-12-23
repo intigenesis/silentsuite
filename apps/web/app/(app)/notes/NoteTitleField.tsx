@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
+import { visibleTop } from './visible-area'
 
 const LINE_BREAKS = /[\r\n]+/g
 
@@ -61,7 +62,7 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
     const update = () => {
       const field = fieldRef.current
       if (!field) return
-      const visibleBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight
+      const visibleBottom = viewport ? visibleTop(viewport) + viewport.height : window.innerHeight
       // Below md the app's bottom nav (bottom-nav.tsx) is fixed over the page, and the open field must stop above it.
       // No nav on the screen, or display: none from md up, has no height.
       const nav = field.ownerDocument.querySelector('.bottom-nav-safe')?.getBoundingClientRect()

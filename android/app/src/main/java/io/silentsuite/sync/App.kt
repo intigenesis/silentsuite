@@ -33,6 +33,7 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.utils.HintManager
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.utils.TaskProviderHandling
+import io.silentsuite.sync.wake.CalendarWake
 // TODO(Phase2): Add Sentry crash reporting to replace removed ACRA
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +91,7 @@ class App : Application() {
                 // check whether a tasks app is currently installed
                 TaskProviderHandling.updateTaskSync(this@App, it)
             }
+            CalendarWake.sweep(this@App)
             observeSystemSyncSettings()
         }
 

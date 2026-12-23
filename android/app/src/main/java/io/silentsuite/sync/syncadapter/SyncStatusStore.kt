@@ -462,6 +462,16 @@ class SyncStatusStore internal constructor(
             MutationResult.RECORDED
     }
 
+    /** Android refused to start this request's adapter, so no attempt will ever answer it. */
+    @Synchronized
+    internal fun dropUnstartedRequest(identity: MainIdentity, service: Service, requestId: String): MutationResult = synchronized(STORE_LOCK) {
+        val key = identity.storageKey
+        val current = readOrLegacy(key, service)
+        if (current.requestId != requestId || current.attemptId != null) return@synchronized MutationResult.REJECTED
+        val next = current.copy(revision = nextRevision(current.revision), requestId = null, requestedAt = null)
+        commitLifecycleResult(mapOf(v2RecordKey(key, service) to encodeV2(next)), setOf(v2FaultKey(key, service)))
+    }
+
     @Synchronized
     fun finishWithoutOutcome(account: Account, service: Service, attemptId: String): Boolean = synchronized(STORE_LOCK) {
         finishWithoutOutcomeResult(mainAccountKey(account), service, attemptId) == MutationResult.RECORDED

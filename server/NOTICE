@@ -16,14 +16,15 @@ The Etebase protocol and data model are used under the terms of the AGPL-3.0
 license. SilentSuite is an independent project and is not affiliated with or
 endorsed by EteSync or Etebase.
 
-Web security key dependencies in the server image
--------------------------------------------------
+Web security key and Web Push dependencies in the server image
+--------------------------------------------------------------
 webauthn 3.1.0             BSD-3-Clause
 pyasn1 0.6.5               BSD-2-Clause
 pyasn1-modules 0.4.2       BSD-2-Clause
 cbor2 6.3.0                MIT
 pyOpenSSL 26.5.1           Apache-2.0
 cryptography 51.0.1        Apache-2.0 OR BSD-3-Clause
+http-ece 1.2.3             MIT
 
 The installed distributions retain their copyright notices, license terms
 and disclaimers in their .dist-info directories. The cryptography wheels

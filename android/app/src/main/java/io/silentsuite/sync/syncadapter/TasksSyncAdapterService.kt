@@ -75,12 +75,12 @@ class TasksSyncAdapterService: SyncAdapterService() {
             var providerOutcome = DirectProviderAggregate.NONE
             for (taskList in AndroidTaskList.find(account, taskProvider, LocalTaskList.Factory, "${TaskContract.TaskLists.SYNC_ENABLED}!=0", null)) {
                 Logger.log.info("Synchronizing task list #${taskList.id}")
-                TasksSyncManager(context, account, accountSettings, extras, authority, syncResult, taskList, principal).use {
-                    val outcome = it.performSync()
-                    providerOutcome = aggregateDirectProviderOutcome(providerOutcome, outcome)
-                    if (providerOutcome == DirectProviderAggregate.CANCELLED)
-                        return Completion.SKIPPED
+                val outcome = cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) {
+                    TasksSyncManager(context, account, accountSettings, extras, authority, syncResult, taskList, principal).use { it.performSync() }
                 }
+                providerOutcome = aggregateDirectProviderOutcome(providerOutcome, outcome)
+                if (outcome == SyncManager.ProviderOutcome.CANCELLED)
+                    return if (providerOutcome == DirectProviderAggregate.FAILURE) Completion.FAILURE else Completion.SKIPPED
             }
 
             Logger.log.info("Task sync complete")

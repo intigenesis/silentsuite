@@ -303,65 +303,35 @@ describe('SharingSettingsPage destinations', () => {
     expect(screen.getByRole('link', { name: 'Manage existing shares' })).toHaveAttribute('href', '/settings/external-sharing')
   })
 
-  it('offers supported destinations, restores focus and opens the native form', async () => {
-    const status = setupDestinations()
-    status()
+  const appsTab = () => screen.queryByRole('link', { name: 'Apps and AI agents' })
+
+  it('shows both kinds of sharing as tabs and opens the native form from Share', async () => {
+    setupDestinations()()
     await screen.findByText('Nothing shared yet.')
-    expect(screen.getByRole('link', { name: 'Manage external shares' })).toHaveAttribute('href', '/settings/external-sharing')
-    const share = screen.getByRole('button', { name: 'Share' })
-    share.focus()
-    fireEvent.click(share)
-    const chooser = screen.getByRole('dialog', { name: 'Share with' })
-    expect(within(chooser).getByRole('button', { name: 'Close' })).toHaveFocus()
-    expect(within(chooser).getByRole('link', { name: /CalDAV .*CardDAV/ })).toHaveAttribute('href', '/settings/external-sharing?mode=dav')
-    expect(within(chooser).getByRole('link', { name: /AI agent/ })).toHaveAttribute('href', '/settings/external-sharing?mode=agent')
-    fireEvent.keyDown(chooser, { key: 'Escape' })
-    expect(share).toHaveFocus()
-    status('ready', false)
-    fireEvent.click(share)
-    expect(screen.queryByRole('link', { name: /AI agent/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /SilentSuite user/ }))
+    expect(appsTab()).toHaveAttribute('href', '/settings/external-sharing?mode=dav')
+    expect(screen.getByRole('link', { name: 'SilentSuite users' })).toHaveAttribute('aria-current', 'page')
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
     expect(screen.getByLabelText('Share with')).toHaveValue('')
   })
 
-  it('keeps management available without offering external creation to read-only accounts', async () => {
-    const status = setupDestinations()
-    const subscriptionStatus = useAuthStore.getState().subscriptionStatus
-    try {
-      act(() => useAuthStore.setState({ subscriptionStatus: 'expired' }))
-      status()
-      await screen.findByText('Nothing shared yet.')
-      expect(screen.getByRole('link', { name: 'Manage external shares' })).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: 'Share' }))
-      expect(screen.getByLabelText('Share with')).toHaveValue('')
-    } finally {
-      act(() => useAuthStore.setState({ subscriptionStatus }))
-    }
-  })
-
-  it('keeps the native form open when capabilities arrive and closes the chooser on opt-out', async () => {
-    const status = setupDestinations()
+  it('removes the tabs on opt-out and on Free', async () => {
+    setupDestinations()()
     await screen.findByText('Nothing shared yet.')
-    const share = screen.getByRole('button', { name: 'Share' })
-    fireEvent.click(share)
-    status()
-    expect(screen.getByLabelText('Share with')).toHaveValue('')
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    fireEvent.click(share)
-    expect(screen.getByRole('dialog', { name: 'Share with' })).toBeInTheDocument()
+    act(() => useAuthStore.setState({ hostedPlan: 'free' }))
+    expect(appsTab()).toBeNull()
+    act(() => useAuthStore.setState({ hostedPlan: null }))
+    expect(appsTab()).toBeVisible()
     localStorage.removeItem(preference)
     fireEvent(window, new StorageEvent('storage', { key: preference }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(share)
-    expect(screen.getByLabelText('Share with')).toHaveValue('')
+    expect(appsTab()).toBeNull()
   })
 
-  it.each(['android', 'ios', 'disabled'] as const)('opens native sharing directly for %s', async (surface) => {
+  it.each(['android', 'ios', 'disabled'] as const)('shows no tabs for %s', async (surface) => {
     if (surface !== 'disabled') build[surface] = true
     const status = setupDestinations()
     status(surface === 'disabled' ? 'disabled' : 'ready')
     await screen.findByText('Nothing shared yet.')
-    expect(screen.queryByRole('link', { name: 'Manage external shares' })).toBeNull()
+    expect(appsTab()).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Share' }))
     expect(screen.getByLabelText('Share with')).toHaveValue('')
   })

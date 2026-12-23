@@ -65,6 +65,7 @@ cryptography==51.0.1 \
     --hash=sha256:ea75cbfc150a4341ba46e24242031aba4600321941a17b356ee740d9078e1f67 \
     --hash=sha256:6fe917cfba469a4a74cb2fd809d8ea31948f6435c3ce188cec79442667ab3490
     # via
+    #   http-ece
     #   pyopenssl
     #   webauthn
 defusedxml==0.7.1 \
@@ -79,6 +80,9 @@ fastapi==0.138.2 \
 h11==0.16.0 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
     # via uvicorn
+http-ece==1.2.3 \
+    --hash=sha256:1c4ea1a0cdaf443a7eee581d6cf433731fefb7eb1124b4d06e865fa090522198
+    # via -r requirements.in/base.txt
 httptools==0.8.0 \
     --hash=sha256:b15fc622b0f869d19207c4089a501d9bcc63ca5e071ffdd2f03f922df882dcb2 \
     --hash=sha256:ef7c3c97f4311c7be57e2986629df89d49cb434dbff78eafcd48c2bff986b15a \

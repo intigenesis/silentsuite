@@ -12,9 +12,13 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.Application
+import android.app.usage.UsageStatsManager
 import android.content.*
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -36,6 +40,8 @@ import at.bitfire.vcard4android.ContactsStorageException
 import io.silentsuite.sync.*
 import io.silentsuite.sync.Constants.KEY_ACCOUNT
 import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SyncStops
 import io.silentsuite.sync.ui.notes.SensitiveClip
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -124,7 +130,11 @@ class DebugInfoActivity : BaseActivity() {
 
             // begin with most specific information
 
+            val now = System.currentTimeMillis()
             report.append(synchronizationInfo(phase, extras?.getString(KEY_SYNC_AUTHORITY), App.addressBooksAuthority))
+            extras?.getLong(KEY_ERROR_AT, 0)?.takeIf { it > 0 }?.let {
+                report.append("Error occurred: ").append(age(it, now)).append("\n")
+            }
             if (account != null)
                 report.append("Account: [redacted]\n")
 
@@ -147,6 +157,7 @@ class DebugInfoActivity : BaseActivity() {
                     .append("WebView: ").append(provider?.let { "${it.packageName} ${it.versionName}" } ?: "none").append("\n")
             }
 
+            report.append(optional { appInstallInfo(context, now) })
             report.append("CONFIGURATION\n")
             // power saving
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager?
@@ -159,6 +170,7 @@ class DebugInfoActivity : BaseActivity() {
                 report.append(permission).append(" permission: ")
                         .append(if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) "granted" else "denied")
                         .append("\n")
+            report.append(optional { backgroundInfo(context) })
             // system-wide sync settings
             report.append("System-wide synchronization: ")
                     .append(if (ContentResolver.getMasterSyncAutomatically()) "automatically" else "manually")
@@ -174,6 +186,7 @@ class DebugInfoActivity : BaseActivity() {
                     report.append("\n  [CardDAV] Contact group method: ").append(settings.groupMethod)
                             .append("\n           Manage calendar colors: ").append(settings.manageCalendarColors)
                             .append("\n")
+                    report.append(optional { syncHistory(context, acct, now) })
                 } catch (e: InvalidAccountException) {
                     report.append("Account #").append(idx + 1).append(" is invalid (unsupported settings version) or does not exist\n")
                 }
@@ -194,10 +207,66 @@ class DebugInfoActivity : BaseActivity() {
 
             // Legacy Requery database dump removed
 
-            report.append("SYSTEM INFORMATION\n" + "Android version: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n\n")
+            report.append(optional { processExits(context, now) })
+
+            report.append("SYSTEM INFORMATION\n" + "Android version: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
+                    .append("Security patch: ").append(Build.VERSION.SECURITY_PATCH).append("\n\n")
 
             report.append("--- END DEBUG INFO ---\n")
             return report.toString()
+        }
+
+        /** One part of the report. A part that can't be read on this device must not cost the user the rest. */
+        private fun optional(part: () -> String): String = try {
+            part()
+        } catch (e: Exception) {
+            "(not readable: ${e.javaClass.simpleName})\n"
+        }
+
+        private fun appInstallInfo(context: Context, now: Long): String {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            return "Installed: ${age(info.firstInstallTime, now)}, last updated: ${age(info.lastUpdateTime, now)}\n"
+        }
+
+        /** What decides whether Android lets a background sync start and finish. */
+        private fun backgroundInfo(context: Context): String = buildString {
+            val power = context.getSystemService(PowerManager::class.java)
+            val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            appendLine("Background use restricted: ${yesNo(context.getSystemService(ActivityManager::class.java).isBackgroundRestricted)}")
+            appendLine("App standby bucket: ${standbyBucket(context.getSystemService(UsageStatsManager::class.java).appStandbyBucket)}")
+            appendLine("Battery saver: ${yesNo(power.isPowerSaveMode)}, device idle: ${yesNo(power.isDeviceIdleMode)}")
+            appendLine("Data saver applies: ${yesNo(connectivity.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED)}")
+            val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            appendLine("Network now: " + if (network == null) "none" else listOf(
+                "internet confirmed: ${yesNo(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))}",
+                "metered: ${yesNo(!network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))}",
+                "VPN: ${yesNo(network.hasTransport(NetworkCapabilities.TRANSPORT_VPN))}",
+            ).joinToString())
+        }
+
+        private fun syncHistory(context: Context, account: Account, now: Long): String = buildString {
+            val store = SyncStatusStore(context)
+            val tasks = listOf(ProviderName.TasksOrg.authority, ProviderName.OpenTasks.authority)
+            for ((label, service, authorities) in listOf(
+                Triple("Contacts", SyncStatusStore.Service.CONTACTS, listOf(App.addressBooksAuthority)),
+                Triple("Calendar", SyncStatusStore.Service.CALENDAR, listOf(CalendarContract.AUTHORITY)),
+                Triple("Tasks", SyncStatusStore.Service.TASKS, tasks),
+                Triple("Notes", SyncStatusStore.Service.NOTES, emptyList()),
+            )) appendLine("  " + syncHistoryLine(label, store.status(account, service), now,
+                running = authorities.any { ContentResolver.isSyncActive(account, it) },
+                waiting = authorities.any { ContentResolver.isSyncPending(account, it) },
+                stops = SyncStops.read(context, service)))
+        }
+
+        /** Why Android ended the app's last processes. The system's free-text description is left out. */
+        private fun processExits(context: Context, now: Long): String {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ""
+            val exits = context.getSystemService(ActivityManager::class.java)
+                .getHistoricalProcessExitReasons(context.packageName, 0, MAX_PROCESS_EXITS)
+            if (exits.isEmpty()) return ""
+            return exits.joinToString("\n", "RECENT APP STOPS\n", "\n\n") {
+                "${age(it.timestamp, now)}: ${exitReason(it.reason)} (status ${it.status}, importance ${it.importance})"
+            }
         }
 
         private fun syncStatus(settings: AccountSettings, authority: String): String {
@@ -214,6 +283,7 @@ class DebugInfoActivity : BaseActivity() {
         val KEY_LOGS = "logs"
         val KEY_PHASE = "phase"
         val KEY_SYNC_AUTHORITY = "syncAuthority"
+        const val KEY_ERROR_AT = "errorAt"
         internal const val KEY_WEB_RECOVERY = "webRecovery"
 
         private const val KEY_SHOW_COPY = "showCopy"
@@ -248,6 +318,65 @@ internal fun synchronizationInfo(phase: String?, authority: String?, addressBook
     }
 }
 
+private fun yesNo(value: Boolean) = if (value) "yes" else "no"
+
+/** [at] relative to [now]: no clock time or time zone, which could hint at where the user is. */
+internal fun age(at: Long, now: Long): String {
+    val minutes = (now - at) / 60_000
+    return when {
+        at > now -> "in the future (device clock changed)"
+        minutes < 1 -> "less than a minute ago"
+        minutes < 120 -> "$minutes min ago"
+        minutes < 48 * 60 -> "${minutes / 60} h ago"
+        else -> "${minutes / (24 * 60)} days ago"
+    }
+}
+
+internal fun syncHistoryLine(label: String, status: SyncStatusStore.Status, now: Long, running: Boolean, waiting: Boolean,
+    stops: SyncStops.Stops? = null): String =
+    listOfNotNull(
+        "$label: last success ${status.lastSuccessAt?.let { age(it, now) } ?: "never"}",
+        status.lastFailureAt?.let { "last failure ${age(it, now)} (${status.lastFailureCategory ?: "no category"})" },
+        stops?.let { "stopped early ${it.count}x (all accounts), last ${age(it.lastAt, now)}" },
+        // An attempt that began and never ended: running now, or the app was closed while it ran.
+        status.attemptStartedAt?.let { "unfinished attempt started ${age(it, now)}" },
+        if (status.structuralStorageFailure) "status record damaged" else null,
+        if (running) "running now" else null,
+        if (waiting) "waiting to start" else null,
+    ).joinToString()
+
+internal fun standbyBucket(bucket: Int): String = when (bucket) {
+    5 -> "exempted" // UsageStatsManager.STANDBY_BUCKET_EXEMPTED is not in the public SDK
+    UsageStatsManager.STANDBY_BUCKET_ACTIVE -> "active"
+    UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> "working set"
+    UsageStatsManager.STANDBY_BUCKET_FREQUENT -> "frequent"
+    UsageStatsManager.STANDBY_BUCKET_RARE -> "rare"
+    45 -> "restricted" // UsageStatsManager.STANDBY_BUCKET_RESTRICTED, API 30
+    else -> "other ($bucket)"
+}
+
+/** Names for ApplicationExitInfo.REASON_*; a newer reason keeps its number. */
+internal fun exitReason(reason: Int): String = when (reason) {
+    1 -> "exited itself"
+    2 -> "signaled"
+    3 -> "low memory"
+    4 -> "crash"
+    5 -> "native crash"
+    6 -> "not responding"
+    7 -> "initialization failure"
+    8 -> "permission change"
+    9 -> "excessive resource usage"
+    10 -> "user requested"
+    11 -> "user stopped"
+    12 -> "dependency died"
+    13 -> "other"
+    14 -> "freezer"
+    15 -> "package state change"
+    16 -> "package updated"
+    else -> "reason $reason"
+}
+
+private const val MAX_PROCESS_EXITS = 5
 private const val MAX_EXCEPTION_FRAMES = 40
 
 /** Use class names and frames because exception messages can contain account or server details. */

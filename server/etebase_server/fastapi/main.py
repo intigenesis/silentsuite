@@ -15,11 +15,12 @@ from etebase_server.hosted_caldav.owner import HostedBoundary, router as hosted_
 from etebase_server.outbound_caldav.boundary import ShareBoundary
 from etebase_server.outbound_caldav.config import enabled_origin
 
-from . import hosted
+from . import calendar_wake, hosted
 from .exceptions import CustomHttpException
 from .msgpack import MsgpackResponse
 from .routers.authentication import authentication_router
 from .routers.billing_link import billing_link_router
+from .routers.calendar_wake import router as calendar_wake_router
 from .routers.collection import collection_router, item_router
 from .routers.hosted_plan import router as hosted_plan_router
 from .routers.invitation import invitation_incoming_router, invitation_outgoing_router
@@ -53,6 +54,7 @@ def create_application(prefix="", middlewares=[]):
     app.include_router(authentication_router, prefix=f"{BASE_PATH}/authentication", tags=["authentication"])
     app.include_router(billing_link_router, prefix=f"{BASE_PATH}/billing", tags=["billing"])
     app.include_router(hosted_plan_router, prefix=f"{BASE_PATH}/hosted-plan", tags=["hosted plan"])
+    app.include_router(calendar_wake_router, prefix=f"{BASE_PATH}/calendar-wake", tags=["calendar wake"])
     app.include_router(owner_router, prefix=f"{BASE_PATH}/owner", tags=["owner"])
     app.include_router(collection_router, prefix=f"{BASE_PATH}/collection", tags=["collection"])
     app.include_router(item_router, prefix=f"{BASE_PATH}/collection/{COLLECTION_UID_MARKER}", tags=["item"])
@@ -111,11 +113,13 @@ def create_application(prefix="", middlewares=[]):
         log_signup_mode()
 
         await redisw.setup()
+        calendar_wake.start()
 
     @app.on_event("shutdown")
     async def on_shutdown():
         from .redis import redisw
 
+        calendar_wake.stop()
         await redisw.close()
 
     @app.exception_handler(CustomHttpException)

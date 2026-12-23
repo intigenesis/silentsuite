@@ -14,6 +14,13 @@ CollectionAccessLevel.ReadWrite = 0
 CollectionAccessLevel.Admin = 2
 
 
+class RemovedCollection:
+    """Same shape as the SDK's entries in ``removed_memberships``: not a string."""
+
+    def __init__(self, uid):
+        self.uid = uid
+
+
 class _SdkError(Exception):
     """Stands in for etebase_python.Error, the SDK's one exception type."""
 

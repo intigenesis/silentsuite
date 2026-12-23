@@ -14,6 +14,7 @@
         <provider android:authorities="com.android.calendar;com.android.contacts" />
         <package android:name="org.dmfs.tasks" />
         <package android:name="org.tasks" />
+        <package android:name="io.heckel.ntfy" />
     </queries>
 
     <!-- normal permissions -->
@@ -440,6 +441,18 @@
         <service android:name=".ui.webapp.BackgroundRefreshJobService" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".ServerSignOutRetryService" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Faster calendar updates: the push connector's exported parts stay off until someone opts in
+             (CalendarWake.applyComponentState). -->
+        <receiver android:name="org.unifiedpush.android.connector.internal.MessagingReceiverImpl"
+            android:enabled="false" android:exported="true"
+            tools:ignore="ExportedReceiver" tools:replace="android:enabled" />
+        <service android:name="org.unifiedpush.android.connector.internal.RaiseToForegroundService"
+            android:enabled="false" android:exported="true" tools:ignore="ExportedService" />
+        <service android:name=".wake.CalendarWakePushService" android:exported="false">
+            <intent-filter><action android:name="org.unifiedpush.android.connector.PUSH_EVENT" /></intent-filter>
+        </service>
+        <service android:name=".wake.CalendarWakeJobService" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".widgets.WidgetRefreshReceiver" android:exported="false">
             <intent-filter>

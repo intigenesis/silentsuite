@@ -9,6 +9,7 @@ import { replay, getAll, getHeldCount, getPendingCount, getFailedCount, onCountC
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { logger } from '@/app/lib/logger'
+import { contactSource } from '@/app/lib/contact-source'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
 import { requestNoteContactLinkRefresh } from '@/app/lib/note-contact-links/trigger'
 import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -582,7 +583,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
         const contacts = contactItems.map((item) => {
           const contact = core.deserializeContact(item.content)
           // Content and revision are paired from the same SDK item (#744).
-          return { ...contact, id: item.uid, listId: item.collectionUid, revision: item.revision }
+          return { ...contact, id: item.uid, listId: item.collectionUid, revision: item.revision, [contactSource]: item.content }
         })
         if (androidDomainVisible('contacts') && domainLoadState.contacts === 'loaded') {
           assertCurrentAccountEpoch(accountEpoch)

@@ -1,5 +1,7 @@
 """Collection-list convergence and multi-address-book safety regressions."""
 
+import subprocess
+import sys
 from unittest.mock import MagicMock
 
 import msgpack
@@ -17,6 +19,7 @@ from silentsuite_bridge.local_cache import (
     models,
 )
 from silentsuite_bridge.radicale import storage
+from tests.mock_etebase import RemovedCollection
 
 
 def _database(path):
@@ -272,7 +275,7 @@ def test_removed_membership_tombstones_only_exact_collection(tmp_path):
     storage._RENDERED_UIDS[retired.id] = (None, {retired_item.id: (b"digest", "retired-contact")})
     page = MagicMock(
         data=[],
-        removed_memberships=["contacts-retired"],
+        removed_memberships=[RemovedCollection("contacts-retired")],
         done=True,
         stoken="after-removal",
     )
@@ -291,6 +294,33 @@ def test_removed_membership_tombstones_only_exact_collection(tmp_path):
     assert models.DavUnresolvedItem.select().where(
         models.DavUnresolvedItem.collection == retired
     ).count() == 0
+
+
+def test_installed_sdk_reports_removed_memberships_as_objects_with_uid():
+    # conftest installs a suite-wide SDK mock, so a fresh interpreter checks that
+    # the fake RemovedCollection used here matches the installed SDK's wrapper.
+    probe = """
+import importlib.util
+from types import SimpleNamespace
+
+if importlib.util.find_spec("etebase") is None:
+    raise SystemExit(77)
+
+from etebase import CollectionListResponse
+
+page = CollectionListResponse(SimpleNamespace(
+    get_removed_memberships=lambda: [SimpleNamespace(get_uid=lambda: "contacts-retired")],
+))
+(removed,) = page.removed_memberships
+assert not isinstance(removed, str)
+assert removed.uid == "contacts-retired"
+"""
+    result = subprocess.run(
+        [sys.executable, "-E", "-c", probe], capture_output=True, text=True, timeout=30
+    )
+    if result.returncode == 77:
+        pytest.skip("Etebase SDK is not installed")
+    assert result.returncode == 0, result.stderr
 
 
 def test_remote_collection_deletion_drops_cached_dav_uids(tmp_path):
@@ -356,7 +386,7 @@ def test_removed_membership_preserves_pending_item_and_marks_collection_dirty(
     manager = MagicMock()
     manager.list.return_value = MagicMock(
         data=[],
-        removed_memberships=["contacts-pending"],
+        removed_memberships=[RemovedCollection("contacts-pending")],
         done=True,
         stoken="after-removal",
     )
@@ -399,7 +429,7 @@ def test_reshared_collection_after_removed_membership_pulls_items_from_start(tmp
     manager.list.side_effect = [
         MagicMock(
             data=[],
-            removed_memberships=["contacts-shared"],
+            removed_memberships=[RemovedCollection("contacts-shared")],
             done=True,
             stoken="after-removal",
         ),

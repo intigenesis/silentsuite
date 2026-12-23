@@ -135,6 +135,7 @@ CONSCRYPT_RUNTIME_METHODS = (
     "acceptedCertificateConnectsDespiteHostnameMismatch",
     "trustedChainWithMatchingHostnameConnects",
     "trustedChainWithOtherHostnameIsRejectedWithoutAcceptance",
+    "interruptedWaitForTheServiceThrowsInterruptedException",
 )
 
 

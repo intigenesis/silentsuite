@@ -34,6 +34,7 @@ notes_class="io.silentsuite.sync.ui.NotesRemovalProcessBoundaryRuntimeTest"
 notes_output="app/build/outputs/androidTest-results/notes-removal-process-boundary"
 upgrade_class="io.silentsuite.sync.AppUpgradeProcessBoundaryRuntimeTest"
 upgrade_output="app/build/outputs/androidTest-results/app-upgrade-boundary"
+calendar_wake_class="io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest"
 web_calendar_class="io.silentsuite.sync.ui.webapp.WebCalendarProcessBoundaryRuntimeTest"
 device_class="io.silentsuite.sync.ui.webapp.DeviceSignOutProcessBoundaryRuntimeTest"
 device_output="app/build/outputs/androidTest-results/device-sign-out-process-boundary"
@@ -192,6 +193,10 @@ run_checked_step "${web_calendar_class}" recordsAnOpenChoiceAndAConfirmedDeletio
 run_checked_step "${web_calendar_class}" nextStartupKeepsUnconfirmedDataAndDeletesTheConfirmedProfile
 run_checked_step "${web_calendar_class}" laterStartupConfirmsTheProfileIsGoneAndClearsTheDeletionRecord
 run_checked_step "${web_calendar_class}" confirmedDeletionOfTheNotesProfileRestoresNativeCustodyOnItsExactRow
+
+# Faster calendar updates: the app process ends after consent is saved and before the first registration.
+run_checked_step "${calendar_wake_class}" savesConsentAndStopsBeforeThePushAppIsAsked
+run_checked_step "${calendar_wake_class}" aNewProcessContinuesTheSavedEnrolment
 
 # Notes runs before the registry's last pair leaves an unreadable registry behind.
 run_notes_step control controlRemovesTheRowWithASlotMintedInTheSameProcess

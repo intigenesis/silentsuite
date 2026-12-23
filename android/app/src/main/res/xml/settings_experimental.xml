@@ -12,4 +12,5 @@
     <SwitchPreferenceCompat android:key="web_calendar_enabled" android:title="@string/settings_in_app_calendar" android:summary="@string/web_calendar_summary" android:persistent="false" />
     <SwitchPreferenceCompat android:key="notes_enabled" android:title="@string/settings_notes" android:summary="@string/settings_notes_enabled_summary" android:persistent="false" />
     <SwitchPreferenceCompat android:key="widgets_enabled" android:title="@string/settings_home_widgets" android:summary="@string/settings_widgets_enabled_summary" android:persistent="false" />
+    <SwitchPreferenceCompat android:key="calendar_wake_enabled" android:title="@string/settings_calendar_wake" android:summary="@string/calendar_wake_off" android:persistent="false" />
 </PreferenceScreen>

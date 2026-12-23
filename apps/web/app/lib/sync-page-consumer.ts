@@ -4,6 +4,7 @@ import type * as Core from '@silentsuite/core'
 import { getAll as getQueuedMutations, type OfflineQueueAccountGuard, type QueueEntry } from './offline-queue'
 import { captureOfflineQueueAccountGuard } from './offline-queue-account'
 import { assertCurrentAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
+import { contactSource } from './contact-source'
 import { androidDomainVisible, captureAndroidNotesAccess } from './android-presentation'
 import { notebookDeletedOnServer, notebookReadLive, notebookReadStart, useEtebaseStore } from '../stores/use-etebase-store'
 import { useContactStore } from '../stores/use-contact-store'
@@ -93,6 +94,7 @@ function domainProjection(core: typeof Core, domain: Domain, collectionUid: stri
   }
   return projection((item, text) => ({
     ...core.deserializeContact(text), id: item.uid, listId: collectionUid, revision: core.savedRevisionOf(item),
+    [contactSource]: text,
   }), (changed, removed) => {
     const store = useContactStore.getState()
     store.syncFromRemote(patchRows(store.contacts, changed, removed))

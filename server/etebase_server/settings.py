@@ -285,6 +285,10 @@ ETEBASE_MFA_ENROLLMENT_ENABLED = env_flag("ETEBASE_MFA_ENROLLMENT_ENABLED")
 ETEBASE_WEBAUTHN_ORIGIN = os.environ.get("ETEBASE_WEBAUTHN_ORIGIN", "")
 ETEBASE_MFA_ISSUER = os.environ.get("ETEBASE_MFA_ISSUER", "SilentSuite")
 
+# The public push server (ntfy) that may wake Android phones for calendar changes, for example
+# https://push.example.org. Empty turns the feature off.
+ETEBASE_CALENDAR_WAKE_ORIGIN = os.environ.get("ETEBASE_CALENDAR_WAKE_ORIGIN", "")
+
 # ──────────────────────────────────────────────────────────────────────
 # Production HTTPS and secure-cookie defaults (SEC-R7.8)
 #
@@ -380,3 +384,21 @@ def _webauthn_settings(origin, key):
 ETEBASE_WEBAUTHN_ORIGIN, ETEBASE_WEBAUTHN_RP_ID = _webauthn_settings(
     ETEBASE_WEBAUTHN_ORIGIN, ETEBASE_MFA_ENCRYPTION_KEY
 )
+
+
+def _calendar_wake_origin(origin):
+    if not origin:
+        return ""
+    match = isinstance(origin, str) and re.fullmatch(
+        r"https://((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9]))", origin
+    )
+    if not match or len(match[1]) > 253:
+        raise ImproperlyConfigured(
+            "ETEBASE_CALENDAR_WAKE_ORIGIN must be https:// and a lowercase domain name, "
+            "without a port, path or trailing slash"
+        )
+    return origin
+
+
+# The server connects to this host, so check the final value after the settings override.
+ETEBASE_CALENDAR_WAKE_ORIGIN = _calendar_wake_origin(ETEBASE_CALENDAR_WAKE_ORIGIN)

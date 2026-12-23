@@ -52,9 +52,13 @@ COLLECTION_PREFIX = "/api/v1/collection"
 # `create_application()` mounts these routers in production. Keep this as a
 # complete inventory rather than a smoke-test sentinel: `iter_route_contexts`
 # expands included routers lazily, so seeing one route of each kind would not
-# detect a branch that stopped expanding. The 25 HTTP routes are collection
-# (1), item (9), member (4), invitation (4), and hosted calendar (7); the WebSocket router adds 1.
+# detect a branch that stopped expanding. The 28 HTTP routes are collection
+# (1), item (9), member (4), invitation (4), hosted calendar (7), and calendar wake (3); the WebSocket
+# router adds 1.
 EXPECTED_TEMPLATED_HTTP_ROUTES = (
+    (("PUT",), "/api/v1/calendar-wake/registration/{enrollment_id}/", ("enrollment_id",)),
+    (("DELETE",), "/api/v1/calendar-wake/registration/{enrollment_id}/", ("enrollment_id",)),
+    (("POST",), "/api/v1/calendar-wake/registration/{enrollment_id}/confirm/", ("enrollment_id",)),
     (("GET",), "/api/v1/collection/{collection_uid}/", ("collection_uid",)),
     (("GET",), "/api/v1/collection/{collection_uid}/item/", ("collection_uid",)),
     (("POST",), "/api/v1/collection/{collection_uid}/item/batch/", ("collection_uid",)),
@@ -177,8 +181,8 @@ def test_mounted_route_template_parameters_are_not_query_parameters(monkeypatch,
                 f"template parameters in query metadata: {sorted(conflicting_query_names)}"
             )
 
-    assert len(templated_http_routes) == 25, (
-        "Expected 25 templated HTTP routes from the production application; observed:\n"
+    assert len(templated_http_routes) == 28, (
+        "Expected 28 templated HTTP routes from the production application; observed:\n"
         + _format_route_inventory(templated_http_routes)
     )
     assert sorted(templated_http_routes) == sorted(EXPECTED_TEMPLATED_HTTP_ROUTES), (

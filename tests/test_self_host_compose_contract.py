@@ -43,6 +43,7 @@ REQUIRED_SERVER_ENVIRONMENT = {
     "ETEBASE_MFA_ENROLLMENT_ENABLED",
     "ETEBASE_MFA_ENCRYPTION_KEY",
     "ETEBASE_WEBAUTHN_ORIGIN",
+    "ETEBASE_CALENDAR_WAKE_ORIGIN",
 }
 
 # Operator-adjustable request-body limits and their documented defaults (bytes).
@@ -141,6 +142,7 @@ def test_mfa_settings_default_to_off_with_no_key():
     assert environment["ETEBASE_MFA_ENROLLMENT_ENABLED"] == "${ETEBASE_MFA_ENROLLMENT_ENABLED:-false}"
     assert environment["ETEBASE_MFA_ENCRYPTION_KEY"] == "${ETEBASE_MFA_ENCRYPTION_KEY:-}"
     assert environment["ETEBASE_WEBAUTHN_ORIGIN"] == "${ETEBASE_WEBAUTHN_ORIGIN:-}"
+    assert environment["ETEBASE_CALENDAR_WAKE_ORIGIN"] == "${ETEBASE_CALENDAR_WAKE_ORIGIN:-}"
     updater = (SELF_HOST / "update.sh").read_text(encoding="utf-8")
     assert '["ETEBASE_MFA_ENROLLMENT_ENABLED", "ETEBASE_MFA_ENCRYPTION_KEY"] as $mfa' in updater
     assert '== ["false", ""]' in updater
@@ -160,6 +162,14 @@ def test_configuration_docs_document_mfa_settings():
     assert "experimental" in text.split("## Multi-factor authentication", 1)[1].split("\n## ", 1)[0]
 
 
+def test_calendar_wake_setting_is_documented_and_off_by_default():
+    text = CONFIGURATION_DOC.read_text(encoding="utf-8")
+    assert "| `ETEBASE_CALENDAR_WAKE_ORIGIN` | No | empty |" in text
+    assert "## Faster Android calendar updates" in text
+    assert "ETEBASE_CALENDAR_WAKE_ORIGIN=" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize("name", ["ETEBASE_WEBAUTHN_ORIGIN", "ETEBASE_CALENDAR_WAKE_ORIGIN"])
 @pytest.mark.parametrize(
     "before,after,accepted",
     [
@@ -172,7 +182,7 @@ def test_configuration_docs_document_mfa_settings():
         ("", None, False),
     ],
 )
-def test_upgrade_with_existing_mfa_settings(tmp_path, before, after, accepted):
+def test_upgrade_with_existing_mfa_settings(tmp_path, name, before, after, accepted):
     # Run the updater's actual normalization filter on MFA-aware installations.
     # The Docker upgrade fixture covers the older source with neither setting.
     updater = (SELF_HOST / "update.sh").read_text(encoding="utf-8")
@@ -181,7 +191,7 @@ def test_upgrade_with_existing_mfa_settings(tmp_path, before, after, accepted):
     def config(origin):
         env = {"ETEBASE_MFA_ENROLLMENT_ENABLED": "true", "ETEBASE_MFA_ENCRYPTION_KEY": "fixture"}
         if origin is not None:
-            env["ETEBASE_WEBAUTHN_ORIGIN"] = origin
+            env[name] = origin
         return {"services": {"server": {"environment": env}}}
 
     source = tmp_path / "source-config"
