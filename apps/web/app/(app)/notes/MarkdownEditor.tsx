@@ -905,7 +905,8 @@ function atLineEdge(text: string, at: number): boolean {
 
 /** Whether this place in the text is within a word: a letter or digit on both sides of it. */
 function withinWord(text: string, at: number): boolean {
-  return at > 0 && /^[\p{L}\p{M}\p{N}]{2}$/u.test(text.slice(at - 1, at + 1))
+  // Two UTF-16 units on each side, because a letter outside the basic plane takes both.
+  return /[\p{L}\p{M}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at)) && /^[\p{L}\p{M}\p{N}]/u.test(text.slice(at, at + 2))
 }
 
 interface ChangedPart {
@@ -957,9 +958,9 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
  * The selection after such a change: the same text, or a cursor at the change if any of the
  * selected text changed. The next key could delete text that was not selected in two more cases,
  * and a cursor is left there too. The changed part holds the same text and reaches into the line of
- * the selection: it is then not known which of the two was selected. Or the selected text was a
- * word of its own and is now the start or end of a longer one: "rice" replaced by "milk" and a
- * line "Check price" is also "milk", a new line and "Check p" added before "rice".
+ * the selection: it is then not known which of the two was selected. Or the selected text began or
+ * ended a word on the side of the change and now continues a longer one there: "rice" replaced by
+ * "milk" and a line "Check price" is also "milk", a new line and "Check p" added before "rice".
  *
  * Left to itself, CodeMirror maps the ends of a selection inside a replaced part past each other:
  * the browser then selects text that is not drawn as selected, up to the whole note, and one key

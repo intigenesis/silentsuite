@@ -299,6 +299,8 @@ describe('MarkdownEditor', () => {
     // One UTF-16 half is the same in both of each pair: the first half, then the second.
     const [GRINNING, SMILING] = [String.fromCodePoint(0x1f600), String.fromCodePoint(0x1f603)]
     const NEUTRAL_KING = String.fromCodePoint(0x1fa00)
+    // A letter that takes two UTF-16 units.
+    const RARE_LETTER = String.fromCodePoint(0x20bb7)
 
     it.each([
       // The selected text is outside the change: it stays selected.
@@ -343,6 +345,8 @@ describe('MarkdownEditor', () => {
       ['the selected word replaced and a line added with a longer word that ends as it does', 'Buy [rice]', 'Buy |milk\nCheck price'],
       ['the selected word replaced by a longer one that ends as it does', 'Buy [rice] today', 'Buy |no price today'],
       ['the selected word replaced by a longer one that begins as it does', '[rice] today', 'rice|cakes today'],
+      ['a letter of two halves added right before it', 'Buy [rice] today', `Buy |${RARE_LETTER}rice today`],
+      ['a letter of two halves added right after it', 'Buy [rice] today', `Buy rice|${RARE_LETTER} today`],
       // Any of the selected text changed: a cursor at the change.
       ['text added within it', 'Buy [rice and eggs] today', 'Buy rice|, milk and eggs today'],
       ['a line changed within a whole selected note', '[One\nTwo\nThree]', 'One\n|2\nThree'],
