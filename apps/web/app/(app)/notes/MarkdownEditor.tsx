@@ -903,6 +903,17 @@ function atLineEdge(text: string, at: number): boolean {
   return at === 0 || at === text.length || text[at - 1] === '\n' || text[at] === '\n'
 }
 
+/** Whether this place in the text is within a word: a letter or digit on both sides of it. */
+function withinWord(text: string, at: number): boolean {
+  return at > 0 && /^[\p{L}\p{M}\p{N}]{2}$/u.test(text.slice(at - 1, at + 1))
+}
+
+interface ChangedPart {
+  from: number
+  to: number
+  insert: string
+}
+
 /**
  * The change that a value from outside makes: with `insert` in place of `from` to `to`, `before`
  * reads as `after`. It never starts or ends between the two halves of a surrogate pair, so a
@@ -912,7 +923,7 @@ function atLineEdge(text: string, at: number): boolean {
  * and "- " added inside "- rice". A place where whole lines were added or removed is taken first,
  * then a place outside the selected text, and otherwise the place nearest to where that text began.
  */
-function changedPart(before: string, after: string, selected: SelectionRange): { from: number; to: number; insert: string } {
+function changedPart(before: string, after: string, selected: SelectionRange): ChangedPart {
   const shorter = Math.min(before.length, after.length)
   let start = 0
   while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) start += 1
@@ -944,22 +955,33 @@ function changedPart(before: string, after: string, selected: SelectionRange): {
 
 /**
  * The selection after such a change: the same text, or a cursor at the change if any of the
- * selected text changed. A cursor is left too when the changed part holds the same text and does
- * not end with a line on the side of the selection: which of the two was selected is then not
- * known, and the next key could delete the other one. Left to itself, CodeMirror maps the ends of
- * a selection inside a replaced part past each other: the browser then selects text that is not
- * drawn as selected, up to the whole note, and one key replaces it.
+ * selected text changed. The next key could delete text that was not selected in two more cases,
+ * and a cursor is left there too. The changed part holds the same text and reaches into the line of
+ * the selection: it is then not known which of the two was selected. Or the selected text was a
+ * word of its own and is now the start or end of a longer one: "rice" replaced by "milk" and a
+ * line "Check price" is also "milk", a new line and "Check p" added before "rice".
+ *
+ * Left to itself, CodeMirror maps the ends of a selection inside a replaced part past each other:
+ * the browser then selects text that is not drawn as selected, up to the whole note, and one key
+ * replaces it.
  */
-function selectionAfter(before: string, after: string, range: SelectionRange, change: { from: number; to: number; insert: string }): { anchor: number; head: number } {
+function selectionAfter(before: string, after: string, range: SelectionRange, change: ChangedPart): { anchor: number; head: number } {
   const { from, to, insert } = change
   const above = range.to <= from
-  if (!above && range.from < to) return { anchor: from, head: from }
-  const shift = insert.length - (to - from)
-  const selected = before.slice(range.from, range.to)
-  const wholeLine = above ? atLineEdge(before, from) && atLineEdge(after, from) : atLineEdge(before, to) && atLineEdge(after, to + shift)
-  const again = !range.empty && (insert.includes(selected) || before.slice(from, to).includes(selected))
-  if (again && !wholeLine) return { anchor: from, head: from }
-  if (above) return { anchor: range.anchor, head: range.head }
+  const shift = above ? 0 : insert.length - (to - from)
+  const cursor = { anchor: from, head: from }
+  if (!above && range.from < to) return cursor
+  if (!range.empty) {
+    // The side of the change and the side of the selection that face each other.
+    const [changeSide, side] = above ? [from, range.to] : [to, range.from]
+    const otherLine =
+      before.slice(Math.min(changeSide, side), Math.max(changeSide, side)).includes('\n') ||
+      (atLineEdge(before, changeSide) && atLineEdge(after, changeSide + shift))
+    const selected = before.slice(range.from, range.to)
+    const again = insert.includes(selected) || before.slice(from, to).includes(selected)
+    if (again && !otherLine) return cursor
+    if (withinWord(after, side + shift) && !withinWord(before, side)) return cursor
+  }
   return { anchor: range.anchor + shift, head: range.head + shift }
 }
 

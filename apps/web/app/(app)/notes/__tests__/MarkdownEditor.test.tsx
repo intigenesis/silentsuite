@@ -307,7 +307,8 @@ describe('MarkdownEditor', () => {
       ['text removed before it', 'Old line\nBuy [rice] and eggs', 'Buy [rice] and eggs'],
       ['a word added right before it', 'Buy [rice] and eggs', 'Buy brown [rice] and eggs'],
       ['a word added right after it', 'Buy [rice]', 'Buy [rice], milk'],
-      ['a line added above a whole selected note', '[Buy rice]', 'Added elsewhere\n[Buy rice]'],
+      ['a line added below a selected part of a word', 'Buy r[ic]e', 'Buy r[ic]e\nCall Ana'],
+      ['a line added above a whole selected note','[Buy rice]', 'Added elsewhere\n[Buy rice]'],
       ['a line added below a whole selected note', '[Buy rice]', '[Buy rice]\nAdded elsewhere'],
       // The added or removed text begins or ends like the selected text, so it could also be read as inside it.
       ['a list line added above it', '- milk\n[- rice]', '- milk\n- eggs\n[- rice]'],
@@ -324,11 +325,24 @@ describe('MarkdownEditor', () => {
       ['a list line added above it that begins with the same word', '- [oat] milk', '- oat bread\n- [oat] milk'],
       ['a heading replaced by one with the same word', 'Food\nBuy [rice]', 'All rice\nBuy [rice]'],
       ['its line removed, with the same text left above', 'Buy rice\nCheck p[rice]', 'Buy rice|'],
+      // The same text was added on another line: the line of the selection is as it was.
+      ['the same word added at the end of a line below it', 'Buy [rice]\nCall Ana', 'Buy [rice]\nCall Ana about rice'],
+      ['the same word added at the end of a line above it', 'Call Ana\nBuy [rice]', 'Call Ana about rice\nBuy [rice]'],
+      ['words within a line below it replaced by the same word', 'Buy [rice]\nCall Ana now', 'Buy [rice]\nCall about rice now'],
+      ['words within a line above it replaced by the same word', 'Call Ana now\nBuy [rice]', 'Call about rice now\nBuy [rice]'],
       // The same text was added and it is not known which one was selected: a cursor at the change.
       ['the same word added on its line', 'Buy [rice] today', 'Buy| rice and rice today'],
       ['one of two such words removed on its line', 'Buy rice and [rice] today', 'Buy| rice today'],
       ['a line changed above it and the same word added below it', 'List\nBuy [rice]', '|Food\nBuy rice\nCheck rice'],
       ['a line changed below it and the same word added above it', '[rice] first\nBuy eggs', 'rice |last\nrice first\nBuy milk'],
+      ['the line below it replaced by the same word on its line', 'Buy [rice]\nEggs', 'Buy rice| and rice'],
+      ['the same word after it replaced by a line below it', 'Buy [rice] and rice', 'Buy rice|\nEggs'],
+      ['the line above it replaced by the same word on its line', 'Eggs\n[rice]', '|Check rice and rice'],
+      ['the same word before it replaced by a line above it', 'Check rice and [rice]', '|Eggs\nrice'],
+      // The selected word is now the start or the end of a longer word, which may be another one: a cursor at the change.
+      ['the selected word replaced and a line added with a longer word that ends as it does', 'Buy [rice]', 'Buy |milk\nCheck price'],
+      ['the selected word replaced by a longer one that ends as it does', 'Buy [rice] today', 'Buy |no price today'],
+      ['the selected word replaced by a longer one that begins as it does', '[rice] today', 'rice|cakes today'],
       // Any of the selected text changed: a cursor at the change.
       ['text added within it', 'Buy [rice and eggs] today', 'Buy rice|, milk and eggs today'],
       ['a line changed within a whole selected note', '[One\nTwo\nThree]', 'One\n|2\nThree'],
@@ -355,6 +369,7 @@ describe('MarkdownEditor', () => {
       ['a list line added below a cursor at the end of its line', '- milk|\n- rice', '- milk|\n- eggs\n- rice'],
       ['a list line added below a cursor that ends as its line does', '- |milk', '- |milk\n- oat milk'],
       ['a list line removed above a cursor', '- milk\n- eggs\n- |rice', '- milk\n- |rice'],
+      ['words replaced before a cursor on its line', 'Buy milk and A|na', 'Get oat milk and A|na'],
       // The change never starts or ends in the middle of an emoji.
       ['an emoji replaced by one with the same first half', `a ${GRINNING} o|n b`, `a |${SMILING} off b`],
       ['a selected emoji replaced by one with the same second half', `a [${GRINNING}] b`, `a |${NEUTRAL_KING} b`],
