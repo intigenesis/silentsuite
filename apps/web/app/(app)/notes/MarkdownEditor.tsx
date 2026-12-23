@@ -1086,8 +1086,12 @@ export function MarkdownEditor({
     // Compared as the document holds it: its lines end in LF, where the value may have CR LF.
     const selected = view.state.selection.main
     const change = changedPart(current, view.state.toText(value).toString(), selected)
+    // Chrome on Android gives CodeMirror its text through an EditContext. After a change away from
+    // the word being composed there, CodeMirror loses the place of that word and repeats its
+    // letters. A change of the whole text does not do that.
+    const composedInContext = view.compositionStarted && !!(view.contentDOM as { editContext?: unknown }).editContext
     view.dispatch({
-      changes: change,
+      changes: composedInContext ? { from: 0, to: current.length, insert: value } : change,
       selection: selectionAfter(selected, change),
       annotations: externalChange.of(true),
       effects: compartments.history.reconfigure([]),

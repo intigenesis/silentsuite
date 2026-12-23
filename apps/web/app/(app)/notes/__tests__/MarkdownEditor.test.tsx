@@ -368,6 +368,24 @@ describe('MarkdownEditor', () => {
       }
     })
 
+    it('leaves the word that is being composed in the page as it is', () => {
+      const { container, rerender } = render(<MarkdownEditor value={'Milk\nCall Ana\nEggs'} onChange={() => {}} ariaLabel="Note body" />)
+      const view = viewOf(container)
+      select(view, 13)
+      act(() => {
+        view.contentDOM.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      })
+      expect(view.compositionStarted).toBe(true)
+      const composed = container.querySelectorAll('.cm-line')[1].firstChild
+      expect(composed?.textContent).toBe('Call Ana')
+
+      rerender(<MarkdownEditor value={'Milk\nCall Ana\nEggs\nBread'} onChange={() => {}} ariaLabel="Note body" />)
+
+      expect(view.state.doc.toString()).toBe('Milk\nCall Ana\nEggs\nBread')
+      // The browser ends a composition when its text is replaced in the page.
+      expect(container.querySelectorAll('.cm-line')[1].firstChild).toBe(composed)
+    })
+
     it('measures in the document, whose lines end in LF, when the value has CR LF', () => {
       const { container, rerender } = render(<MarkdownEditor value={'One\r\nTwo\r\nBuy rice\r\nCall Ana'} onChange={() => {}} ariaLabel="Note body" />)
       const view = viewOf(container)
