@@ -966,13 +966,13 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
   return { from: start, to: before.length - tail, insert: after.slice(start, after.length - tail), touched }
 }
 
-/** The lines from the one with `from` to the one with `to`. List numbers are left out: they change when an item above is added or removed. */
-function linesWithoutNumbers(text: string, from: number, to: number): string[] {
+/** The lines from the one with `from` to the one with `to`. Every list number reads 0: the numbers change when an item above is added or removed. */
+function linesWithNumbersAsZero(text: string, from: number, to: number): string[] {
   const end = text.indexOf('\n', to)
   return text
     .slice(from === 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1, end < 0 ? text.length : end)
     .split('\n')
-    .map((line) => line.replace(/^([ \t>]*)\d+(?=[.)][ \t])/, '$1'))
+    .map((line) => line.replace(/^([ \t>]*)\d+(?=[.)][ \t])/, (_, lead: string) => `${lead}0`))
 }
 
 /**
@@ -980,7 +980,7 @@ function linesWithoutNumbers(text: string, from: number, to: number): string[] {
  * lines it is not known which one went.
  */
 function selectedLineMayBeGone(before: string, after: string, selected: SelectionRange): boolean {
-  const [old, left] = [before, after].map((text) => linesWithoutNumbers(text, 0, text.length))
+  const [old, left] = [before, after].map((text) => linesWithNumbersAsZero(text, 0, text.length))
   if (left.length >= old.length) return false
   let top = 0
   while (top < left.length && old[top] === left[top]) top += 1
@@ -1026,7 +1026,7 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
     const grown = after.length - before.length
     // A line end at the end of the selection belongs to the last selected line.
     const sameLine =
-      linesWithoutNumbers(before, range.from, range.to - 1).join('\n') === linesWithoutNumbers(after, start, range.to - 1 + shift).join('\n')
+      linesWithNumbersAsZero(before, range.from, range.to - 1).join('\n') === linesWithNumbersAsZero(after, start, range.to - 1 + shift).join('\n')
     const selected = before.slice(range.from, range.to)
     // Whether the line of the selection lies whole beside the change: as it was, or as it is now if text was only removed.
     const wholeLine =
@@ -1035,7 +1035,7 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
       (atLineEdge(before, changeSide) || (insert === '' && atLineEdge(after, changeSide + shift)))
     // The words of all lines from the change to the selection.
     const words = (text: string, end: number) =>
-      linesWithoutNumbers(text, Math.min(from, range.from), end)
+      linesWithNumbersAsZero(text, Math.min(from, range.from), end)
         .map((line) => line.replace(blockMarker, '').replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
         .join('')
     const end = Math.max(to, range.to)

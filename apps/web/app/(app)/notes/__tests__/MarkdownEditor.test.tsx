@@ -351,6 +351,8 @@ describe('MarkdownEditor', () => {
       ['its numbered line split before it', '1. milk and [rice]', '1. milk and\n2. [rice]'],
       ['its numbered line joined to the one above it', '1. milk and\n2. [rice]', '1. milk and [rice]'],
       ['its checked line split before it', '- [x] milk and {rice}', '- [x] milk and\n- [x] {rice}'],
+      ['its checked numbered line split before it', '1. [x] milk and {rice}', '1. [x] milk and\n2. [x] {rice}'],
+      ['its checked numbered line joined to the one above it in a quote', '> 1. [x] milk and\n> 2. [x] {rice}', '> 1. [x] milk and {rice}'],
       ['its quoted line split before it', '> milk and [rice]', '> milk and\n> [rice]'],
       ['a word added at the end of its line and the line below it removed', '- [rice]\n- eggs', '- [rice] and milk'],
       ['a line removed above it and the word at the start of its line', 'Call Ana\nPlease Buy [rice]', 'Buy [rice]'],
