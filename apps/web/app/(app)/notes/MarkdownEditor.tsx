@@ -932,9 +932,7 @@ interface ChangedPart {
  * leave part of one. Text that was only added, or only removed, can often be read in more than
  * one place: a line "- eggs" added above "- rice" is also "eggs", a new line and "- " added
  * inside "- rice". A place where whole lines were added or removed is taken first, then a place
- * outside the selected text, and otherwise the place nearest to where that text began. But when
- * the lines of the selected text can be the removed ones, they are taken: equal lines are left,
- * and it is not known which ones went.
+ * outside the selected text, and otherwise the place nearest to where that text began.
  */
 function changedPart(before: string, after: string, selected: SelectionRange): ChangedPart {
   const shorter = Math.min(before.length, after.length)
@@ -953,14 +951,11 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
     const first = shorter - tail
     const last = start
     touched = [longer.slice(first, last + size)]
-    const rank = (at: number) => {
-      if (selected.from < selected.to && at <= selected.from && at + removed >= selected.to) return -1 - at
-      return at + removed <= selected.from || at >= selected.to ? 1 : 2 + Math.abs(at - selected.from)
-    }
+    const outside = (at: number) => at + removed <= selected.from || at >= selected.to
     let wholeLines = -1
-    for (let at = first; at <= last; at += 1) {
+    for (let at = first; at <= last && !(wholeLines >= 0 && outside(wholeLines)); at += 1) {
       if (!atLineEdge(longer, at) || !atLineEdge(longer, at + size)) continue
-      if (wholeLines < 0 || rank(at) < rank(wholeLines)) wholeLines = at
+      if (wholeLines < 0 || outside(at) || Math.abs(at - selected.from) < Math.abs(wholeLines - selected.from)) wholeLines = at
     }
     if (wholeLines >= 0) start = wholeLines
     else if (first + removed <= selected.from) start = first
@@ -971,16 +966,46 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
   return { from: start, to: before.length - tail, insert: after.slice(start, after.length - tail), touched }
 }
 
+/** The lines from the one with `from` to the one with `to`. List numbers are left out: they change when an item above is added or removed. */
+function linesWithoutNumbers(text: string, from: number, to: number): string[] {
+  const end = text.indexOf('\n', to)
+  return text
+    .slice(from === 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1, end < 0 ? text.length : end)
+    .split('\n')
+    .map((line) => line.replace(/^([ \t]*)\d+(?=[.)][ \t])/, '$1'))
+}
+
+/**
+ * Whether only whole lines were removed and a line of the selection can be one of them. Of two equal
+ * lines it is not known which one went.
+ */
+function selectedLineMayBeGone(before: string, after: string, selected: SelectionRange): boolean {
+  const [old, left] = [before, after].map((text) => linesWithoutNumbers(text, 0, text.length))
+  if (left.length >= old.length) return false
+  let top = 0
+  while (top < left.length && old[top] === left[top]) top += 1
+  let bottom = 0
+  while (bottom < left.length && old[old.length - 1 - bottom] === left[left.length - 1 - bottom]) bottom += 1
+  if (top + bottom < left.length) return false
+  // The removed lines can be any that follow each other from the first of these two up to the second.
+  const [first, end] = [left.length - bottom, top + old.length - left.length]
+  const lineOf = (at: number) => before.slice(0, at).split('\n').length - 1
+  return lineOf(selected.from) < end && lineOf(selected.to - 1) >= first
+}
+
 /**
  * The selection after such a change: the same text, or a cursor at the change if any of the
- * selected text changed. The next key could delete text that was not selected in three more cases,
- * and a cursor is left there too. The added or removed text can hold the same text, and reaches
- * into the line of the selection: it is then not known which of the two was selected, as when one
- * "rice" is removed from "Buy rice, rice, rolls". Or words with a line break were added or removed
- * within that line: "Check rice" below "Buy milk" can be a new line, with "rice" replaced by
- * "milk". Or the selected text began or ended a word on the side of the change and now continues a
- * longer one there: "rice" replaced by "milk" and a line "Check price" is also "milk", a new line
- * and "Check p" added before "rice".
+ * selected text changed. The next key could delete text that was not selected in four more cases,
+ * and a cursor is left there too:
+ * - The line of the selection can be a removed one, and an equal line is left.
+ * - The added or removed text can hold the same text, and reaches into the line of the selection. It
+ *   is then not known which of the two was selected, as when one "rice" is removed from
+ *   "Buy rice, rice, rolls".
+ * - That line became two, or two became one, with other words. "Check rice" below "Buy milk" can be
+ *   a new line, with "rice" replaced by "milk".
+ * - The selected text began or ended a word on the side of the change and now continues a longer one
+ *   there. "rice" replaced by "milk" and a line "Check price" is also "milk", a new line and
+ *   "Check p" added before "rice".
  *
  * Left to itself, CodeMirror maps the ends of a selection inside a replaced part past each other:
  * the browser then selects text that is not drawn as selected, up to the whole note, and one key
@@ -993,15 +1018,27 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
   const cursor = { anchor: from, head: from }
   if (!above && range.from < to) return cursor
   if (!range.empty) {
-    // The side of the change and the side of the selection that face each other.
-    const [changeSide, side] = above ? [from, range.to] : [to, range.from]
-    const otherLine =
-      before.slice(Math.min(changeSide, side), Math.max(changeSide, side)).includes('\n') ||
-      (atLineEdge(before, changeSide) && atLineEdge(after, changeSide + shift))
+    const start = range.from + shift
+    if (selectedLineMayBeGone(before, after, range)) return { anchor: start, head: start }
+    // The side of the change and the side of the selection that face each other, and the other side of the change.
+    const [changeSide, side, farSide] = above ? [from, range.to, to] : [to, range.from, from]
+    const grown = after.length - before.length
+    // A line end at the end of the selection belongs to the last selected line.
+    const sameLine =
+      linesWithoutNumbers(before, range.from, range.to - 1).join('\n') === linesWithoutNumbers(after, start, range.to - 1 + shift).join('\n')
     const selected = before.slice(range.from, range.to)
+    // Whether the line of the selection, as it was or as it is now, lies whole beside the change.
+    const wholeLine =
+      atLineEdge(before, farSide) && atLineEdge(after, farSide + grown - shift) && (atLineEdge(before, changeSide) || atLineEdge(after, changeSide + shift))
+    // The words of all lines from the change to the selection.
+    const words = (text: string, end: number) =>
+      linesWithoutNumbers(text, Math.min(from, range.from), end)
+        .map((line) => line.replace(blockMarker, '').replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
+        .join('')
+    const end = Math.max(to, range.to)
     const lineParted =
-      touched.length === 1 && touched[0].includes('\n') && /[\p{L}\p{N}]/u.test(touched[0]) && !atLineEdge(from === to ? before : after, from)
-    if (!otherLine && (lineParted || touched.some((text) => text.includes(selected)))) return cursor
+      before.slice(from, to).split('\n').length !== insert.split('\n').length && !wholeLine && words(before, end) !== words(after, end + grown)
+    if (!sameLine && (lineParted || touched.some((text) => text.includes(selected)))) return cursor
     if (withinWord(after, side + shift) && !withinWord(before, side)) return cursor
   }
   return { anchor: range.anchor + shift, head: range.head + shift }

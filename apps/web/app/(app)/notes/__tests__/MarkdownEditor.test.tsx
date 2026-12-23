@@ -288,13 +288,14 @@ describe('MarkdownEditor', () => {
   })
 
   describe('the selection when a value from outside is adopted', () => {
-    // In these texts "[" and "]" are the ends of the selection, and "|" is a cursor.
+    // In these texts "[" and "]" are the ends of the selection, or "{" and "}" where a task has a box, and "|" is a cursor.
     const placed = (marked: string) => {
-      const text = marked.replace(/[[\]|]/g, '')
+      const [open, close] = /\[[ x|]+\]/.test(marked) ? ['{', '}'] : ['[', ']']
+      const text = [open, close, '|'].reduce((left, mark) => left.replace(mark, ''), marked)
       const cursor = marked.indexOf('|')
       return cursor >= 0
-        ? { text, from: cursor, to: cursor }
-        : { text, from: marked.indexOf('['), to: marked.indexOf(']') - 1 }
+        ? { text: marked.replace('|', ''), from: cursor, to: cursor }
+        : { text, from: marked.indexOf(open), to: marked.indexOf(close) - 1 }
     }
     // One UTF-16 half is the same in both of each pair: the first half, then the second.
     const [GRINNING, SMILING] = [String.fromCodePoint(0x1f600), String.fromCodePoint(0x1f603)]
@@ -341,7 +342,22 @@ describe('MarkdownEditor', () => {
       ['its list line split before it', '- milk and [rice]', '- milk and\n- [rice]'],
       ['a line added above it and a word at the start of its line', 'Buy [rice]', 'Call Ana\nPlease Buy [rice]'],
       ['a word added at the end of its line and a line below it', 'Buy [rice]', 'Buy [rice] today\nEggs'],
-      ['words replaced on the line above it and the two lines joined', 'Buy milk\nand [rice]', 'Buy oats and [rice]'],
+      ['a numbered item added above it', '1. milk\n2. [rice]', '1. milk\n2. eggs\n3. [rice]'],
+      ['a numbered item added above the only one', '1. [rice]', '1. eggs\n2. [rice]'],
+      ['a numbered item added above it that begins with the same word', '1. [oat] milk', '1. oat bread\n2. [oat] milk'],
+      ['a numbered item removed above it', '1. milk\n2. eggs\n3. [rice]', '1. milk\n2. [rice]'],
+      ['its numbered line split before it', '1. milk and [rice]', '1. milk and\n2. [rice]'],
+      ['its numbered line joined to the one above it', '1. milk and\n2. [rice]', '1. milk and [rice]'],
+      ['its checked line split before it', '- [x] milk and {rice}', '- [x] milk and\n- [x] {rice}'],
+      ['its quoted line split before it', '> milk and [rice]', '> milk and\n> [rice]'],
+      ['a word added at the end of its line and the line below it removed', '- [rice]\n- eggs', '- [rice] and milk'],
+      ['a line removed above it and the word at the start of its line', 'Call Ana\nPlease Buy [rice]', 'Buy [rice]'],
+      ['an equal line added beside a line selected with its line end', '[rice\n]eggs', 'rice\n[rice\n]eggs'],
+      ['a line that ends with the same word added below a line selected with its line end', '- [rice\n]- eggs', '- [rice\n]- oat rice\n- eggs'],
+      ['one of two equal lines removed below a line selected with its line end', '[- eggs\n]- rice\n- rice', '[- eggs\n]- rice'],
+      ['a word added at the start of its line and the line above it replaced by two', 'Eggs\nBuy [rice]', 'Milk\nCall Ana\nPlease Buy [rice]'],
+      ['the end of its line and the line below it replaced', 'Buy [rice] today\nEggs', 'Buy [rice] now\nMilk'],
+      ['a checked item removed above an equal one that is not checked', '- [x] rice\n- [ ] {rice}', '- [ ] {rice}'],
       ['a line below it parted with other words', 'Buy [rice]\nCall Ana', 'Buy [rice]\nCall Bob\nMeet Ana'],
       // The same text was added and it is not known which one was selected: a cursor at the change.
       ['the same word added on its line', 'Buy [rice] today', 'Buy| rice and rice today'],
@@ -355,13 +371,28 @@ describe('MarkdownEditor', () => {
       ['the same word after it replaced by a line below it', 'Buy [rice] and rice', 'Buy rice|\nEggs'],
       ['the line above it replaced by the same word on its line', 'Eggs\n[rice]', '|Check rice and rice'],
       ['the same word before it replaced by a line above it', 'Check rice and [rice]', '|Eggs\nrice'],
-      ['one of two equal lines removed, the first one selected', '- [rice]\n- rice\n- eggs', '|- rice\n- eggs'],
-      ['one of two equal lines removed, the second one selected', '- rice\n- [rice]\n- eggs', '- rice\n|- eggs'],
+      ['one of two equal lines removed, the first one selected', '- [rice]\n- rice\n- eggs', '- |rice\n- eggs'],
+      ['one of two equal lines removed, the second one selected', '- rice\n- [rice]\n- eggs', '- |rice\n- eggs'],
+      ['one of two equal lines removed, the second one selected with a part of the next', '- rice\n- [rice\n- eggs]', '- |rice\n- eggs'],
+      ['one of two equal lines removed, the first one selected with the line above it', '[- eggs\n- rice]\n- rice', '|- eggs\n- rice'],
+      ['one of three equal lines removed, two of them selected', '[- rice\n- rice]\n- rice', '|- rice\n- rice'],
+      ['one of two equal pairs of lines removed, the last line selected', '- rice\n- eggs\n- rice\n- [eggs]', '- rice\n- |eggs'],
+      ['one of two equal numbered items removed, the first one selected', '1. [rice]\n2. rice\n3. eggs', '1. |rice\n2. eggs'],
+      ['one of two equal numbered items removed at the end, the first one selected', '1. eggs\n2. [rice]\n3. rice', '1. eggs\n2. |rice'],
+      ['one of two equal numbered items removed, the second one selected', '1. rice\n2. [rice]\n3. eggs', '1. rice\n2. |eggs'],
       // One line became two, or two became one, with other words: the same text may be on the other line.
       ['the selected word replaced and a line added that ends with the same word', 'Buy [rice]', 'Buy| milk\nCheck rice'],
       ['the selected word replaced and a line added that begins with the same word', '[rice] today', 'rice| first\nmilk today'],
       ['its line removed and the same word put in a line above it', 'Buy milk\nCheck [rice]', 'Buy| rice'],
       ['its line removed and the same word added to the end of a line above it', 'Buy\nCheck [rice]', 'Buy| rice'],
+      ['the selected word replaced, another word too, and a line added that ends with the same word', 'Buy [rice]', '|Get milk\nCheck rice'],
+      ['a task checked, its selected word replaced and a task added that ends with the same word', '- [ ] Buy {rice}', '- [|x] Buy milk\n- [ ] Check rice'],
+      ['its line removed and the same word put in a line above it that changed', 'Get milk\nCheck [rice]', '|Buy rice'],
+      ['the selected word replaced, another word too, and a line added that begins with the same word', '[rice] today', 'rice |first\nmilk tonight'],
+      ['words added after the selected word and a list line added with the same word', '[rice]\nCall Ana', '|rice and eggs\n- rice\nCall Ana'],
+      ['words added to the end of the line above it that end with its line', 'Buy\nand [rice]', 'Buy| oats and rice'],
+      ['its line split and a line added between the two parts', 'Buy oats and [rice]', 'Buy|\nMilk\noats and rice'],
+      ['words replaced on the line above it by others that end with its line', 'Buy milk\nand [rice]', 'Buy |oats and rice'],
       // The selected word is now the start or the end of a longer word, which may be another one: a cursor at the change.
       ['the selected word replaced and a line added with a longer word that ends as it does', 'Buy [rice]', 'Buy |milk\nCheck price'],
       ['the selected word replaced by a longer one that ends as it does', 'Buy [rice] today', 'Buy |no price today'],
