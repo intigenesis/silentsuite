@@ -124,7 +124,9 @@ export function CollectionListItem({
     if (!menuOpen) return
 
     function handlePointerDown(event: MouseEvent) {
-      if (!rowRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node
+      // The blank space beside the menu on a phone is in the row, but a tap there closes it too.
+      if (!rowRef.current?.contains(target) || target === menuRef.current?.parentElement) {
         setMenuOpen(false)
       }
     }
@@ -141,7 +143,9 @@ export function CollectionListItem({
     const focusFirstItem = () => {
       // The sidebar and the phone sheet scroll their lists, so a menu on a low row can open
       // below the visible area. Focusing the first item alone would bring only that item in.
+      // Then the row's actions button, so the row wins when row and menu do not both fit.
       menuRef.current?.scrollIntoView?.({ block: 'nearest' })
+      menuButtonRef.current?.scrollIntoView?.({ block: 'nearest' })
       menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     }
     const frame = typeof requestAnimationFrame === 'function'
@@ -209,10 +213,15 @@ export function CollectionListItem({
         if (menuOpen && next instanceof Node && !rowRef.current?.contains(next)) setMenuOpen(false)
       }}
       // The bar marks a selected row by more than its tint.
-      className={`relative flex items-center gap-2 rounded px-1 py-1 transition-colors ${
+      // An open menu tints its row, in a gray that shows on the sheet and on the sidebar. No hover
+      // color then: the pointer that opened the menu is still on the row and would hide the tint.
+      // Below md the row wraps, so the menu takes its own line.
+      className={`relative flex items-center gap-2 rounded px-1 py-1 transition-colors max-md:flex-wrap max-md:gap-y-0 ${
         selected
           ? "bg-[rgb(var(--primary))]/10 border-l-[3px] border-[rgb(var(--primary-text))] pl-px"
-          : 'hover:bg-[rgb(var(--background))]'
+          : menuOpen
+            ? 'bg-[rgb(var(--border))]/[var(--open-row-alpha)]'
+            : 'hover:bg-[rgb(var(--background))]'
       }`}
     >
       <button
@@ -364,106 +373,109 @@ export function CollectionListItem({
       </div>
 
       {menuOpen && (
-        <div
-          ref={menuRef}
-          role="menu"
-          onKeyDown={handleMenuKeyDown}
-          className="absolute right-0 top-full z-[120] mt-1 w-44 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={startRename}
-            className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
+        // Below md the menu is in the row's flow, on a full line of its own under the controls.
+        <div className="flex basis-full justify-end md:contents">
+          <div
+            ref={menuRef}
+            role="menu"
+            onKeyDown={handleMenuKeyDown}
+            className="z-[120] mt-1 w-44 md:absolute md:right-0 md:top-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
           >
-            <Pencil className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
-            {t('rename')}
-          </button>
-          {selection && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => chooseMenuItem(() => selection.onSelect(true))}
-                className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
-              >
-                {selected
-                  ? <ListMinus className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
-                  : <ListPlus className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />}
-                {selected ? selection.removeLabel : selection.addLabel}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => chooseMenuItem(onToggleVisibility)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
-              >
-                {visible
-                  ? <EyeOff className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
-                  : <Eye className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />}
-                {visible ? selection.hideLabel : selection.showLabel}
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onSetDefault()
-              setMenuOpen(false)
-              menuButtonRef.current?.focus()
-            }}
-            disabled={isDefault}
-            className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))] disabled:cursor-default disabled:text-[rgb(var(--muted))]"
-          >
-            <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`} />
-            {isDefault ? defaultLabel : t('setDefault')}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => colorInputRef.current?.click()}
-            className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
-          >
-            <Palette className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
-            {t('changeColor')}
-          </button>
-          <input
-            ref={colorInputRef}
-            type="color"
-            value={color}
-            onChange={(event) => {
-              onColorChange(event.target.value)
-              setMenuOpen(false)
-              menuButtonRef.current?.focus()
-            }}
-            className="sr-only"
-            // Opened by Change color; as a Tab stop of its own it showed no focus.
-            tabIndex={-1}
-            aria-label={t('changeColorNamed', { name })}
-          />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              if (!canDelete) return
-              menuButtonRef.current?.focus()
-              setMenuOpen(false)
-              onDelete()
-            }}
-            disabled={!canDelete}
-            className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-red-500 hover:bg-red-500/10 focus:bg-red-500/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:text-[rgb(var(--muted))] disabled:hover:bg-transparent"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {deleteLabel}
-          </button>
-          {!canDelete && (
-            <p className="px-3 pt-0.5 text-[10px] text-[rgb(var(--muted))]">
-              {isAdmin
-                ? t('createAnotherBeforeDeleting', { kind: kind ?? 'other', type: itemLabel })
-                : t('adminOnlyDelete', { kind: kind ?? 'other', type: itemLabel })}
-            </p>
-          )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={startRename}
+              className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
+            >
+              <Pencil className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
+              {t('rename')}
+            </button>
+            {selection && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => chooseMenuItem(() => selection.onSelect(true))}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
+                >
+                  {selected
+                    ? <ListMinus className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
+                    : <ListPlus className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />}
+                  {selected ? selection.removeLabel : selection.addLabel}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => chooseMenuItem(onToggleVisibility)}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
+                >
+                  {visible
+                    ? <EyeOff className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
+                    : <Eye className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />}
+                  {visible ? selection.hideLabel : selection.showLabel}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onSetDefault()
+                setMenuOpen(false)
+                menuButtonRef.current?.focus()
+              }}
+              disabled={isDefault}
+              className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))] disabled:cursor-default disabled:text-[rgb(var(--muted))]"
+            >
+              <Star className={`h-3.5 w-3.5 ${isDefault ? 'fill-current text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`} />
+              {isDefault ? defaultLabel : t('setDefault')}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => colorInputRef.current?.click()}
+              className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
+            >
+              <Palette className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
+              {t('changeColor')}
+            </button>
+            <input
+              ref={colorInputRef}
+              type="color"
+              value={color}
+              onChange={(event) => {
+                onColorChange(event.target.value)
+                setMenuOpen(false)
+                menuButtonRef.current?.focus()
+              }}
+              className="sr-only"
+              // Opened by Change color; as a Tab stop of its own it showed no focus.
+              tabIndex={-1}
+              aria-label={t('changeColorNamed', { name })}
+            />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                if (!canDelete) return
+                menuButtonRef.current?.focus()
+                setMenuOpen(false)
+                onDelete()
+              }}
+              disabled={!canDelete}
+              className="flex w-full items-center gap-2 px-3 py-1.5 max-md:min-h-[44px] text-left text-xs text-red-500 hover:bg-red-500/10 focus:bg-red-500/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:text-[rgb(var(--muted))] disabled:hover:bg-transparent"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {deleteLabel}
+            </button>
+            {!canDelete && (
+              <p className="px-3 pt-0.5 text-[10px] text-[rgb(var(--muted))]">
+                {isAdmin
+                  ? t('createAnotherBeforeDeleting', { kind: kind ?? 'other', type: itemLabel })
+                  : t('adminOnlyDelete', { kind: kind ?? 'other', type: itemLabel })}
+              </p>
+            )}
+          </div>
         </div>
       )}
     </div>

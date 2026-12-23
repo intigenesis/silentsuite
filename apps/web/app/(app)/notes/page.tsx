@@ -71,9 +71,11 @@ import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel
 import { NotebookFilterPicker } from './NotebookFilterPicker'
 import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
 import { NoteBar, NoteRowSlot, useMatchMedia, type OnePaneBar } from './NoteBar'
+import { useNoteAboveKeyboard } from './visible-area'
 import { NotePreviewPending } from './NotePreviewPending'
 import { loadedNotePreview, scheduleNotePreviewWarmup } from './note-preview-warmup'
 import { NoteTitleField } from './NoteTitleField'
+import { holdTitleFocus, laterTitleHeld, type TitleHold } from './title-focus-hold'
 import { useWebKitStorageCap } from './webkit-storage'
 import { notebookListedFromCopy } from '@/app/lib/display-only-notebooks'
 
@@ -244,6 +246,30 @@ const LAYOUT = {
 const ONE_PANE_QUERY = { md: '(max-width: 767.98px)', lg: '(max-width: 1023.98px)' } as const
 
 /**
+ * Saves the title typed while `note` was being created, when no editor opened it: the page was left
+ * meanwhile, its notebook hidden, or another note made. As a closing editor's last save, it keeps the
+ * note read-only until it ends, and its text is held when it was not accepted (#1113 D1), also when a
+ * sync has dropped the note from the list.
+ * `note` is as it was created, so a version made since is not saved over. `accountEpoch` is that of
+ * the tap: in another account nothing is sent or held.
+ */
+async function saveTitleWithoutEditor(note: StoredNote, title: string, accountEpoch: number): Promise<void> {
+  if (!isCurrentAccountEpoch(accountEpoch)) return
+  const draft = { title, content: note.content }
+  const base = { title: note.title, content: note.content, revision: note.revision }
+  let refusedWith: NoteRefusal | undefined
+  beginClosingNoteSave(note.id)
+  const saved = await useNoteStore.getState().updateNote(note.id, draft, {
+    base,
+    onRefused: (reason) => { refusedWith = reason ?? 'unproved' },
+  }).catch(() => false)
+  if (!saved && isCurrentAccountEpoch(accountEpoch)) {
+    holdNoteDraft(note.id, { draft, base, failed: refusedWith ?? 'error', notebookId: note.notebookId })
+  }
+  endClosingNoteSave(note.id)
+}
+
+/**
  * Where focus goes after the page renders: the row a note was opened from (Back), the title
  * when the list that held the row is hidden (keyboard open on a narrow layout), or a
  * neighboring row once a deleted note has left the list.
@@ -394,7 +420,7 @@ function ClosingNoteView({ note, status = 'closingSave', titleHost, rowHost, row
  * so each note gets its own draft. Text whose save failed is held in the note
  * store, and the next editor of the note starts from it (#1113 D1).
  */
-function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
+function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, titleHold, titleHeldFor, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
   /** With the revision its text was read at; edits save only through that base (#744). */
   note: StoredNote
   canWrite: boolean
@@ -422,6 +448,10 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   rowHost: HTMLElement | null
   /** Focus the title on mount, for a note the user has just created. */
   autoFocusTitle?: boolean
+  /** iOS: the field that held the keyboard while this note was created; what was typed there is its title. */
+  titleHold?: TitleHold
+  /** That note as it was created, the version the held title was typed for. */
+  titleHeldFor?: StoredNote
   /** Focus the notebook picker on mount, for a note just moved here. */
   autoFocusPicker?: boolean
   /** The note was just made by Save as a copy here. */
@@ -1007,11 +1037,27 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   }, [saveState, note.id])
 
   // A new note arrives with a default title; select it so typing replaces it.
+  // On iOS a held field may have typed text (title-focus-hold.ts): that is the title then.
   useEffect(() => {
-    if (!autoFocusTitle) return
-    titleRef.current?.focus()
-    titleRef.current?.select()
-  }, [autoFocusTitle, titleHost])
+    // A field held for a note made after this one keeps the focus: that note opens next.
+    const takesFocus = autoFocusTitle && !laterTitleHeld(titleHold)
+    if (takesFocus) titleRef.current?.focus()
+    // Read after the focus: leaving the held field commits an input method's word into it.
+    const typed = titleHold?.take()
+    if (typed?.title) {
+      // Another device can have changed the note since it was created. The title was not typed over that
+      // version, so its save is refused as any other edit of an older one is. The same title needs no save.
+      if (titleHeldFor && titleHeldFor.revision !== note.revision && typed.title !== note.title) {
+        lineageRef.current = { base: { title: titleHeldFor.title, content: titleHeldFor.content, revision: titleHeldFor.revision } }
+      }
+      setTitle(typed.title)
+      schedule({ title: typed.title })
+    } else if (takesFocus) titleRef.current?.select()
+    // Enter typed last goes on to the text, as in the title.
+    if (takesFocus && typed?.enter) setBodyFocusRequest((count) => count + 1)
+    // Not on a new `schedule`, which would take the focus back to the title.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFocusTitle, titleHost, titleHold])
 
   // After a move the note opens under its new id with focus where the move was made, unless
   // the user has put focus somewhere else while the move ran.
@@ -1436,8 +1482,9 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
         </div>
       )}
       {/* Hidden rather than unmounted while previewing, so undo history and cursor survive the toggle.
-          While the editor has focus, the hint says how to leave it, since Tab indents there. */}
-      <div className={preview ? 'hidden' : 'group flex min-h-[16rem] flex-1 flex-col gap-1'}>
+          While the editor has focus, the hint says how to leave it, since Tab indents there. In a note fitted
+          above the on-screen keyboard (visible-area.ts) its three lines go to the text; it still describes the editor. */}
+      <div className={preview ? 'hidden' : 'group flex min-h-[16rem] flex-1 flex-col gap-1 [[data-note-fit=on]_&]:min-h-[6rem]'}>
         <MarkdownEditor
           value={content}
           onChange={(next) => {
@@ -1464,7 +1511,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           )}
         </div>
         {!editorReadOnly && (
-          <p id={editorHintId} className="hidden text-xs text-[rgb(var(--muted))] group-focus-within:block">
+          <p id={editorHintId} className="hidden text-xs text-[rgb(var(--muted))] group-focus-within:block [[data-note-fit=on]_&]:!hidden">
             {t('editorKeyboardHint')}{' '}
             {/* Only screen reader users need the NVDA advice; the description still reads both. */}
             <span className="sr-only">{t('editorKeyboardHintNvda')}</span>
@@ -1530,6 +1577,11 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const [movingNoteIds, setMovingNoteIds] = useState<ReadonlySet<string>>(new Set())
   // The note just created here; its title gets focus so typing can start at once.
   const [newNoteId, setNewNoteId] = useState<string | null>(null)
+  // iOS (title-focus-hold.ts): the field holding the keyboard during a create, handed to the new
+  // note's editor, or given up when the create made no note.
+  const [titleHold, setTitleHold] = useState<{ note: StoredNote; hold: TitleHold; accountEpoch: number } | null>(null)
+  const [failedHold, setFailedHold] = useState<TitleHold | null>(null)
+  const heldCreate = useRef<{ created: Promise<StoredNote>; hold: TitleHold; accountEpoch: number } | null>(null)
   // The copy just made here by Save as a copy; its editor says so.
   const [copiedNoteId, setCopiedNoteId] = useState<string | null>(null)
   // The note just moved here; its editor focuses the notebook picker.
@@ -1710,6 +1762,20 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     const notebookId = rowNotebookId ?? newNoteTarget?.id
     if (!notebookId || !canStartNote || atLimitFor(notebookId) || createInFlight.current) return
     createInFlight.current = true
+    const fromHeader = rowNotebookId === undefined || fromList
+    // A name being typed or a delete waiting to be confirmed, in the sidebar or the phone sheet,
+    // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
+    // save half a name, and closing the sheet fires no blur and drops the name or the question.
+    // An empty field without focus is one whose notebook is still being created.
+    // New note and the header's notebook list left the sidebar before the create, so a name
+    // without focus there was left behind and the title takes over; one typed while the create
+    // ran has the focus, and keeps it like a row's.
+    const isPanelInUse = () => document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
+      || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
+        .some((field) => field === document.activeElement || (!fromHeader && field.value !== ''))
+    // Before the first await: iOS opens the keyboard only for a focus made in the tap.
+    const hold = isPanelInUse() ? null : holdTitleFocus(t('titleLabel'))
+    const accountEpoch = getAccountEpoch()
     setCreating(true)
     // A note in a hidden notebook is not listed, and would be deselected at once.
     const showRowNotebook = () => {
@@ -1717,18 +1783,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       if (lists.some((list) => list.id === rowNotebookId && !list.visible)) toggleVisibility(rowNotebookId!)
     }
     try {
-      const created = await createNote({ notebookId })
-      // A name being typed or a delete waiting to be confirmed, in the sidebar or the phone sheet,
-      // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
-      // save half a name, and closing the sheet fires no blur and drops the name or the question.
-      // An empty field without focus is one whose notebook is still being created.
-      // New note and the header's notebook list left the sidebar before the create, so a name
-      // without focus there was left behind and the title takes over; one typed while the create
-      // ran has the focus, and keeps it like a row's.
-      const fromHeader = rowNotebookId === undefined || fromList
-      const panelInUse = document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
-        || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
-          .some((field) => field === document.activeElement || (!fromHeader && field.value !== ''))
+      const creation = createNote({ notebookId })
+      heldCreate.current = hold && { created: creation, hold, accountEpoch }
+      const created = await creation
+      const panelInUse = isPanelInUse()
       if (rowNotebookId) {
         showRowNotebook()
         // On a phone the notebooks sheet covers the editor.
@@ -1739,8 +1797,11 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       setQuery('')
       setCopiedNoteId(null)
       setNewNoteId(panelInUse ? null : created.id)
+      // Also with the panel in use: the editor then takes the typed text and leaves the focus.
+      if (hold) setTitleHold({ note: created, hold, accountEpoch })
       setSelectedId(created.id)
     } catch (err) {
+      setFailedHold(hold)
       // Nothing was added locally. A reason the store can name is worded here; any other
       // rejection (subscription, notebook access, account change) is reported nowhere else either, as before.
       if (err instanceof NoteNotCreatedError) {
@@ -1758,6 +1819,31 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       setCreating(false)
     }
   }, [addToNarrowing, atLimitFor, canStartNote, createNote, newNoteTarget, setSelectedId, t])
+
+  // Run once New note is on again, so it can take the focus.
+  useEffect(() => {
+    failedHold?.drop((isOnePane && selectedNote ? noteNewNoteRef : newNoteRef).current)
+    // Only when a create fails.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [failedHold])
+  // A new note that did not stay open has no editor to take the field over.
+  useEffect(() => {
+    if (!titleHold || selectedId === titleHold.note.id) return
+    const { title } = titleHold.hold.drop(null)
+    if (title) void saveTitleWithoutEditor(titleHold.note, title, titleHold.accountEpoch)
+  }, [titleHold, selectedId])
+  // Nor has one still waiting for its editor (held text is being reopened) when the next note is made.
+  // The field goes, and its text still goes to its own note; an editor that took it left nothing here.
+  useEffect(() => () => {
+    const title = titleHold?.hold.take().title
+    if (titleHold && title) void saveTitleWithoutEditor(titleHold.note, title, titleHold.accountEpoch)
+  }, [titleHold])
+  // Leaving the page before the note opens leaves no field behind, and its text still goes to the note.
+  useEffect(() => () => {
+    const left = heldCreate.current
+    const title = left?.hold.take().title
+    if (left && title) void left.created.then((note) => saveTitleWithoutEditor(note, title, left.accountEpoch), () => {})
+  }, [])
 
   useEffect(() => {
     if (!canStartNote) return
@@ -1955,6 +2041,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // Below the breakpoint New note moves into the note's row, as a second button rather than
   // a hidden copy, so wider screens have one.
   const isOnePane = useMatchMedia(isSidebarExpanded ? ONE_PANE_QUERY.lg : ONE_PANE_QUERY.md)
+  useNoteAboveKeyboard(isOnePane && !!selectedNote)
   const backRef = useRef<HTMLButtonElement>(null)
   // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
@@ -2248,6 +2335,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               titleHost={titleHost}
               rowHost={isOnePane ? null : rowHost}
               autoFocusTitle={selectedNote.id === newNoteId}
+              titleHold={titleHold?.note.id === selectedNote.id ? titleHold.hold : undefined}
+              titleHeldFor={titleHold?.note.id === selectedNote.id ? titleHold.note : undefined}
               autoFocusPicker={selectedNote.id === focusPickerNoteId}
               copied={selectedNote.id === copiedNoteId}
               actionsRef={actionsRef}

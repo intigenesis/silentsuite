@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
-import { keyboardOpen, visibleTop } from './visible-area'
+import { keyboardOpen, noteFitsAboveKeyboard, visibleTop } from './visible-area'
 
 /**
  * The classes and parts that turn the top of an open note into one bar on a phone: Back beside
@@ -66,6 +66,8 @@ export function useMatchMedia(query: string): boolean {
  * sticky bar above the screen (measured on Chrome for Android: offsetTop 259 px of a 439 px page).
  * This shifts the bar down by the difference. Where the bar is not sticky, or while the page is
  * pinch zoomed, nothing happens.
+ * On an iPhone the whole note is fitted above the keyboard instead (useNoteAboveKeyboard), and the
+ * bar does not move alone: it would cover the notebook row under it.
  * With no keyboard the visible part is not followed: the header, the bar and the text move as one
  * page, also when it is dragged past its end.
  * The bar is never shifted above the top of its scroll area, though, which sits below the app
@@ -97,7 +99,7 @@ function usePinnedToVisualTop(ref: RefObject<HTMLElement | null>) {
       // Where the bar sits without the shift, so the next shift is measured from there.
       const natural = element.getBoundingClientRect().top - shift
       const areaTop = scrollArea ? scrollArea.getBoundingClientRect().top + scrollArea.clientTop : -Infinity
-      const holdAt = keyboardOpen(viewport) ? Math.max(visibleTop(viewport), areaTop) : areaTop
+      const holdAt = keyboardOpen(viewport) && !noteFitsAboveKeyboard(viewport) ? Math.max(visibleTop(viewport), areaTop) : areaTop
       const next = pinned ? Math.max(0, Math.round(holdAt - natural)) : 0
       if (next === shift) return
       shift = next

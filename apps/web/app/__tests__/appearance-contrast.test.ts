@@ -39,6 +39,7 @@ describe('original appearance (no stored choice)', () => {
     expect(tokens['accent-solid']).toBe(triplet(STOCK_EMERALD[500]!))
     expect(tokens['accent-solid-hover']).toBe(triplet(STOCK_EMERALD[600]!))
     expect(tokens['line-alpha-floor']).toBe('0')
+    expect(tokens['open-row-alpha']).toBe('0.5')
   })
 })
 

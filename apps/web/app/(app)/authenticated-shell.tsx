@@ -42,8 +42,9 @@ export default function AuthenticatedShell({ children }: { children: React.React
           <FreePlanSync />
           {isIOSStore && <IOSReminders />}
           {!isAndroidBundle && <ExternalSharingPublisher />}
-          {/* dvh follows the visible window; vh (the window with the URL bar hidden) stays the baseline for engines without dvh. */}
-          <div className="flex h-screen supports-[height:1dvh]:h-dvh bg-[rgb(var(--background))]">
+          {/* dvh follows the visible window; vh (the window with the URL bar hidden) stays the baseline for engines without dvh.
+              An open note limits the height to what is left above an iPhone's keyboard (notes/visible-area.ts). */}
+          <div className="flex h-screen max-h-[var(--note-fit-height,none)] supports-[height:1dvh]:h-dvh bg-[rgb(var(--background))]">
             {/* Skip navigation link for keyboard/screen reader users */}
             <a
               href="#main-content"
@@ -60,7 +61,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
               {!isSelfHosted && degraded && <DegradedModeBanner />}
               {!isSelfHosted && readOnly && <ReadOnlyBanner />}
               <PendingSyncBanner />
-              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:p-4' : 'p-3 pb-20 md:p-4 md:pb-4'}`}>
+              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:p-4' : 'p-3 pb-20 md:p-4 md:pb-4 [[data-note-fit=on]_&]:pb-2'}`}>
                 {children}
               </main>
             </div>

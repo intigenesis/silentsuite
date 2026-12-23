@@ -2270,6 +2270,26 @@ describe('NotesPage', () => {
       afterEach(() => Reflect.deleteProperty(window, 'visualViewport'))
       const count = () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0)
 
+      it.each([[true, 'on', '391px'], [false, undefined, '']])('fits the open note above an iPhone keyboard where it is alone on the screen: %s', (alone, fit, height) => {
+        vi.stubGlobal('GestureEvent', class {})
+        vi.stubGlobal('scrollTo', vi.fn())
+        vi.stubGlobal('matchMedia', (query: string) => ({ matches: alone, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+        viewport.height = 391
+        const root = document.documentElement
+        try {
+          openNote(LONG)
+          expect(root.dataset.noteFit).toBe(fit)
+          expect(root.style.getPropertyValue('--note-fit-height')).toBe(height)
+          const hint = screen.getByText(/^Tab indents/)
+          expect(hint).toHaveClass('[[data-note-fit=on]_&]:!hidden')
+          expect(hint.parentElement).toHaveClass('min-h-[16rem]', '[[data-note-fit=on]_&]:min-h-[6rem]')
+          cleanup()
+          expect(root.dataset.noteFit).toBeUndefined()
+        } finally {
+          vi.unstubAllGlobals()
+        }
+      })
+
       it('stops at the bottom of what can be seen, follows the viewport and lets go on close', () => {
         openNote(LONG)
         const field = titleBox()

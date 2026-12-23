@@ -2427,7 +2427,7 @@ interface NoteActions {
    * Creates the note in Etebase first and only then adds it locally; throws if
    * that fails, or quietly with AccountBoundaryChangedError if the account changed.
    */
-  createNote: (note?: NewNote) => Promise<Note>
+  createNote: (note?: NewNote) => Promise<StoredNote>
   /**
    * Resolves true once the change is saved remotely or queued for offline replay.
    * With a capture, the save goes only through the captured editing base (#744):

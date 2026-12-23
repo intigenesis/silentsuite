@@ -59,6 +59,8 @@
   --accent-teal-text-600: var(--accent-600);
   /* Raised to 1 by Increase contrast so faded separators become solid. */
   --line-alpha-floor: 0;
+  /* Border gray behind a list row whose menu is open. */
+  --open-row-alpha: 0.5;
   color-scheme: light;
 }
 
@@ -208,6 +210,8 @@
   --danger-text: 153 27 27;
   --success-text: 6 95 70;
   --line-alpha-floor: 1;
+  /* The border is darker here: at 0.5, accent text on it would drop below 4.5:1. */
+  --open-row-alpha: 0.3;
 }
 
 :root.dark[data-contrast="more"] {
@@ -1027,4 +1031,24 @@ body.is-drag-moving * {
 /* The feedback card is not modal; it steps aside while a dialog or editor is open over the app. */
 body:has([aria-modal="true"]) [data-feedback-prompt] {
   display: none;
+}
+
+/* An open note is fitted above an iPhone's keyboard (data-note-fit, notes/visible-area.ts), but Safari still
+   lets a finger push the whole page up by the keyboard's height: from anything that does not scroll, and from
+   the end of the text. So a finger scrolls only the text, which keeps it at its end. A text that fits gets 1px
+   to scroll, because a box with nothing to scroll hands the finger on whatever its overscroll-behavior says.
+   Not with a dialog open, whose buttons can be behind the keyboard. */
+html[data-note-fit="on"]:not(:has([aria-modal="true"])),
+html[data-note-fit="on"]:not(:has([aria-modal="true"])) body,
+html[data-note-fit="on"]:not(:has([aria-modal="true"])) #main-content,
+html[data-note-fit="on"]:not(:has([aria-modal="true"])) textarea[data-note-title] {
+  touch-action: pinch-zoom;
+}
+
+html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-scroller {
+  overscroll-behavior: contain;
+}
+
+html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-content {
+  min-height: calc(100% + 1px);
 }

@@ -158,6 +158,7 @@ describe('CollectionListItem keyboard focus', () => {
     expect(onColorChange).toHaveBeenCalledWith('#ff0000')
   })
 
+  // The menu first, then the row's button: when both do not fit, the last scroll wins and the row stays.
   it('scrolls the whole menu into view when it opens, for lists that scroll', async () => {
     const scrolled: Array<[Element, unknown]> = []
     // jsdom has no scrollIntoView; define it for this test only.
@@ -166,7 +167,10 @@ describe('CollectionListItem keyboard focus', () => {
     renderItem()
     fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
     await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus())
-    expect(scrolled).toEqual([[screen.getByRole('menu'), { block: 'nearest' }]])
+    expect(scrolled).toEqual([
+      [screen.getByRole('menu'), { block: 'nearest' }],
+      [screen.getByRole('button', { name: 'Open Personal actions' }), { block: 'nearest' }],
+    ])
   })
 
   it('adds no extra classes to the rename field unless the caller passes some', () => {
@@ -493,6 +497,91 @@ describe('CollectionListItem with a selection', () => {
   })
 })
 
+
+describe('CollectionListItem open menu and its row', () => {
+  // Class checks record the intended layout and tint. They are not measured geometry.
+  const TINT = /(^|\s)bg-\[rgb\(var\(--border\)\)\]\/\[var\(--open-row-alpha\)\](\s|$)/
+  // Any hover background would paint over the tint: the pointer is on the row, and after a tap hover sticks.
+  const HOVER = /(^|\s)(md:)?hover:bg-/
+  const actions = () => screen.getByRole('button', { name: 'Open Personal actions' })
+  const row = () => actions().closest('.relative') as HTMLElement
+
+  it('puts the menu on its own line in the row below md, and floats it from md up', () => {
+    renderItem()
+    expect(row()).toHaveClass('max-md:flex-wrap')
+    // Nothing is added to a closed row.
+    expect(row().children).toHaveLength(3)
+
+    fireEvent.click(actions())
+    const menu = screen.getByRole('menu')
+    expect(menu.className).not.toMatch(/(^|\s)(absolute|right-0|top-full)(\s|$)/)
+    expect(menu).toHaveClass('md:absolute', 'md:right-0', 'md:top-full', 'z-[120]', 'mt-1')
+    const line = menu.parentElement as HTMLElement
+    expect(line.parentElement).toBe(row())
+    expect(line).toHaveClass('flex', 'basis-full', 'justify-end', 'md:contents')
+    expect(row().lastElementChild).toBe(line)
+  })
+
+  it('tints the row while its menu is open, and not once it closes', () => {
+    renderItem()
+    expect(row().className).not.toMatch(TINT)
+    expect(row().className).toMatch(HOVER)
+
+    fireEvent.click(actions())
+    expect(row().className).toMatch(TINT)
+    expect(row().className).not.toMatch(HOVER)
+    // The menu keeps its own background, border and shadow, so it stands out from the row.
+    expect(screen.getByRole('menu')).toHaveClass('bg-[rgb(var(--background))]', 'border', 'shadow-lg')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(row().className).not.toMatch(TINT)
+    expect(row().className).toMatch(HOVER)
+  })
+
+  it('closes on a press in the blank space beside the menu, not on one in the row', () => {
+    renderItem()
+    fireEvent.click(actions())
+    fireEvent.mouseDown(screen.getByRole('menuitem', { name: 'Rename' }))
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+
+    fireEvent.mouseDown(screen.getByRole('menu').parentElement!)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('leaves a selected row its own tint while the menu is open', () => {
+    renderWithIntl(
+      <CollectionListItem
+        name="Personal"
+        color="#f59e0b"
+        visible
+        isDefault={false}
+        canDelete
+        itemLabel="notebook"
+        defaultLabel="Default notebook"
+        deleteLabel="Delete notebook"
+        selection={{
+          selected: true,
+          onSelect: vi.fn(),
+          addLabel: 'Add to selection',
+          removeLabel: 'Remove from selection',
+          hideLabel: 'Hide notebook',
+          showLabel: 'Show notebook',
+        }}
+        onToggleVisibility={vi.fn()}
+        onRename={vi.fn()}
+        onSetDefault={vi.fn()}
+        onColorChange={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    )
+    const closed = row().className
+    fireEvent.click(actions())
+    expect(row().className).toBe(closed)
+    expect(row()).toHaveClass('bg-[rgb(var(--primary))]/10')
+    expect(row().className).not.toMatch(TINT)
+  })
+})
 
 describe('CollectionListItem desktop row buttons', () => {
   // WCAG 2.2 criterion 2.5.8 (Target Size, Minimum): 24 x 24 CSS px, or spacing that keeps a 24 px circle

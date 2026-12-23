@@ -1,6 +1,7 @@
-import { act, render } from '@testing-library/react'
+import { act, render, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NoteBar, NoteRowSlot, type OnePaneBar } from '../NoteBar'
+import { useNoteAboveKeyboard } from '../visible-area'
 
 // jsdom lays nothing out, so the test says where the bar would sit without a shift and how the
 // visual viewport has been panned, as Chrome for Android reports it with the keyboard open.
@@ -288,7 +289,7 @@ type Rects = 'layout' | 'visual'
  * scrolled `scrollY` and the visual viewport has moved `moved` px further. Rects, offsetTop and
  * pageTop are what that kind of browser would report.
  */
-function stubPage(rects: Rects, { scrollY = 0, moved = 0, scale = 1, natural = 71, scrollAreaTop, keyboard = true }: { scrollY?: number; moved?: number; scale?: number; natural?: number; scrollAreaTop?: number; keyboard?: boolean } = {}) {
+function stubPage(rects: Rects, { scrollY = 0, moved = 0, scale = 1, natural = 71, scrollAreaTop, keyboard = true, visible = ABOVE_KEYBOARD }: { scrollY?: number; moved?: number; scale?: number; natural?: number; scrollAreaTop?: number; keyboard?: boolean; visible?: number } = {}) {
   const state = { scrollY, moved, scale, keyboard }
   // Where the rects are measured from, in document coordinates.
   const origin = () => (rects === 'layout' ? state.scrollY : state.scrollY + state.moved)
@@ -297,7 +298,7 @@ function stubPage(rects: Rects, { scrollY = 0, moved = 0, scale = 1, natural = 7
     configurable: true,
     value: {
       get scale() { return state.scale },
-      get height() { return state.keyboard ? ABOVE_KEYBOARD : PAGE_HEIGHT },
+      get height() { return state.keyboard ? visible : PAGE_HEIGHT },
       get offsetTop() { return state.moved },
       get pageTop() { return state.scrollY + state.moved },
       addEventListener: (name: string, listener: Listener) => {
@@ -404,6 +405,32 @@ describe.each<Rects>(['layout', 'visual'])('NoteBar where rects are measured fro
     const { element, seenTop } = stubPage(rects, { moved: 259, natural: -100, scrollAreaTop: 48 })
     expect(element.style.transform).toBe('translateY(359px)')
     expect(seenTop()).toBe(0)
+  })
+
+  it('does not move alone in WebKit, where the whole note is fitted above the keyboard', () => {
+    // Moved alone it covers the notebook row under it: an iPhone moved the page 124 px, the row sits 121 px down.
+    vi.stubGlobal('GestureEvent', class {})
+    vi.stubGlobal('scrollTo', vi.fn())
+    vi.useFakeTimers()
+    try {
+      const { element, state, fire } = stubPage(rects, { moved: 124, scrollAreaTop: 48, visible: 290 })
+      renderHook(() => useNoteAboveKeyboard(true))
+      fire()
+      expect(element.style.transform).toBe('')
+      // Nor when the page does not go back: the note stays fitted (visible-area.ts).
+      for (let i = 0; i < 10; i += 1) {
+        act(() => { vi.advanceTimersByTime(110) })
+        fire()
+      }
+      expect(element.style.transform).toBe('')
+      state.keyboard = false
+      fire()
+      expect(element.style.transform).toBe('')
+    } finally {
+      delete document.documentElement.dataset.noteFit
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('leaves the bar alone while the page is pinch zoomed', () => {

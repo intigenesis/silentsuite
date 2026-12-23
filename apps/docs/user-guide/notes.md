@@ -157,7 +157,7 @@ When your session ends without **Log out**, the browser deletes this key too, on
 
 When it cannot and the sync server no longer accepted the session, you stay signed in, and the text and this key stay, as that section describes.
 
-Text the browser has not stored yet, such as typing in the last moments before the tab closes, is lost when the tab closes or reloads. The page asks the browser to confirm first, but not every browser shows that question.
+Text the browser has not stored yet, such as typing in the last moments before the tab closes, is lost when the tab closes or reloads. The page asks the browser to confirm first, but not every browser shows that question. On an iPhone or iPad, a title you type before the new note opens is also lost if the note cannot be created, if the connection drops while it is being created (the note is then added as "Untitled"), or if you close or reload the tab, log out, or your session ends before it opens.
 
 A note whose last save is still running opens read-only until that save ends.
 
@@ -436,7 +436,7 @@ In the web app:
 
 - The note list is one Tab stop. Up Arrow and Down Arrow move between notes, Home and End go to the first and last note, and Enter or Space opens the note that has focus. With NVDA, the arrow keys read the list in browse mode; to move between notes with them, switch to focus mode with NVDA+Space.
 - On a narrow screen, where the open note takes the place of the list, opening a note with the keyboard moves focus to its title. **Back** returns focus to that note in the list.
-- Tab indents in the editor. To leave it with the keyboard, see [Edit a Note](#edit-a-note); while the editor has focus, a line below it says how. With NVDA, press Escape twice before Tab, or use Ctrl+M: NVDA takes the first Escape.
+- Tab indents in the editor. To leave it with the keyboard, see [Edit a Note](#edit-a-note); while the editor has focus, a line below it says how (not on an iPhone or iPad while its on-screen keyboard is open and the note is not beside the list, except where the keyboard leaves very little room, as on a small iPhone held sideways). With NVDA, press Escape twice before Tab, or use Ctrl+M: NVDA takes the first Escape.
 - To move a note, choose the notebook in the notebook menu, press Tab to reach **Move**, and press Enter. Focus then sits on the notebook menu of the moved note.
 - After you delete a note, focus goes to the next note in the list, or to the one before it when the deleted note was last. If you moved focus somewhere else while the delete ran, it stays there.
 - After Enter adds a notebook in the sidebar, or Escape closes the new notebook's name field, focus returns to the **Add notebook** button.

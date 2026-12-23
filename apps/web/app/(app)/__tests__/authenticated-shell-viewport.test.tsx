@@ -35,3 +35,13 @@ it('sizes the shell to the visible window, not the tallest the browser can be', 
   expect(shell?.className).toContain('h-screen')
   expect(shell?.className).toContain('supports-[height:1dvh]:h-dvh')
 })
+
+it('gives way to an open note that is fitted above an iPhone keyboard (notes/visible-area.ts)', () => {
+  const { container } = render(<AuthenticatedShell><div /></AuthenticatedShell>)
+  const shell = container.querySelector('a[href="#main-content"]')?.parentElement
+
+  // Without the variable there is no limit, so no other page and no other browser changes.
+  expect(shell).toHaveClass('max-h-[var(--note-fit-height,none)]')
+  // The room kept for the bottom nav goes while the nav is behind the keyboard.
+  expect(container.querySelector('#main-content')).toHaveClass('pb-20', '[[data-note-fit=on]_&]:pb-2')
+})

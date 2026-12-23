@@ -1,18 +1,19 @@
-import { render } from '@testing-library/react'
+import { render, renderHook } from '@testing-library/react'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownEditor, revealCaretAboveKeyboard } from '../MarkdownEditor'
+import { useNoteAboveKeyboard } from '../visible-area'
 
 // jsdom lays nothing out, so each test states the visible part of the screen and where the caret is.
 // On a 320 x 568 phone the layout viewport stays 439 tall when the keyboard opens and the visual
-// viewport shrinks to 180, as measured on Chrome for Android.
-function mount({ keyboard = true, scale = 1, caret = { top: 300, bottom: 320 } as { top: number; bottom: number } | null, offsetTop = 0, focused = true, bar = 0, barBottom = 0 } = {}) {
+// viewport shrinks to 180, as measured on Chrome for Android. More is left above an iPhone's keyboard.
+function mount({ keyboard = true, visible = 180, scale = 1, caret = { top: 300, bottom: 320 } as { top: number; bottom: number } | null, offsetTop = 0, focused = true, bar = 0, barBottom = 0 } = {}) {
   const viewport = {
     scale,
     offsetTop,
     // The window itself is not scrolled in these tests.
     pageTop: offsetTop,
-    height: keyboard ? 180 : 439,
+    height: keyboard ? visible : 439,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }
@@ -96,6 +97,80 @@ describe('MarkdownEditor with the on-screen keyboard open', () => {
     const { view, scrollIntoView } = mount({ offsetTop: 0, bar: 49, barBottom: 105, caret: { top: 60, bottom: 80 } })
     revealCaretAboveKeyboard(view)
     expect(scrollIntoView).toHaveBeenCalled()
+  })
+
+  describe('in WebKit, where the note is fitted above the keyboard', () => {
+    beforeEach(() => { vi.stubGlobal('GestureEvent', class {}) })
+    const boxAt = (view: EditorView, top: number, bottom: number) => {
+      view.scrollDOM.getBoundingClientRect = () => ({ top, bottom }) as DOMRect
+    }
+
+    it('scrolls the text box, not the page, to a caret the shorter box left out', () => {
+      const { view, scrollIntoView } = mount({ visible: 290, caret: { top: 300, bottom: 320 } })
+      renderHook(() => useNoteAboveKeyboard(true))
+      boxAt(view, 100, 170)
+      const dispatch = vi.spyOn(view, 'dispatch')
+      revealCaretAboveKeyboard(view, Infinity)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(dispatch.mock.calls[0]![0]).toHaveProperty('effects')
+    })
+
+    it.each([
+      ['follows a caret the shorter box has just cut off', { top: 170, bottom: 190 }, 1],
+      ['leaves the text where the person scrolled it, past the caret', { top: -400, bottom: -380 }, 0],
+      ['leaves the text where the person scrolled it, before the caret', { top: 600, bottom: 620 }, 0],
+    ])('%s', (_, caret, expected) => {
+      const frames: FrameRequestCallback[] = []
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
+      const runFrames = () => frames.splice(0).forEach((callback) => callback(0))
+      const { view, viewport } = mount({ visible: 290, caret })
+      renderHook(() => useNoteAboveKeyboard(true))
+      boxAt(view, 100, 170)
+      runFrames()
+      const dispatch = vi.spyOn(view, 'dispatch')
+      const scrolls = () => dispatch.mock.calls.filter(([spec]) => spec && 'effects' in (spec as object)).length
+      const resize = () => viewport.addEventListener.mock.calls.filter(([name]) => name === 'resize').forEach(([, listener]) => (listener as () => void)())
+      // Safari reports a new size without one, and the focus or the text can change too.
+      resize()
+      view.dispatch({ selection: { anchor: 2 } })
+      runFrames()
+      expect(scrolls()).toBe(0)
+      // From 290 px to 260: the box ended at 200 before.
+      viewport.height = 260
+      resize()
+      runFrames()
+      expect(scrolls()).toBe(expected)
+    })
+
+    it('moves nothing when the caret is inside the box', () => {
+      const { view, scrollIntoView } = mount({ visible: 290, caret: { top: 110, bottom: 130 } })
+      renderHook(() => useNoteAboveKeyboard(true))
+      boxAt(view, 100, 170)
+      const dispatch = vi.spyOn(view, 'dispatch')
+      revealCaretAboveKeyboard(view, Infinity)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+    })
+
+    it('takes back the room for the bottom nav under the text', () => {
+      render(<MarkdownEditor value="Hello" onChange={() => {}} ariaLabel="Note body" />)
+      // At the top level: inside an at-rule the editor's own class is not put in, and browsers drop the rule.
+      const rules = [...document.styleSheets, ...(document.adoptedStyleSheets ?? [])].flatMap((sheet) => [...sheet.cssRules])
+      const fitted = rules.filter((rule): rule is CSSStyleRule => (
+        'selectorText' in rule && /^\[data-note-fit="?on"?\] \.\S+ \.cm-content$/.test((rule as CSSStyleRule).selectorText)
+      ))
+      expect(fitted.map((rule) => rule.style.getPropertyValue('padding-bottom'))).toEqual(['0.75rem'])
+    })
+
+    it('still brings the caret above the keyboard beside the list, where the note is not fitted', () => {
+      // An iPad, or an iPhone held sideways: the box goes on behind the keyboard, so inside the box is not in view.
+      const { view, scrollIntoView } = mount({ visible: 290, caret: { top: 300, bottom: 320 } })
+      renderHook(() => useNoteAboveKeyboard(false))
+      boxAt(view, 100, 430)
+      revealCaretAboveKeyboard(view)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+    })
   })
 
   describe('where rects are measured from what the person sees, as on an iPhone', () => {
