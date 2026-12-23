@@ -79,6 +79,7 @@ import {
   _resetKeptChangesForTests,
   type KeepingAccount,
 } from '@/app/lib/kept-changes'
+import { browserCloses, stopTracking, trackConnections } from './closed-database'
 import { installLocks } from './web-locks-test-utils'
 
 const fixture = JSON.parse(readFileSync(new URL('../../../../../packages/core/fixtures/note-contact-link-root-v1.json', import.meta.url), 'utf8'))
@@ -400,6 +401,26 @@ describe('kept changes (#1267)', () => {
     await expect(putKeptItems([copy], getAccountEpoch(), fingerprint)).rejects.toThrow('The local cache belongs to another account')
 
     expect(await getItemsByType('tasks')).toEqual([])
+  })
+
+  it('keeps and returns a change after the browser closed every database', async () => {
+    trackConnections()
+    try {
+      const record = await queueHeldNote()
+      expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+      const databases = ['silentsuite-data-cache', 'silentsuite-kept-changes', 'silentsuite-offline-queue'] as const
+      await browserCloses(databases)
+      expect((await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })).kept).toBe(1)
+      expect(await getAll()).toEqual([])
+      expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+
+      await browserCloses(databases)
+      expect((await restoreKeptChanges({ account, accountFingerprint: fingerprint, accountEpoch: getAccountEpoch() })).restored).toBe(1)
+      expect(await getAll()).toMatchObject([{ id: record.id, itemUid: record.itemUid, held: record.held }])
+      expect(await readKeptChangesSummary(fingerprint)).toBeNull()
+    } finally {
+      stopTracking()
+    }
   })
 
   it('keeps only this account\'s records', async () => {

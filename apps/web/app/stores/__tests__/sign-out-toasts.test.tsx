@@ -149,3 +149,20 @@ it('clears a toast raised after sign-out before the next account is shown', asyn
   expect(held()).not.toContain(CONFLICT_TOAST)
   expect(shown()).not.toContain(TITLE_A)
 })
+
+it('removes a warning that stays until closed at sign-out, and one raised late before the next account', async () => {
+  renderWithIntl(<ProtectedRoute><ToastContainer /></ProtectedRoute>)
+  act(() => showErrorToast(CONFLICT_TOAST, { stay: true }))
+  expect(useToastStore.getState().toasts[0]).toMatchObject({ stay: true })
+
+  await act(() => useAuthStore.getState().logout())
+  expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+  expect(held()).toEqual([])
+
+  act(() => showErrorToast(CONFLICT_TOAST, { stay: true }))
+  expect(held()).toContain(CONFLICT_TOAST)
+  await act(() => useAuthStore.getState().login(userB.email, 'synthetic-password'))
+  expect(await secureGet('etebase_session')).toBe(SESSION_B)
+  expect(held()).not.toContain(CONFLICT_TOAST)
+  expect(shown()).not.toContain(TITLE_A)
+})

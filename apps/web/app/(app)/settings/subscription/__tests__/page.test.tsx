@@ -1089,6 +1089,85 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     expect(calls.gets).toBe(1)
   })
 
+  describe('keeping a subscription that is scheduled to cancel', () => {
+    const renewing = { ...cancelScheduled, cancelAtPeriodEnd: false, capabilities: baseSubscription.capabilities }
+
+    function routeKeep(responders: Array<() => unknown>, keep: () => unknown) {
+      const calls = routeBilling(responders)
+      const base = fetch
+      const keeps: RequestInit[] = []
+      vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+        if (url !== 'https://billing.test/subscription/resume') return base(url, init)
+        keeps.push(init ?? {})
+        return Promise.resolve().then(keep)
+      }))
+      return { calls, keeps }
+    }
+
+    it('says when the card is charged, keeps the subscription and shows the renewing state', async () => {
+      const { calls, keeps } = routeKeep([() => json(cancelScheduled), () => json(renewing)], () => json({ cancelAtPeriodEnd: false }))
+      render(<SubscriptionPage />)
+      const button = await screen.findByRole('button', { name: 'Keep subscription' })
+      expect(screen.getByText(/^If you keep it, your card is charged on .+, then every (year|month)\.$/)).toBeInTheDocument()
+      fireEvent.click(button)
+      await settle()
+      expect(keeps).toEqual([expect.objectContaining({ method: 'POST', credentials: 'include' })])
+      expect(calls.gets).toBe(2)
+      expect(screen.queryByRole('button', { name: 'Keep subscription' })).not.toBeInTheDocument()
+      expect(screen.queryByText(/subscription will be cancelled/i)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Cancel subscription' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Subscription' })).toHaveFocus()
+    })
+
+    it('waits for the account to update and never offers a second request', async () => {
+      vi.useFakeTimers()
+      const { calls, keeps } = routeKeep([() => json(cancelScheduled)], () => json({ cancelAtPeriodEnd: false }))
+      render(<SubscriptionPage />)
+      await settle()
+      fireEvent.click(screen.getByRole('button', { name: 'Keep subscription' }))
+      await settle()
+      expect(screen.getByRole('button', { name: 'Keeping…' })).toBeDisabled()
+      for (const delay of [1000, 2000, 4000]) await settle(delay)
+      expect(calls.gets).toBe(5)
+      expect(keeps).toHaveLength(1)
+      expect(screen.getByRole('status')).toHaveTextContent('Your subscription continues. Reload this page in a minute to see the change.')
+      expect(screen.queryByText(/subscription will be cancelled/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /keep/i })).not.toBeInTheDocument()
+    })
+
+    it('shows why Billing refused and lets the person try again', async () => {
+      routeKeep([() => json(cancelScheduled)], () => ({ ok: false, status: 400, json: async () => ({ detail: 'Not possible now.' }) }))
+      render(<SubscriptionPage />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Keep subscription' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Not possible now.')
+      expect(screen.getByRole('button', { name: 'Keep subscription' })).toBeEnabled()
+    })
+
+    it('publishes nothing after another account takes over', async () => {
+      const pending = gate(json({}))
+      const { calls } = routeKeep([() => json(cancelScheduled)], () => pending.promise)
+      render(<SubscriptionPage />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Keep subscription' }))
+      await settle()
+      takeOver(ACCOUNT_B)
+      pending.release({ ok: false, status: 400, json: async () => ({ detail: 'Previous account message' }) })
+      await settle()
+      expect(calls.gets).toBe(1)
+      expect(screen.queryByText('Previous account message')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /keep/i })).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['Billing does not offer it', { ...cancelScheduled, capabilities: baseSubscription.capabilities }],
+      ['an older server sends no capabilities', { ...cancelScheduled, capabilities: undefined }],
+    ])('shows no button when %s', async (_label, body) => {
+      routeBilling([() => json(body)])
+      render(<SubscriptionPage />)
+      await screen.findByText(/subscription will be cancelled/i)
+      expect(screen.queryByRole('button', { name: 'Keep subscription' })).not.toBeInTheDocument()
+    })
+  })
+
   it('[RED] a confirmed payment for the current account starts one account-bound store refresh that publishes the real tuple', async () => {
     startStripeReturn()
     const calls = routeBilling([() => json(confirmedEntitled)])

@@ -482,6 +482,61 @@ describe('updateItem', () => {
   });
 });
 
+describe('the last check of a conditional update', () => {
+  function recordedUpdate() {
+    const steps: string[] = [];
+    const item = {
+      uid: 'item-1',
+      getMeta: () => ({ name: 'Old title' }),
+      setMeta: async () => { steps.push('meta encrypted'); },
+      setContent: async () => { steps.push('content encrypted'); },
+      encryptedItem: { lastEtag: 'etag-1' },
+      _clone: () => item,
+    };
+    const itemManager = { transaction: async () => { steps.push('sent'); } };
+    const account = { getCollectionManager: () => ({ getItemManager: () => itemManager }) };
+    const update = (beforeDispatch: () => void | Promise<void>) => updateItemIfUnchanged(
+      account as any, { uid: 'col-1' } as any, item as any, 'new body', { name: 'New title' }, { beforeDispatch },
+    );
+    return { steps, update };
+  }
+
+  it('runs after the encryption, and the write waits for it', async () => {
+    const { steps, update } = recordedUpdate();
+    let pass = () => {};
+    const gate = new Promise<void>((resolve) => { pass = resolve; });
+    const updating = update(async () => {
+      steps.push('check started');
+      await gate;
+      steps.push('check passed');
+    });
+    await vi.waitFor(() => expect(steps).toContain('check started'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(steps).toEqual(['meta encrypted', 'content encrypted', 'check started']);
+    pass();
+    expect((await updating).kind).toBe('saved');
+    expect(steps.slice(3)).toEqual(['check passed', 'sent']);
+  });
+
+  it.each([
+    ['rejects', async () => { throw new Error('Discarded'); }],
+    ['throws', () => { throw new Error('Discarded'); }],
+  ])('sends nothing when it %s', async (_how, check) => {
+    const { steps, update } = recordedUpdate();
+    await expect(update(check)).rejects.toThrow('Discarded');
+    expect(steps).toEqual(['meta encrypted', 'content encrypted']);
+  });
+
+  it('a plain check and the write are one step, with nothing in between', async () => {
+    const { steps, update } = recordedUpdate();
+    await update(() => {
+      steps.push('checked');
+      queueMicrotask(() => steps.push('other work'));
+    });
+    expect(steps.slice(2)).toEqual(['checked', 'sent', 'other work']);
+  });
+});
+
 describe('saving over metadata that is not a map', () => {
   // Metadata another client stored as text, a list, or an object that is not a plain map.
   const notAMap: Array<[string, unknown]> = [

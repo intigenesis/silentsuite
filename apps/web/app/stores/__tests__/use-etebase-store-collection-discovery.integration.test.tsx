@@ -4,14 +4,19 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { activityOwner } from '@/app/lib/sync-activity'
 import { accessActivityLog } from '@/app/lib/data-cache'
+import { anotherTabSignsIn, storedCacheItems } from '@/app/lib/__tests__/closed-database'
+import * as keptChanges from '@/app/lib/kept-changes'
+import { OFFLINE_GENERATION } from '@/app/lib/offline-generation'
+import * as offlineResume from '@/app/lib/offline-resume'
 import { StrictMode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { _setEncryptedQueuePersistenceAvailableForTests, enqueue, getAll } from '@/app/lib/offline-queue'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import {
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
   _setEnvelopeKeyForTests,
+  ensureFingerprint,
 } from '@/app/lib/data-cache'
 import { TEST_FINGERPRINT, queueGuard, resetRealOfflineQueue } from './offline-queue-store-test-utils'
 import { Etebase as Sdk } from './web744-sdk-fixture'
@@ -202,6 +207,8 @@ describe('useEtebaseStore collection discovery error state', () => {
   beforeEach(async () => {
     await resetRealOfflineQueue()
     await resetDataCache()
+    // The key set next is this account's, as after an earlier start.
+    await ensureFingerprint(TEST_FINGERPRINT, getAccountEpoch())
     _setEnvelopeKeyForTests(await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']))
     _setEncryptedCacheAvailableForTests(true)
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
@@ -259,6 +266,54 @@ describe('useEtebaseStore collection discovery error state', () => {
     expect(upload).not.toHaveBeenCalled()
     expect(list.mock.calls).toEqual([[[CALENDAR, TASKS, CONTACTS, NOTES]]])
     expect(Object.values(state.collections).flat().map((listed: any) => listed.uid)).not.toContain('approvals-1')
+  })
+
+  it('starts without the local cache when another tab signs in to another account during the start', async () => {
+    fakeAccount(existingPlan())
+    // An earlier page load left this account's cache; this page has not read its key yet.
+    await ensureFingerprint(TEST_FINGERPRINT, getAccountEpoch())
+    _setEnvelopeKeyForTests(null)
+    const expectSignedIn = await anotherTabSignsIn('another account', 'before the key is read')
+    const returnKept = vi.spyOn(keptChanges, 'restoreKeptChanges')
+
+    await useEtebaseStore.getState().initialize()
+
+    expectSignedIn()
+    expect(useEtebaseStore.getState().isInitialized).toBe(true)
+    expect(visibleDomainState()).toEqual({ calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded' })
+    expect(engineControl.instances).toHaveLength(1)
+    expect(engineControl.instances[0].start).toHaveBeenCalledTimes(1)
+    // This account's kept changes stay kept, and nothing goes into the other account's cache.
+    expect(returnKept).not.toHaveBeenCalled()
+    returnKept.mockRestore()
+    expect(await storedCacheItems()).toEqual([])
+    expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+  })
+
+  it('starts when a kept change waiting for its revision cannot return as the cache went to another account', async () => {
+    fakeAccount(existingPlan())
+    localStorage.setItem(OFFLINE_GENERATION, 'test')
+    const resume = vi.spyOn(offlineResume, 'resumeOfflineCopy').mockRejectedValue(new Error('No offline copy'))
+    const returnKept = vi.spyOn(keptChanges, 'restoreKeptChanges')
+      .mockImplementationOnce(async ({ onDeferredRevision }) => {
+        onDeferredRevision?.()
+        return { restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] }
+      })
+      .mockRejectedValueOnce(new Error('The local cache belongs to another account'))
+    try {
+      await useEtebaseStore.getState().initialize({ onEngineReady: () => {}, onDomainLoaded: async () => true })
+
+      expect(returnKept).toHaveBeenCalledTimes(2)
+      expect(visibleDomainState()).toEqual({ calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded' })
+      expect(engineControl.instances).toHaveLength(1)
+      expect(useEtebaseStore.getState().offlineReplayBlocked).toBeUndefined()
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    } finally {
+      useEtebaseStore.getState().destroy()
+      localStorage.removeItem(OFFLINE_GENERATION)
+      returnKept.mockRestore()
+      resume.mockRestore()
+    }
   })
 
   it('drops an approvals collection that a server returns in another domain\'s listing', async () => {
@@ -1089,6 +1144,8 @@ describe('a collection listing sent before a create and answered after it', () =
     // As in production: the queue refuses entries that carry content.
     _setEncryptedQueuePersistenceAvailableForTests(false)
     await resetDataCache()
+    // The key set next is this account's, as after an earlier start.
+    await ensureFingerprint(TEST_FINGERPRINT, getAccountEpoch())
     _setEnvelopeKeyForTests(await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']))
     _setEncryptedCacheAvailableForTests(true)
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)

@@ -9,7 +9,7 @@ import { ensureFingerprint } from '../data-cache'
 import { admitOfflineCopy } from '../offline-admission'
 import { offlineDatabase, offlineGeneration } from '../offline-generation'
 import { REPLICA_KEY, secureClear, secureClearIfSession, secureGet, secureRemove, secureSet } from '../secure-storage'
-import { NAME_STORE_KEYS, setSessionScope, tabScopedStateStorage as names } from '../session-scope'
+import { NAME_STORE_KEYS, resetOwnedPreferencesInMemory, setSessionScope, tabScopedStateStorage as names } from '../session-scope'
 
 const owner = 'synthetic-owner'
 const identity = { id: 21, username: 'test@synthetic.invalid', loginVersion: 4 }
@@ -293,4 +293,31 @@ it('keeps foreign calendar preferences out of the encrypted copy and binds edits
   names.setItem(key, JSON.stringify({ state: { calendars: [] }, version: 1 }))
   expect(await access.disable()).toBe(true)
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ owner, state: { calendars: [] } })
+})
+
+describe.each(['silentsuite-notebooks', 'silentsuite-task-lists', 'silentsuite-contact-lists'])('the saved choices in %s', key => {
+  const chosen = { state: { lists: [{ id: 'a', name: 'Synthetic', visible: false }], activeListId: 'b' }, version: 0 }
+
+  it('move into the encrypted copy and are still there after a reload', async () => {
+    names.setItem(key, JSON.stringify(chosen))
+    expect(await admitOfflineCopy(true)).not.toBeNull()
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(JSON.parse(names.getItem(key)!)).toMatchObject(chosen)
+    // A reload decides the scope again, and its reset runs before the copy opens.
+    setSessionScope(null)
+    setSessionScope('device', owner)
+    expect(names.getItem(key)).toBeNull()
+    resetOwnedPreferencesInMemory(() => names.setItem(key, JSON.stringify({ state: { lists: [], activeListId: 'all' }, version: 0 })))
+    expect(await admitOfflineCopy()).not.toBeNull()
+    expect(JSON.parse(names.getItem(key)!)).toMatchObject(chosen)
+  })
+
+  it('of another account stay out of the encrypted copy, and turning it off names their account', async () => {
+    localStorage.setItem(key, JSON.stringify({ owner: 'other', ...chosen }))
+    const access = (await admitOfflineCopy(true))!
+    expect(names.getItem(key)).toBeNull()
+    names.setItem(key, JSON.stringify(chosen))
+    expect(await access.disable()).toBe(true)
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ owner, ...chosen })
+  })
 })

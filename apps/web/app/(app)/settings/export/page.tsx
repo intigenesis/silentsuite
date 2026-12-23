@@ -188,6 +188,7 @@ function reportSkipped(label: string, skipped: number) {
   if (skipped > 0) {
     showWarningToast(
       `${skipped} ${label}${skipped === 1 ? '' : 's'} were skipped because they couldn't be serialized.`,
+      { stay: true },
     )
   }
 }
@@ -370,7 +371,7 @@ export default function ExportPage() {
   }
 
   function reportUnreadableNotes(count: number) {
-    if (count > 0) showWarningToast(t('notesLeftOut', { count }))
+    if (count > 0) showWarningToast(t('notesLeftOut', { count }), { stay: true })
   }
 
   /**

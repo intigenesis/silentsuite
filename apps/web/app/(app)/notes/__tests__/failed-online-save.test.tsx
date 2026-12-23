@@ -35,7 +35,7 @@ const harness = vi.hoisted(() => {
     const value = window[name]
     install(name, typeof value === 'function' && !/^[A-Z]/.test(name) ? value.bind(window) : value)
   }
-  // The browser says it is online throughout: only the server cannot be reached.
+  // The browser says it is online, unless a case says otherwise: only the server cannot be reached.
   const navigatorOnLine = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine')
   Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
   for (const id of Object.keys(requireWeb.cache)) {
@@ -80,7 +80,7 @@ vi.mock('../MarkdownEditor', () => ({
 
 import NotesPage from '../page'
 import { PendingSyncBanner } from '@/app/components/PendingSyncBanner'
-import { _resetOwedReplayForTests, replayAfterServerAnswered, useSyncStore } from '@/app/stores/use-sync-store'
+import { _resetOwedReplayForTests, isFullRefreshPending, replayAfterServerAnswered, useSyncStore } from '@/app/stores/use-sync-store'
 import { _resetForTests as resetOfflineQueue, getAll } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -505,6 +505,49 @@ describe('a note save that fails while the browser stays online', () => {
     expect(await queuedEntries()).toEqual([])
     await syncNotes(collection)
     expect(shown()).toEqual({ title: TYPED_TITLE, body: TYPED_BODY, label: 'Saved' })
+  })
+
+  it('sends, at the next successful poll, typing that joined an offline edit while the reconnect sent it, and then says Saved', async () => {
+    const { account, collection, item } = await openSavedNote()
+    const online = Object.getOwnPropertyDescriptor(navigator, 'onLine')!
+    onTestFinished(() => { Object.defineProperty(navigator, 'onLine', online) })
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false })
+    act(() => { window.dispatchEvent(new harness.window.Event('offline')) })
+    server.offline = true
+    fireEvent.change(bodyBox(), { target: { value: TYPED_BODY } })
+    hideTab()
+    await settle()
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(label()).toBe('Saved on this device. Waiting for a connection.')
+    act(() => showTab())
+
+    // Back online: the reconnect has read the queue and waits on its listing of the notebook's items.
+    const listing = server.holdNext((method, path) => method === 'get' && path === `api/v1/collection/${collection.uid}/item`)
+    onTestFinished(() => listing.release(false))
+    server.offline = false
+    Object.defineProperty(navigator, 'onLine', online)
+    act(() => { window.dispatchEvent(new harness.window.Event('online')) })
+    await act(() => listing.arrived)
+
+    // More typing is saved meanwhile: it replaces the edit the reconnect read, which then sends nothing.
+    fireEvent.change(bodyBox(), { target: { value: MORE_BODY } })
+    hideTab()
+    await settle()
+    listing.release(false)
+    await act(() => vi.waitFor(() => expect(isFullRefreshPending(getAccountEpoch())).toBe(false), { timeout: 10_000 }))
+    await settle()
+    expect(server.transactions).toHaveLength(0)
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: ONLINE_LABEL })
+
+    // No Sync now and no reload.
+    expect(await successfulPoll()).toBe(1)
+    expect(server.transactions).toHaveLength(1)
+    expect(await serverText(account, collection, item.uid)).toBe(MORE_BODY)
+    expect(await queuedEntries()).toEqual([])
+    await syncNotes(collection)
+    expect(shown()).toEqual({ title: BASE_TITLE, body: MORE_BODY, label: 'Saved' })
   })
 
   it('shows the server copy once failed sends hold the edit, and after Discard the note saves as usual', async () => {

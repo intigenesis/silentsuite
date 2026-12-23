@@ -330,6 +330,8 @@ export function NotebookPicker({ id, sheet, heading, notebooks, atLimitFor, defa
           placeholder={t('findNotebook')}
           // Notebook names are encrypted: nothing typed here goes to a spelling service.
           spellCheck={false}
+          // Not in React's attribute types yet.
+          {...{ writingsuggestions: 'false' }}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"

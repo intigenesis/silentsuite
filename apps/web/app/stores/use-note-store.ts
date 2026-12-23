@@ -1441,7 +1441,11 @@ async function stillHeldInRecord(id: string, text: NoteText): Promise<boolean> {
     markHeldTextRuns(id, text, false)
     knowHeldRecordPayload(record.ref)
     const known = getHeldNoteRecord(id)
-    if (known?.ref.id === record.ref.id) heldNoteRecords.set(id, { ref: record.ref, collectionUid: known.collectionUid, stored: text, accountEpoch })
+    if (known?.ref.id === record.ref.id) {
+      // The queued text this page's own write found there stays known: later writes keep the base it was typed on.
+      const ref: HeldNoteRecordRef = { ...record.ref, ...(known.ref.queued ? { queued: known.ref.queued } : {}) }
+      heldNoteRecords.set(id, { ref, collectionUid: known.collectionUid, stored: text, accountEpoch })
+    }
     syncUnloadGuard()
     return true
   }
@@ -1930,10 +1934,13 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
   const rows: StoredNote[] = []
   for (const record of records) {
     const id = record.itemUid
-    const recordBase: SealedEditingBase = { title: '', content: '', revision: record.base.revision, digestOnly: record.base.digest }
+    const recordBase: SealedEditingBase = { title: '', content: '', revision: record.base.revision, digestOnly: record.base.digest, prior: record.prior }
+    // The same base for text typed on the record's text, which joins the texts replaced on it: a queued edit
+    // may have reached the server with its answer lost.
+    const typedOnRecordBase: SealedEditingBase = { ...recordBase, prior: [...record.prior, record.digest].slice(-32) }
     // The obligation (#744 T2) was owed by the lineage typed on the queued edit. Text moved onto the
-    // record's base (digest-only) could never meet it: an obligated save needs a text proof that such a
-    // base never gives. A running save keeps the obligation it captured; an editor that sees other
+    // record's base (digest-only) could seldom meet it: an obligated save needs a text proof, which such a
+    // base gives only for a text replaced on it. A running save keeps the obligation it captured; an editor that sees other
     // custody later is obliged again (observeNoteCustody).
     const releaseObligation = () => {
       if (!options.noOtherCustody) return
@@ -1962,16 +1969,36 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
     }
     const heldHere = getHeldNoteDraft(id)
     if (heldHere) {
+      const known = getHeldNoteRecord(id)
+      // The base this page's own write kept when it found the queued text in this record.
+      const kept = known?.ref.id === record.ref.id ? known.ref.queued : undefined
       // Text a save held while replay held the record (the save ran across it): typed on exactly
       // the record's text, it goes on from the record's base and is stored in that record.
-      if (refusal === 'read-only' && !getHeldNoteRecord(id) && !heldHere.copy && !record.copy && typedOnRecord(heldHere.base)) {
-        heldNoteDrafts.set(id, { held: { ...heldHere, base: recordBase, failed: 'read-only' }, accountEpoch })
+      if (refusal === 'read-only' && !known && !heldHere.copy && !record.copy && typedOnRecord(heldHere.base)) {
+        heldNoteDrafts.set(id, { held: { ...heldHere, base: typedOnRecordBase, failed: 'read-only' }, accountEpoch })
         knowRecord()
         releaseObligation()
         const editor = getMountedNoteEditor(id)
         const from = editor?.base()
-        if (editor && from && typedOnRecord(from)) editor.rebase?.(from, recordBase)
+        if (editor && from && typedOnRecord(from)) editor.rebase?.(from, typedOnRecordBase)
         void storeHeldText(id)
+      } else if (
+        refusal === 'read-only' && kept && kept.base.revision !== null && !heldHere.copy && !record.copy
+        && heldHere.failed !== 'changed' && heldHere.base.digestOnly === undefined && heldHere.base.revision === null
+      ) {
+        // That text's own write went into the record first (writeHeldNoteRecord), before or since the record
+        // was read here: the page moves onto the base that write kept all the same, also when the note was typed
+        // on again meanwhile, and keeps the record it knows, which may be newer than the one read. Never onto a
+        // base with no revision, which nothing proves.
+        const queuedText = heldHere.base
+        const base: SealedEditingBase = { title: '', content: '', revision: kept.base.revision, digestOnly: kept.base.digest, prior: kept.prior }
+        heldNoteDrafts.set(id, { held: { ...heldHere, base, failed: 'read-only' }, accountEpoch })
+        releaseObligation()
+        const editor = getMountedNoteEditor(id)
+        const from = editor?.base()
+        if (editor && from && from.digestOnly === undefined && from.revision === null && sameText(from, queuedText)) editor.rebase?.(from, base)
+        // That write held it as not proved: it is written again, as text refused as read-only is held.
+        if (heldHere.failed === 'unproved') void storeHeldText(id)
       }
       continue
     }
@@ -1984,7 +2011,7 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
       // Typing on any other text never replaces the record.
       if (refusal === 'read-only' && editor && !closingNoteSaves.has(id) && !getHeldNoteRecord(id) && !record.copy) {
         const from = editor.base()
-        if (typedOnRecord(from) && editor.rebase?.(from, recordBase)) {
+        if (typedOnRecord(from) && editor.rebase?.(from, typedOnRecordBase)) {
           knowRecord()
           releaseObligation()
           syncUnloadGuard()
@@ -2001,7 +2028,7 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
       held: {
         draft: record.draft,
         // Only the base's revision and digest were stored: the reopened text always counts as unsaved.
-        base: { title: '', content: '', revision: record.base.revision, digestOnly: record.base.digest },
+        base: recordBase,
         // Failed text saves again when its editor opens; refused text waits for an edit or a copy.
         failed: refusal ?? (record.reason === 'retry-exhausted' ? 'error' : 'unproved'),
         ...(record.copy ? { copy: 'unconfirmed' as const } : {}),
@@ -2076,12 +2103,14 @@ export async function heldNoteRecordReadOnly(id: string, ref: { id: string; rev?
       listenForChangesInOtherTabs()
       const records = await openHeldNoteRecords(ref)
       if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess() || records === 'not-ready') return
-      // Replay holds read-only text as 'retry-exhausted'; a record held for another reason keeps it.
-      const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === ref.id && candidate.reason === 'retry-exhausted')
+      // Replay holds read-only text as 'retry-exhausted'; a record held for another reason keeps it, but for
+      // one this page's own write of text refused as not proved marked 'base-changed' since (below).
+      const record = records.find((candidate) => candidate.itemUid === id && candidate.ref.id === ref.id && candidate.reason !== 'target-missing')
       if (!record) return
       // Read after the record: the held record itself is not custody; a queue that cannot be read counts as other custody.
       const outstanding = await hasOutstandingNoteCustody(id)
       if (!isCurrentAccountEpoch(accountEpoch) || !notesAccess()) return
+      if (record.reason === 'base-changed' && (getHeldNoteRecord(id)?.ref.id !== ref.id || getHeldNoteDraft(id)?.failed !== 'unproved')) return
       adoptReopenedHeldNotes([record], accountEpoch, 'read-only', { noOtherCustody: !outstanding })
     } finally {
       // The replaying tab tells the others, whatever it took itself: each decides by its own page.

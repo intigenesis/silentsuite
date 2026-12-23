@@ -7,7 +7,9 @@ import {
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
   _setEnvelopeKeyForTests,
+  ensureFingerprint,
 } from '@/app/lib/data-cache'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { TEST_FINGERPRINT, resetRealOfflineQueue } from './offline-queue-store-test-utils'
 
 // Fresh page load after the Birthdays calendar was turned off on another device: the saved
@@ -123,6 +125,8 @@ describe('Birthdays calendar on the first paint after a page load', () => {
     sessionStorage.clear()
     await resetRealOfflineQueue()
     await resetDataCache()
+    // The key set next is this account's, as after an earlier start.
+    await ensureFingerprint(TEST_FINGERPRINT, getAccountEpoch())
     _setEnvelopeKeyForTests(await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']))
     _setEncryptedCacheAvailableForTests(true)
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)

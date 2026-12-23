@@ -6,6 +6,7 @@ import {
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
   _setEnvelopeKeyForTests,
+  ensureFingerprint,
 } from '@/app/lib/data-cache'
 import { TEST_FINGERPRINT, resetRealOfflineQueue } from '@/app/stores/__tests__/offline-queue-store-test-utils'
 
@@ -111,6 +112,8 @@ describe('SyncProvider requests Birthdays generation after a successful contact 
   beforeEach(async () => {
     await resetRealOfflineQueue()
     await resetDataCache()
+    // The key set next is this account's, as after an earlier start.
+    await ensureFingerprint(TEST_FINGERPRINT, getAccountEpoch())
     _setEnvelopeKeyForTests(await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']))
     _setEncryptedCacheAvailableForTests(true)
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)

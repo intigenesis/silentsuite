@@ -1,21 +1,42 @@
 {
-  "version": "0.5.27-beta.1",
+  "version": "0.5.27-beta",
   "en": {
     "changes": [
-      "This release fixes a sync error in the Android app."
+      "Where the server and your session support it, the app renews an expired session instead of asking you to sign in again.",
+      "Changes to an existing event made offline are kept and sent when you reconnect.",
+      "The app opens with fewer server requests and catches up your calendars when you return to the tab.",
+      "Exported contacts now import into Apple Contacts."
     ],
-    "experimental": []
+    "experimental": [
+      { "text": "Keep an encrypted offline copy on this device.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Create calendar views for 1 to 31 days, with only the calendars you choose.", "href": "/settings/experimental" },
+      { "text": "In Notes, choose which notebooks the list shows and pick the notebook for a new note.", "href": "/settings/experimental#enable-notes" }
+    ]
   },
   "it": {
     "changes": [
-      "Questa versione corregge un errore di sincronizzazione nell’app Android."
+      "Se il server e la sessione lo supportano, l’app rinnova una sessione scaduta invece di chiederti di accedere di nuovo.",
+      "Le modifiche offline a un evento esistente vengono conservate e inviate quando torni online.",
+      "L’app si apre con meno richieste al server e aggiorna i calendari quando torni alla scheda.",
+      "I contatti esportati ora si importano in Contatti di Apple."
     ],
-    "experimental": []
+    "experimental": [
+      { "text": "Conserva una copia offline cifrata su questo dispositivo.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Crea viste del calendario da 1 a 31 giorni, solo con i calendari che scegli.", "href": "/settings/experimental" },
+      { "text": "In Note, scegli quali blocchi appunti mostra l’elenco e in quale creare una nuova nota.", "href": "/settings/experimental#enable-notes" }
+    ]
   },
   "de": {
     "changes": [
-      "Diese Version behebt einen Synchronisierungsfehler in der Android-App."
+      "Wenn Server und Sitzung es unterstützen, erneuert die App eine abgelaufene Sitzung, statt dich erneut anmelden zu lassen.",
+      "Offline geänderte bestehende Termine bleiben erhalten und werden gesendet, sobald du wieder online bist.",
+      "Die App öffnet mit weniger Serveranfragen und holt deine Kalender nach, wenn du zum Tab zurückkehrst.",
+      "Exportierte Kontakte lassen sich jetzt in Apple Kontakte importieren."
     ],
-    "experimental": []
+    "experimental": [
+      { "text": "Behalte eine verschlüsselte Offline-Kopie auf diesem Gerät.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Erstelle Kalenderansichten für 1 bis 31 Tage, nur mit den Kalendern deiner Wahl.", "href": "/settings/experimental" },
+      { "text": "Wähle in Notizen, welche Notizbücher die Liste zeigt und in welchem eine neue Notiz entsteht.", "href": "/settings/experimental#enable-notes" }
+    ]
   }
 }

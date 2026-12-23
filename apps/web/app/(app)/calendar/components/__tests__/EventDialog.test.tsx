@@ -1564,7 +1564,7 @@ describe('saving a scoped recurring edit', () => {
     renderWithIntl(<EventDialog mode="edit" event={opened} onClose={mocks.onClose} />)
     await chooseScope()
     await waitFor(() => expect(mocks.onClose).toHaveBeenCalledTimes(1))
-    expect(mocks.showErrorToast).toHaveBeenCalledExactlyOnceWith('The edit was saved in the original calendar. The move could not be confirmed.')
+    expect(mocks.showErrorToast).toHaveBeenCalledExactlyOnceWith('The edit was saved in the original calendar. The move could not be confirmed.', { stay: true })
   })
 
   function withRevision(revision: string) {

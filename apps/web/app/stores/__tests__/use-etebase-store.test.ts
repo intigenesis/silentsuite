@@ -265,6 +265,31 @@ describe('useEtebaseStore.initialize restore diagnostics', () => {
     }
   })
 
+  it.each([
+    ['opens', 'the account shown', 'synthetic-user-A', 1],
+    ['does not open', 'nobody yet, while its sign-in waits for Billing', null, 0],
+    ['does not open', 'another account', 'synthetic-user-B', 0],
+  ])('%s a session in this tab that belongs to %s', async (_opens, _whose, owner, restores) => {
+    const { useAuthStore } = await import('../use-auth-store')
+    const { removeTabSession, setSessionScope, writeTabSession } = await import('@/app/lib/session-scope')
+    const { secureGet } = await import('@/app/lib/secure-storage')
+    vi.mocked(secureGet).mockResolvedValueOnce('synthetic-session')
+    coreMock.restoreSession.mockRejectedValueOnce(new Error('synthetic: far enough'))
+    useAuthStore.setState({ user: { id: 'synthetic-user-A', email: 'a@synthetic.invalid', planId: 'pro', isAdmin: false } as never })
+    setSessionScope('tab')
+    writeTabSession('synthetic-session', owner, null, localStorage.getItem(LOGOUT_GENERATION_KEY))
+    try {
+      await useEtebaseStore.getState().initialize()
+      expect(coreMock.restoreSession).toHaveBeenCalledTimes(restores)
+      if (!restores) expect(useEtebaseStore.getState()).toMatchObject({ account: null, restoreBlocked: true })
+    } finally {
+      removeTabSession()
+      setSessionScope(null)
+      useAuthStore.setState({ user: null })
+      vi.mocked(secureGet).mockReset().mockResolvedValue(null)
+    }
+  })
+
   it('discards an SDK restore result from before another tab signed out', async () => {
     const { secureGet } = await import('@/app/lib/secure-storage')
     releaseLogoutGeneration()
@@ -1049,7 +1074,7 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
     await useEtebaseStore.getState().initialize()
 
     expect(dataCacheMock.ensureFingerprint).toHaveBeenCalledWith('fingerprint', expect.any(Number))
-    expect(dataCacheMock.ensureEncryptedEnvelope).toHaveBeenCalledWith(expect.any(Number))
+    expect(dataCacheMock.ensureEncryptedEnvelope).toHaveBeenCalledWith(expect.any(Number), 'fingerprint')
     expect(dataCacheMock.ensureFingerprint.mock.invocationCallOrder[0]).toBeLessThan(dataCacheMock.ensureEncryptedEnvelope.mock.invocationCallOrder[0]!)
   })
 

@@ -13,6 +13,7 @@ import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { OkWorker } from './probe-test-workers'
 import { requestLinkedItem } from '@/app/hooks/use-linked-item-selection'
 import { chooseNoteAction } from './note-actions'
+import { setSessionScope } from '@/app/lib/session-scope'
 
 // Keyboard, focus and announcement behavior of the Notes page. The store mocks match
 // page.test.tsx; the editor stand-in also carries the description the page gives it.
@@ -464,6 +465,60 @@ describe('Notes announcements', () => {
     await act(async () => { finishSave(true) })
     expect(state.textContent).toBe('Saved on this device. Waiting for a connection.')
     expect(announcement().textContent).toBe('')
+  })
+
+  describe('where a queued edit is kept', () => {
+    afterEach(() => act(() => setSessionScope(null)))
+
+    async function queueAnEdit() {
+      vi.useFakeTimers()
+      storeMock.noteState.updateNote.mockImplementation(async (_id: string, _patch: unknown, capture?: { onQueued?: () => void }) => {
+        capture?.onQueued?.()
+        return true
+      })
+      loaded([note('n1', { title: 'Original', content: 'server body' })])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(row(/Original/), { detail: 1 })
+      fireEvent.change(await noteBody(), { target: { value: 'draft' } })
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      return screen.getByTestId('note-save-state')
+    }
+
+    it.each([
+      [false, 'Not synced yet. Keep this tab open until you are back online.'],
+      [true, 'Not synced yet. Keep this tab open until this syncs.'],
+    ] as const)('asks to keep the tab open when the device is not remembered (online %s)', async (online, text) => {
+      storeMock.syncState.isOnline = online
+      setSessionScope('tab')
+      const state = await queueAnEdit()
+      expect(state.textContent).toBe(text)
+    })
+
+    it.each(['device', null] as const)('keeps the usual words when the scope is %s', async (scope) => {
+      storeMock.syncState.isOnline = false
+      setSessionScope(scope)
+      const state = await queueAnEdit()
+      expect(state.textContent).toBe('Saved on this device. Waiting for a connection.')
+    })
+
+    it.each([
+      ['tab', 'Keep the tab open until then: they can be lost if you close it.'],
+      ['device', 'Edits to an open note are saved encrypted on this device'],
+    ] as const)('words the offline notice for where the edits are (scope %s)', async (scope, words) => {
+      storeMock.syncState.isOnline = false
+      setSessionScope(scope)
+      loaded([note('n1', { title: 'Original' })])
+      renderWithIntl(<NotesPage />)
+      expect(screen.getByTestId('offline-live-region')).toHaveTextContent(words)
+    })
+
+    it('follows the scope while the note is open', async () => {
+      storeMock.syncState.isOnline = false
+      setSessionScope('device')
+      const state = await queueAnEdit()
+      act(() => setSessionScope('tab'))
+      expect(state.textContent).toBe('Not synced yet. Keep this tab open until you are back online.')
+    })
   })
 
   it('announces a move that did not happen', async () => {

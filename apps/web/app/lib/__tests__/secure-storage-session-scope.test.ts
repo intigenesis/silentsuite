@@ -215,7 +215,8 @@ describe('Etebase session storage scope', () => {
 })
 
 describe('decrypted names follow the session scope', () => {
-  const NAME = NAME_STORE_KEYS[3]
+  // The one name store whose saved copy names no account; saved-list-choices.test.ts covers the others.
+  const NAME = NAME_STORE_KEYS[5]
 
   beforeEach(() => {
     localStorage.clear()

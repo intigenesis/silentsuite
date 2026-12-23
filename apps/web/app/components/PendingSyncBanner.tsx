@@ -28,6 +28,7 @@ import { discardChangedKeptChanges, discardUnreadableKeptChanges, useKeptChanges
 import { logger } from '@/app/lib/logger'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { isDisplayOnlyNotebook } from '@/app/lib/display-only-notebooks'
+import { useTabOnlySession } from '@/app/lib/tab-only-changes'
 
 type HeldReason = NonNullable<QueueEntry['held']>
 
@@ -71,6 +72,7 @@ export function PendingSyncBanner() {
   const pendingCount = useSyncStore((s) => s.pendingQueueCount)
   const failedCount = useSyncStore((s) => s.failedQueueCount)
   const isOnline = useSyncStore((s) => s.isOnline)
+  const tabOnly = useTabOnlySession()
   const replayOfflineQueue = useSyncStore((s) => s.replayOfflineQueue)
   const simulateSyncCycle = useSyncStore((s) => s.simulateSyncCycle)
   const account = useEtebaseStore((s) => s.account)
@@ -300,7 +302,7 @@ export function PendingSyncBanner() {
       {/* The rows share one scroller capped at a third of the visible height (dvh where the browser has it, so a
           toolbar that hides does not leave the cap too large), so the page below always keeps room. */}
       {/* Main pending/failed banner */}
-      {(pendingCount > 0 || failedCount > 0) && (
+      {(pendingCount > 0 || failedCount > 0 || (tabOnly && notices.length > 0)) && (
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
         <div className={MESSAGE_ITEM}>
           <CloudOff className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -317,6 +319,13 @@ export function PendingSyncBanner() {
                 {t('failedChanges', { count: failedCount })}
               </span>
             )}
+            {tabOnly && (pendingCount > 0 || failedCount > 0 ? (
+              <>
+                {/* Spaces, not margins: the line has to be able to wrap here at 200% text. */}
+                {' '}&middot;{' '}
+                <span>{t('keptInTabOnly')}</span>
+              </>
+            ) : <span>{t('heldKeptInTabOnly')}</span>)}
           </span>
         </div>
 

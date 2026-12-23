@@ -583,7 +583,7 @@ describe('#744 destructive note and contact paths delete only what this context 
     expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
     expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual([item.uid])
     expect(await getAll(queueGuard())).toEqual([])
-    expect(toastMock.showErrorToast.mock.calls).toEqual([['Move not confirmed: the note may be in both notebooks. Check after the next sync.']])
+    expect(toastMock.showErrorToast.mock.calls).toEqual([['Move not confirmed: the note may be in both notebooks. Check after the next sync.', { stay: true }]])
   })
 
   it('#744 takes back a moved copy later when the source changed and the rollback cannot reach the server', async () => {

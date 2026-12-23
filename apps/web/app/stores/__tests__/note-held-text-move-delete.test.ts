@@ -505,21 +505,21 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
       }
 
       /** More typing in this tab's open editor, which never took that record in; it holds the text as the editor does (page.tsx). */
-      async function typedInThisTab(item: any, collection: any) {
+      async function typedInThisTab(item: any, collection: any, content = LATER_BODY) {
         // As the editor words a refusal: one with no reason could not be proved (page.tsx).
         let refusal: HeldNoteDraft['failed'] | undefined
-        const saved = await useNoteStore.getState().updateNote(item.uid, { title: DRAFT_TITLE, content: LATER_BODY }, {
+        const saved = await useNoteStore.getState().updateNote(item.uid, { title: DRAFT_TITLE, content }, {
           base: typedBase,
           onRefused: (reason) => { refusal = reason ?? 'unproved' },
         })
         expect(saved).toBe(false)
         expect(refusal).toBeDefined()
-        holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content: LATER_BODY }, base: typedBase, failed: refusal!, notebookId: collection.uid })
+        holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content }, base: typedBase, failed: refusal!, notebookId: collection.uid })
         await settleNoteTextForCount()
       }
 
       it('stores text typed in the same editor in the note\'s record, which reopens it after a reload', async () => {
-        const { collection, item, record } = await convertedElsewhere()
+        const { collection, item, record, converted } = await convertedElsewhere()
 
         await typedInThisTab(item, collection)
 
@@ -528,9 +528,46 @@ describe('held note text stays reachable after Move, Delete and Retry', () => {
         expect(await queueSummary()).toEqual([`sealed-update:${item.uid}:${collection.uid}:held base-changed`])
         expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
         expect(noteIdsWithTextOnlyInPage().has(item.uid)).toBe(false)
+        // It keeps the converted edit's base: the version that edit was typed on.
+        expect((await recordPayload(item.uid)).base).toEqual(converted.base)
         await reload(collection, item)
         expect(await reopenableTexts()).toEqual([LATER_BODY])
         expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(LATER_BODY)
+      })
+
+      it('keeps the converted edit\'s base in the record when the same editor is typed on again', async () => {
+        const { collection, item, record, converted } = await convertedElsewhere()
+        await typedInThisTab(item, collection)
+
+        await typedInThisTab(item, collection, `${LATER_BODY} again`)
+
+        expect((await getAll(queueGuard())).map((entry) => entry.id)).toEqual([record.id])
+        const now = await recordPayload(item.uid)
+        expect(now.body.content).toBe(`${LATER_BODY} again`)
+        expect(now.base).toEqual(converted.base)
+      })
+
+      it('stores text typed after a Retry of that record in it too, never taking it for another tab\'s', async () => {
+        const { collection, item, record, converted } = await convertedElsewhere()
+        await typedInThisTab(item, collection)
+        const [stored] = await getAll(queueGuard())
+        await retryHeld(item.uid)
+        // Precondition: Retry and the replay that held it again moved the record on; its text is the same.
+        const [heldAgain] = await getAll(queueGuard())
+        expect([heldAgain!.id, heldAgain!.held]).toEqual([record.id, 'base-changed'])
+        expect(heldAgain!.rev!).toBeGreaterThan(stored!.rev!)
+        expect((await recordPayload(item.uid)).body.content).toBe(LATER_BODY)
+
+        await typedInThisTab(item, collection, `${LATER_BODY} again`)
+
+        expect((await getAll(queueGuard())).map((entry) => entry.id)).toEqual([record.id])
+        expect((await recordPayload(item.uid)).body.content).toBe(`${LATER_BODY} again`)
+        expect(noteIdsWithTextOnlyInPage().has(item.uid)).toBe(false)
+        // The write after that one keeps the converted edit's base too.
+        await typedInThisTab(item, collection, `${LATER_BODY} once more`)
+        const now = await recordPayload(item.uid)
+        expect(now.body.content).toBe(`${LATER_BODY} once more`)
+        expect(now.base).toEqual(converted.base)
       })
 
       it('never replaces a record that holds another tab\'s text: the text stays only in this page', async () => {

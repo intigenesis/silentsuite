@@ -39,4 +39,38 @@ describe('toast store', () => {
     // "one" moved to the newest place, so "two" was raised longest ago.
     expect(shown()).toEqual(['error: three', 'error: one', 'error: four'])
   })
+
+  it('does not let later toasts push off one that stays until closed', () => {
+    showWarningToast('keep', { stay: true })
+    for (const message of ['one', 'two', 'three']) showErrorToast(message)
+
+    expect(shown()).toEqual(['warning: keep', 'error: two', 'error: three'])
+  })
+
+  it('drops the toast that does not stay, wherever it is in the stack', () => {
+    showWarningToast('keep one', { stay: true })
+    showErrorToast('passing')
+    showErrorToast('keep two', { stay: true })
+    showErrorToast('new')
+
+    expect(shown()).toEqual(['warning: keep one', 'error: keep two', 'error: new'])
+  })
+
+  it('replaces the oldest when all three stay until closed', () => {
+    for (const message of ['one', 'two', 'three']) showErrorToast(message, { stay: true })
+    showWarningToast('new')
+
+    expect(shown()).toEqual(['error: two', 'error: three', 'warning: new'])
+  })
+
+  it('shows a repeated warning once, and it still stays until closed', () => {
+    showWarningToast('keep', { stay: true })
+    const first = useToastStore.getState().toasts[0]!
+    showWarningToast('keep', { stay: true })
+    const again = useToastStore.getState().toasts
+
+    expect(again).toHaveLength(1)
+    expect(again[0]!.id).not.toBe(first.id)
+    expect(again[0]!.stay).toBe(true)
+  })
 })

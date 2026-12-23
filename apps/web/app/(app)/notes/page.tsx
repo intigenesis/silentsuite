@@ -56,6 +56,7 @@ import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { useTabOnlySession } from '@/app/lib/tab-only-changes'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
@@ -562,6 +563,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // A move recreates the note in the other notebook, which needs a connection. The reason is
   // offered only where the picker would otherwise work; read-only, one-notebook and moving pickers keep their own state.
   const isOnline = useSyncStore((s) => s.isOnline)
+  const tabOnly = useTabOnlySession()
   const moveNeedsConnection = !isOnline && canWrite && notebooks.length >= 2 && !moving && !moveRunning && copy !== 'running'
   // Latest typed values, and the last values the store accepted. While they
   // differ the draft is unsaved and a refresh of this note must not clobber it.
@@ -1135,7 +1137,9 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   }
 
   // Where a queued save's text is and why it waits; a label for it never says a bare Saved.
-  const queuedLabel = isOnline ? t('saveStateQueuedOnline') : t('saveStateQueuedOffline')
+  const queuedLabel = tabOnly
+    ? t(isOnline ? 'saveStateQueuedOnlineTab' : 'saveStateQueuedOfflineTab')
+    : t(isOnline ? 'saveStateQueuedOnline' : 'saveStateQueuedOffline')
 
   const saveAnnouncement = !announcing
     ? ''
@@ -1555,6 +1559,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const deleteNote = useNoteStore((s) => s.deleteNote)
   const canWriteNote = useNoteStore((s) => s.canWriteNote)
   const isOnline = useSyncStore((s) => s.isOnline)
+  const tabOnly = useTabOnlySession()
   const webKitStorageCap = useWebKitStorageCap()
   const notebooks = useNotebookStore((s) => s.lists)
   const activeListId = useNotebookStore((s) => s.activeListId)
@@ -2147,7 +2152,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
           >
             <WifiOff className="h-3.5 w-3.5 shrink-0" />
-            <span><span id={offlineNoticeId}>{t('offlineMessage')}</span>
+            <span><span id={offlineNoticeId}>{t(tabOnly ? 'offlineMessageTab' : 'offlineMessage')}</span>
               {webKitStorageCap && ` ${t('storageWarningOffline')}`}
             </span>
           </div>
@@ -2244,7 +2249,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                   placeholder={t('searchPlaceholder')}
                   aria-label={t('searchLabel')}
                   spellCheck={false}
+                  // Not in React's attribute types yet.
+                  {...{ writingsuggestions: 'false' }}
                   autoComplete="off"
+                  data-gramm="false"
                   className={`w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-2 pl-9 pr-3 text-sm ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]`}
                 />
               </div>}

@@ -21,7 +21,7 @@
  * older builds left there, are removed when `ensureFingerprint` runs.
  */
 import { logger } from '@/app/lib/logger'
-import { AccountBoundaryChangedError, assertCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { AccountBoundaryChangedError, assertCurrentAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { updateWebSyncRows, type Observed, type WebSyncRow } from './web-sync-context'
 import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
 import { updateActivityRecord, type ActivityCode, type ActivityLog } from './activity-log'
@@ -96,6 +96,13 @@ let envelopeOwner: string | null = null
  * that epoch (restoreEnvelopeKey).
  */
 let cacheOwner: { accountFingerprint: string; accountEpoch: number } | null = null
+/** How many connections the browser closed in this page. */
+let closedConnections = 0
+/**
+ * `closedConnections` as it was before the in-memory envelope key was last read from the database or
+ * stored in it. Once they differ, the database may be a new one that does not hold that key.
+ */
+let envelopeCheckedAt = 0
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -111,9 +118,16 @@ function hasEncryptedCacheEnvelope(): boolean {
   return hasWebCrypto() && envelopeReady && envelopeKey !== null
 }
 
+/** Whether the database still is the one the in-memory envelope key was read from or stored in. */
+function envelopeChecked(): boolean {
+  return envelopeCheckedAt === closedConnections
+}
+
 function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+  // As in offline-queue.ts: a connection that did not open, or that the browser closed (site data
+  // cleared, or its database process ended), is not kept, so the next call opens a new one.
+  const opening: Promise<IDBDatabase> = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is not available'))
       return
@@ -144,13 +158,22 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_CRYPTO)
       }
     }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => {
-      dbPromise = null
-      reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      db.onclose = () => {
+        if (dbPromise !== opening) return
+        dbPromise = null
+        // The database may have been emptied too: its key is looked up again before the next write
+        // (envelopeChecked).
+        closedConnections += 1
+      }
+      resolve(db)
     }
+    request.onerror = () => reject(request.error)
   })
-  return dbPromise
+  dbPromise = opening
+  opening.catch(() => { if (dbPromise === opening) dbPromise = null })
+  return opening
 }
 
 function withStore<T>(
@@ -294,6 +317,8 @@ async function putStoredEnvelopeKey(key: CryptoKey, accountEpoch?: number, owner
  * Returns false instead of throwing so cache enablement always fails closed.
  * With `owner`, only that account's key is ready: another account's is neither used nor adopted, and
  * none is stored in another account's cache (AccountBoundaryChangedError).
+ * After the browser closed the database, the stored key is looked up again, and a new one is made
+ * when it is gone: nothing is written under a key that a reload would not find.
  */
 export async function ensureEncryptedEnvelope(accountEpoch?: number, owner?: string): Promise<boolean> {
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
@@ -304,8 +329,10 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number, owner?: str
     return false
   }
 
-  if (envelopeKey && envelopeReady && (!owner || envelopeOwner === owner)) return true
+  const inMemory = envelopeKey !== null && envelopeReady && (!owner || envelopeOwner === owner)
+  if (inMemory && envelopeChecked()) return true
 
+  const checkedAt = closedConnections
   try {
     const stored = await readStoredEnvelope()
     if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
@@ -313,6 +340,7 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number, owner?: str
       envelopeKey = stored.key
       envelopeReady = true
       envelopeOwner = accountEpoch === undefined ? null : stored.owner
+      envelopeCheckedAt = checkedAt
       return true
     }
 
@@ -327,10 +355,13 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number, owner?: str
     envelopeKey = adopted.key
     envelopeReady = true
     envelopeOwner = adopted.owner
+    envelopeCheckedAt = checkedAt
     return true
   } catch (err) {
     if (err instanceof AccountBoundaryChangedError) throw err
     logger.warn('[data-cache] encrypted envelope unavailable', err)
+    // After a close the key in memory still opens what this page stored; the next call looks again.
+    if (inMemory) return false
     envelopeKey = null
     envelopeReady = false
     envelopeOwner = null
@@ -346,6 +377,7 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number, owner?: str
 export async function openStoredEnvelope(accountFingerprint: string, accountEpoch: number): Promise<boolean> {
   assertCurrentAccountEpoch(accountEpoch)
   if (!hasWebCrypto()) return false
+  const checkedAt = closedConnections
   try {
     const meta = await readMeta()
     const key = meta?.accountFingerprint === accountFingerprint ? await getStoredEnvelopeKey() : null
@@ -353,6 +385,7 @@ export async function openStoredEnvelope(accountFingerprint: string, accountEpoc
     if (!key) return false
     envelopeKey = key
     envelopeReady = true
+    envelopeCheckedAt = checkedAt
     return true
   } catch (err) {
     if (err instanceof AccountBoundaryChangedError) throw err
@@ -621,10 +654,16 @@ export async function getItemsByType(type: CollectionTypeKey): Promise<CachedIte
   }
 }
 
-async function commitItemPut(item: StoredItem, accountEpoch: number | undefined, rethrow = false, owner?: string): Promise<void> {
+/** `keyCheckedAt` is `envelopeCheckedAt` as it was when the item was sealed. */
+async function commitItemPut(item: StoredItem, keyCheckedAt: number, accountEpoch: number | undefined, rethrow = false, owner?: string): Promise<void> {
+  // The database was closed since the item's key was read from it, so it may not hold that key.
+  const assertSameDatabase = () => {
+    if (keyCheckedAt !== closedConnections) throw new Error('The local cache was closed while an item was being stored')
+  }
   try {
     if (accountEpoch === undefined) {
       const db = await openDB()
+      assertSameDatabase()
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_ITEMS, 'readwrite')
         tx.objectStore(STORE_ITEMS).put(item)
@@ -639,6 +678,7 @@ async function commitItemPut(item: StoredItem, accountEpoch: number | undefined,
     if (!expectedFingerprint) throw new AccountBoundaryChangedError()
     const db = await openDB()
     assertCurrentAccountEpoch(accountEpoch)
+    assertSameDatabase()
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction([STORE_ITEMS, STORE_META], 'readwrite')
       const itemStore = tx.objectStore(STORE_ITEMS)
@@ -735,11 +775,20 @@ export async function putKeptItems(items: readonly CachedItem[], accountEpoch: n
   const meta = await withStore<CacheMeta | undefined>(STORE_META, 'readonly', (store) => store.get(META_KEY))
   assertCurrentAccountEpoch(accountEpoch)
   if (meta?.accountFingerprint !== accountFingerprint) throw new Error('The local cache belongs to another account')
-  if (!await ensureEncryptedEnvelope(accountEpoch)) throw new Error('Encrypted cache envelope is unavailable')
-  for (const item of items) {
-    const stored = await toStoredItem(item)
-    assertCurrentAccountEpoch(accountEpoch)
-    await commitItemPut(stored, accountEpoch, true)
+  try {
+    if (!await ensureEncryptedEnvelope(accountEpoch, accountFingerprint)) throw new Error('Encrypted cache envelope is unavailable')
+    for (const item of items) {
+      const keyCheckedAt = envelopeCheckedAt
+      const stored = await toStoredItem(item)
+      assertCurrentAccountEpoch(accountEpoch)
+      await commitItemPut(stored, keyCheckedAt, accountEpoch, true, accountFingerprint)
+    }
+  } catch (err) {
+    // Another tab signed in to another account since the check above. This tab's account goes on.
+    if (err instanceof AccountBoundaryChangedError && isCurrentAccountEpoch(accountEpoch)) {
+      throw new Error('The local cache belongs to another account')
+    }
+    throw err
   }
 }
 
@@ -751,9 +800,12 @@ export async function putItem(item: CachedItem, accountEpoch?: number, owner?: s
   if (!hasEncryptedCacheEnvelope()) return
   if (owner && envelopeOwner && envelopeOwner !== owner) throw new AccountBoundaryChangedError()
   try {
+    // After a close, only the key of the account the one in memory belongs to is taken from the database.
+    if (!envelopeChecked() && !await ensureEncryptedEnvelope(accountEpoch, owner ?? envelopeOwner ?? undefined)) return
+    const keyCheckedAt = envelopeCheckedAt
     const stored = await toStoredItem(item)
     if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
-    await commitItemPut(stored, accountEpoch, false, owner)
+    await commitItemPut(stored, keyCheckedAt, accountEpoch, false, owner)
   } catch (err) {
     if (err instanceof AccountBoundaryChangedError) throw err
     logger.warn('[data-cache] putItem failed', err)
@@ -901,7 +953,7 @@ export async function clearAll(current?: () => boolean): Promise<void> {
  * the cache survived the check (callers can use it), false if it was wiped.
  *
  * With `takeOver: false`, another account's cache, key and pins stay and this throws
- * AccountBoundaryChangedError: a note writer in a tab left open must not replace the account that
+ * AccountBoundaryChangedError: an edit saved in a tab left open must not replace the account that
  * signed in since in another tab, whose unsynced edits only that key opens. A cache that names no
  * account is still seeded, and any pins left there are kept for the next sign-in to check.
  */
@@ -1056,11 +1108,15 @@ async function updateStoredPins(accountFingerprint: string, admit: PinAdmit): Pr
   })
 }
 
-/** An offline snapshot cannot establish trust or fall back to page-only pins. */
+/**
+ * An offline snapshot cannot establish trust or fall back to page-only pins. Each key has to match its
+ * collection's stored pin, and this page's where it has one; two collections with one key are not looked for.
+ */
 export async function requireStoredPins(accountFingerprint: string, expected: ReadonlyMap<string, string>) {
   await updateStoredPins(accountFingerprint, pins => {
+    const own = pagePins.get(accountFingerprint)
     for (const [uid, fingerprint] of expected) {
-      if (pins.get(uid) !== fingerprint) throw new Error('Missing or changed collection pin')
+      if (pins.get(uid) !== fingerprint || (own?.get(uid) ?? fingerprint) !== fingerprint) throw new Error('Missing or changed collection pin')
     }
     return new Map()
   })
@@ -1068,11 +1124,15 @@ export async function requireStoredPins(accountFingerprint: string, expected: Re
 
 /** This page's copy of every pin it has seen, per account. Pins are only ever added. */
 let pagePins = new Map<string, Map<string, string>>()
-let pagePinsOnly = false
+let pagePinsWarned = false
 
 function remember(accountFingerprint: string, pins: ReadonlyMap<string, string>): Map<string, string> {
   const own = pagePins.get(accountFingerprint) ?? new Map<string, string>()
-  for (const [collectionUid, fingerprint] of pins) if (!own.has(collectionUid)) own.set(collectionUid, fingerprint)
+  const held = new Set(own.values())
+  for (const [collectionUid, fingerprint] of pins) {
+    // A stored pin whose key this page saw on another collection first: no key matches it in this page.
+    if (!own.has(collectionUid)) own.set(collectionUid, held.has(fingerprint) ? '' : fingerprint)
+  }
   pagePins.set(accountFingerprint, own)
   return own
 }
@@ -1082,38 +1142,41 @@ function remember(accountFingerprint: string, pins: ReadonlyMap<string, string>)
  *
  * Pins persist in IndexedDB when it works. If IndexedDB cannot be used (no
  * IndexedDB, a failed open or transaction, or a cache the fingerprint check
- * did not claim for this account), pins are kept in memory for the rest of the
- * page instead, so collections still load as they did before pins existed.
- * That still refuses two collections sharing a key and a key changing within
- * this page; only the memory of keys seen on earlier visits is lost. A refusal
- * from `admit` itself always propagates and never switches to memory.
+ * did not claim for this account), only the pins in this page's memory are
+ * checked and added to, so collections still load as they did before pins
+ * existed. That still refuses two collections sharing a key and a key changing
+ * within this page; keys seen on earlier visits count again with the next
+ * update that can read them. A refusal from `admit` itself always propagates
+ * and never switches to memory.
+ *
+ * The browser can close the database while the page is open, and empty it, so
+ * a key has to match this page's pins as well as the stored ones.
  */
 export const collectionKeyPinStore: CollectionKeyPinStore = {
   async update(accountFingerprint, admit) {
-    let refused = false
-    if (!pagePinsOnly) {
-      try {
-        await updateStoredPins(accountFingerprint, (pins) => {
-          let added: ReadonlyMap<string, string>
-          try {
-            added = admit(pins)
-          } catch (error) {
-            refused = true
-            throw error
-          }
-          // Mirrored before commit: a later failure falls back to a superset of what was stored.
-          remember(accountFingerprint, pins)
-          remember(accountFingerprint, added)
-          return added
-        })
-        return
-      } catch (error) {
-        if (refused) throw error
-        pagePinsOnly = true
-        logger.warn('[data-cache] Collection key pins cannot be stored on this device; keeping them for this page only')
-      }
-    }
     const own = remember(accountFingerprint, new Map())
+    let refused = false
+    try {
+      await updateStoredPins(accountFingerprint, (pins) => {
+        let added: ReadonlyMap<string, string>
+        try {
+          admit(new Map(own))
+          added = admit(pins)
+        } catch (error) {
+          refused = true
+          throw error
+        }
+        // Mirrored before commit: a later failure falls back to a superset of what was stored.
+        remember(accountFingerprint, pins)
+        remember(accountFingerprint, added)
+        return added
+      })
+      return
+    } catch (error) {
+      if (refused) throw error
+      if (!pagePinsWarned) logger.warn('[data-cache] Collection key pins cannot be stored on this device; keeping them for this page only')
+      pagePinsWarned = true
+    }
     remember(accountFingerprint, admit(new Map(own)))
   },
 }
@@ -1136,8 +1199,10 @@ export async function _resetForTests(): Promise<void> {
   envelopeReady = false
   envelopeOwner = null
   cacheOwner = null
+  closedConnections = 0
+  envelopeCheckedAt = 0
   pagePins = new Map()
-  pagePinsOnly = false
+  pagePinsWarned = false
 }
 
 /** Test-only hook that simulates encrypted cache availability. */
@@ -1150,4 +1215,5 @@ export function _setEnvelopeKeyForTests(key: CryptoKey | null): void {
   envelopeKey = key
   envelopeReady = key !== null
   envelopeOwner = key ? cacheOwner?.accountFingerprint ?? null : null
+  envelopeCheckedAt = closedConnections
 }

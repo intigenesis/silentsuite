@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { insertNewlineContinueMarkup, markdownLanguage } from '@codemirror/lang-markdown'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { redoDepth, undoDepth } from '@codemirror/commands'
-import { gotoLine } from '@codemirror/search'
+import { closeSearchPanel, gotoLine, openSearchPanel } from '@codemirror/search'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MarkdownEditor } from '../MarkdownEditor'
 
@@ -197,10 +197,13 @@ describe('MarkdownEditor', () => {
     expect(onChange).toHaveBeenCalledTimes(editsBefore)
   })
 
-  it('ignores a browser undo after an adoption, as sent from the Edit menu or another field', () => {
+  it('ignores a browser undo after an adoption, as sent from the Edit menu', () => {
     const onChange = vi.fn()
     const { container, rerender } = render(<MarkdownEditor value="local" onChange={onChange} ariaLabel="Note body" />)
     const view = viewOf(container)
+    // With the focus elsewhere the editor drops the event before the history sees it.
+    act(() => view.focus())
+    expect(document.activeElement).toBe(view.contentDOM)
     select(view, 5)
     type(view, ' text')
     expect(undoDepth(view.state)).toBeGreaterThan(0)
@@ -520,6 +523,25 @@ describe('MarkdownEditor', () => {
     expect(screen.getByRole('textbox', { name: 'Note body' })).toHaveAttribute('aria-readonly', 'false')
   })
 
+  it('asks Grammarly to stay out of the note text, also after read-only and back', () => {
+    const { container, rerender } = render(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" />)
+    const view = viewOf(container)
+    const expectAttributes = () => {
+      for (const name of ['data-gramm', 'data-gramm_editor', 'data-enable-grammarly']) {
+        expect(view.contentDOM).toHaveAttribute(name, 'false')
+      }
+    }
+    expectAttributes()
+
+    rerender(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" readOnly />)
+    expect(view.contentDOM).toHaveAttribute('contenteditable', 'false')
+    expectAttributes()
+
+    rerender(<MarkdownEditor value="text" onChange={() => {}} ariaLabel="Note body" readOnly={false} />)
+    expect(view.contentDOM).toHaveAttribute('contenteditable', 'true')
+    expectAttributes()
+  })
+
   it('continues a Markdown list when Enter is pressed at the end of an item', () => {
     const onChange = vi.fn()
     const { container } = render(<MarkdownEditor value="- item" onChange={onChange} ariaLabel="Note body" />)
@@ -658,6 +680,25 @@ describe('MarkdownEditor', () => {
     if (!field) throw new Error('find field missing')
     expect(winningFontSize(field, true)).toBe('1rem')
     expect(winningFontSize(field, false)).toBe('70%')
+  })
+
+  it('asks Grammarly and browser writing suggestions to stay out of Find and Replace, each time they open', () => {
+    const { container } = render(<MarkdownEditor value="a" onChange={() => {}} ariaLabel="Note body" />)
+    const view = viewOf(container)
+    for (let opening = 0; opening < 2; opening += 1) {
+      pressCtrl(view, 'f')
+      const fields = container.querySelectorAll('.cm-search input.cm-textfield')
+      expect(fields).toHaveLength(2)
+      for (const field of fields) {
+        expect(field).toHaveAttribute('spellcheck', 'false')
+        expect(field).toHaveAttribute('writingsuggestions', 'false')
+        expect(field).toHaveAttribute('data-gramm', 'false')
+      }
+      act(() => {
+        closeSearchPanel(view)
+      })
+      expect(container.querySelector('.cm-search')).toBeNull()
+    }
   })
 
   it('sets the go-to-line field to 16px on a phone too, and leaves the base 70% on a desktop', () => {
@@ -1700,5 +1741,116 @@ describe('MarkdownEditor: focusRequest', () => {
   it('takes focus on a read-only editor too, so a request is never lost to a state change', () => {
     const { container } = render(<MarkdownEditor {...props} readOnly focusRequest={1} />)
     expect(viewOf(container).hasFocus).toBe(true)
+  })
+})
+
+// Chromium and WebKit keep one undo history for the whole page. When its newest step is an edit of the text,
+// Ctrl+Z pressed in another field reaches the editor as a beforeinput event, and the history would undo the text.
+describe('MarkdownEditor: browser undo and redo while the text does not have the focus', () => {
+  function browserSends(view: EditorView, inputType: 'historyUndo' | 'historyRedo'): InputEvent {
+    const event = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
+    act(() => {
+      view.contentDOM.dispatchEvent(event)
+    })
+    return event
+  }
+
+  function focus(element: HTMLElement) {
+    act(() => element.focus())
+    expect(document.activeElement).toBe(element)
+  }
+
+  /** A note's editor with text typed into it, beside another field such as the title. */
+  function typedInto(onChange = vi.fn()) {
+    const editor = (value: string) => (
+      <>
+        <input aria-label="Title" />
+        <MarkdownEditor value={value} onChange={onChange} ariaLabel="Note body" />
+      </>
+    )
+    const { container, rerender } = render(editor('first'))
+    const view = viewOf(container)
+    focus(view.contentDOM)
+    select(view, 5)
+    type(view, ' second')
+    expect(onChange).toHaveBeenLastCalledWith('first second')
+    const title = screen.getByRole('textbox', { name: 'Title' })
+    return { view, title, onChange, adopt: (value: string) => rerender(editor(value)) }
+  }
+
+  it('leaves the text alone on an undo while the title has the focus, and takes the event', () => {
+    const { view, title, onChange } = typedInto()
+    focus(title)
+
+    const event = browserSends(view, 'historyUndo')
+
+    expect(view.state.doc.toString()).toBe('first second')
+    // Left alone, the browser would undo in the editor's page text itself.
+    expect(event.defaultPrevented).toBe(true)
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the text alone on a redo while the title has the focus, and takes the event', () => {
+    const { view, title, onChange } = typedInto()
+    browserSends(view, 'historyUndo')
+    expect(view.state.doc.toString()).toBe('first')
+    focus(title)
+
+    const event = browserSends(view, 'historyRedo')
+
+    expect(view.state.doc.toString()).toBe('first')
+    expect(event.defaultPrevented).toBe(true)
+    expect(onChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the text alone while no field has the focus', () => {
+    const { view, onChange } = typedInto()
+    act(() => view.contentDOM.blur())
+    expect(document.activeElement).toBe(document.body)
+
+    browserSends(view, 'historyUndo')
+
+    expect(view.state.doc.toString()).toBe('first second')
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the text alone while its own find field has the focus', () => {
+    const { view, onChange } = typedInto()
+    act(() => {
+      openSearchPanel(view)
+    })
+    focus(view.dom.querySelector('input[name="search"]') as HTMLInputElement)
+
+    browserSends(view, 'historyUndo')
+
+    expect(view.state.doc.toString()).toBe('first second')
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('undoes and redoes again once the focus is back in the text', () => {
+    const { view, title } = typedInto()
+    focus(title)
+    browserSends(view, 'historyUndo')
+    expect(view.state.doc.toString()).toBe('first second')
+    focus(view.contentDOM)
+
+    browserSends(view, 'historyUndo')
+    expect(view.state.doc.toString()).toBe('first')
+    browserSends(view, 'historyRedo')
+    expect(view.state.doc.toString()).toBe('first second')
+  })
+
+  // A value from outside takes the history out of the editor and puts a new one in.
+  it('still leaves the text alone after a new value has replaced the history', () => {
+    const { view, title, adopt } = typedInto()
+    adopt('from another device')
+    select(view, 19)
+    type(view, ' and mine')
+    expect(undoDepth(view.state)).toBeGreaterThan(0)
+    focus(title)
+
+    browserSends(view, 'historyUndo')
+
+    expect(view.state.doc.toString()).toBe('from another device and mine')
   })
 })

@@ -23,7 +23,7 @@ import {
   getPendingCount,
   replay,
 } from '@/app/lib/offline-queue'
-import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { _resetForTests as resetDataCache, sealedPayloadDigest } from '@/app/lib/data-cache'
 import { serializeContact } from '@silentsuite/core'
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn(), showWarningToast: vi.fn() }))
@@ -283,8 +283,11 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
     expect(useNoteStore.getState().heldTextReopenGen).toBe(gen)
     const [{ record, payload }] = await records()
     expect([record.held, payload.v, payload.body.content]).toEqual(['retry-exhausted', 2, LATER_BODY])
-    // Its typing was on the record's text: it goes on from the record's base.
-    expect(lineage.base).toEqual({ title: '', content: '', revision: queued.payload.base.revision, digestOnly: queued.payload.base.digest })
+    // Its typing was on the record's text: it goes on from the record's base, and names that text as replaced on it.
+    expect(lineage.base).toEqual({
+      title: '', content: '', revision: queued.payload.base.revision, digestOnly: queued.payload.base.digest,
+      prior: [...queued.payload.prior, await sealedPayloadDigest(['note', DRAFT_TITLE, LATER_BODY])],
+    })
 
     // The list shows the notebook read-only before the editor's next save, as the reconcile makes it.
     await _settleDeletedNotebookReconcileForTests()
@@ -296,6 +299,7 @@ describe('an offline note edit replayed after its notebook turned read-only', ()
     expect(after!.record.id).toBe(record.id)
     expect([after!.record.held, after!.payload.v, after!.payload.body.content]).toEqual(['retry-exhausted', 2, TYPED_AFTER])
     expect(after!.payload.base).toEqual(queued.payload.base)
+    expect(after!.payload.prior).toEqual(lineage.base.prior)
     expect(await serverText(account, shared, item.uid)).toBe(BASE_BODY)
   })
 

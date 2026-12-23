@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getMessagesForLocale } from '@/i18n/messages'
-import { showErrorToast, useToastStore } from '@/app/stores/use-toast-store'
+import { showErrorToast, showWarningToast, useToastStore } from '@/app/stores/use-toast-store'
 import { ToastContainer } from '../Toast'
 
 function renderToasts(locale: 'en' | 'de' | 'it') {
@@ -208,5 +208,31 @@ describe('ToastContainer repeats', () => {
 
     wait(300)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('a toast that stays until it is closed', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    useToastStore.setState({ toasts: [] })
+  })
+
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+
+  it('is still shown, not faded, after a minute, and its button closes it', () => {
+    vi.useFakeTimers()
+    renderToasts('en')
+    act(() => showWarningToast('Left out of the export.', { stay: true }))
+    act(() => showErrorToast('Server said no.'))
+
+    wait(60_000)
+    // Only the other toast ran out.
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Left out of the export.')
+    expect(screen.getByRole('status')).toHaveClass('opacity-100')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    wait(300)
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })

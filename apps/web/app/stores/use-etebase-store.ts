@@ -2,6 +2,7 @@
 
 import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { getSessionScope, readTabSessionOwner } from '@/app/lib/session-scope'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { resetHostedEvents } from './hosted-events'
 import { resetConnectedCalendars } from './connected-calendars'
@@ -716,6 +717,12 @@ export interface SealedEditingBase {
    * text comparison can prove this base, and only its revision can.
    */
   digestOnly?: string
+  /**
+   * With `digestOnly`: that record's `prior`, the digests of the texts this text replaced on that base. One of
+   * them may have reached the server with its answer lost, so a live note that holds exactly that text is this
+   * device's own earlier text, and a save over it is proved (noteHoldsPrior), as replay proves a queued edit.
+   */
+  prior?: string[]
 }
 
 function knownRevision(revision: unknown): revision is string {
@@ -738,6 +745,28 @@ async function noteMatchesBase(
   const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
   const title = core.noteFromEtebaseItem(itemUid, '', item.getMeta()).title
   return title === core.noteFromEtebaseItem(itemUid, '', { name: base.title }).title && text === base.content
+}
+
+/** The digest a sealed note record names a text by, in `base` and `prior`: its title as notes show it, and its content. */
+async function noteTextDigest(itemUid: string, meta: { name?: string }, content: string): Promise<string> {
+  const core = await import('@silentsuite/core')
+  return cacheSealedPayloadDigest(['note', core.noteFromEtebaseItem(itemUid, '', meta).title, content])
+}
+
+/** Whether the live note holds exactly one of the texts the text on this base replaced (SealedEditingBase.prior). */
+async function noteHoldsPrior(
+  item: any,
+  itemUid: string,
+  base: SealedEditingBase,
+  assertGuard: () => void,
+): Promise<boolean> {
+  if (!item || item.isDeleted || !base.prior?.length) return false
+  const raw = await item.getContent()
+  assertGuard()
+  const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+  const digest = await noteTextDigest(itemUid, item.getMeta(), text)
+  assertGuard()
+  return base.prior.includes(digest)
 }
 
 /**
@@ -906,6 +935,12 @@ export interface HeldNoteRecordRef {
    * page writes that same text, the record stays held as not confirmed.
    */
   unconfirmed?: string
+  /**
+   * Set once this page's write found the queued text its own was typed on in the record: a digest of that
+   * queued text, and the record's own base and the texts replaced on it, which the write kept. This page's
+   * later writes of text typed on that same queued text keep them too.
+   */
+  queued?: { digest: string } & Pick<SealedNotePayload, 'base' | 'prior'>
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -917,6 +952,9 @@ export interface ReopenedHeldNote {
   mtime: number
   /** Only the base's revision and digest are stored; its text is not. */
   base: { revision: string | null; digest: string }
+  /** The digests of the texts the draft replaced on that base, and the draft's own. */
+  prior: string[]
+  digest: string
   /**
    * Refused, or failed otherwise; 'target-missing' when replay found its note or notebook gone
    * (after a Retry, or for an offline edit): a page takes that text in as refused.
@@ -983,12 +1021,16 @@ export async function writeHeldNoteRecord(
     base.content,
   ])
   assertGuard()
+  const revision = knownRevision(base.revision) ? base.revision : null
+  // Typed on the queued text an earlier write of this page found in the record: the record keeps its own base.
+  const queued = known?.queued
+  const typedOnQueued = revision === null && queued?.digest === digest ? queued : undefined
   const payload: SealedNotePayload = {
     v: 2,
     kind: 'note',
     body: { content: draft.content, meta: { name: String(meta.name), mtime: Number(meta.mtime) } },
-    base: { revision: knownRevision(base.revision) ? base.revision : null, digest },
-    prior: [],
+    base: typedOnQueued?.base ?? { revision, digest },
+    prior: typedOnQueued?.prior ?? base.prior ?? [],
     ...(copy ? { copy } : {}),
   }
   const plaintext = JSON.stringify(payload)
@@ -1000,12 +1042,13 @@ export async function writeHeldNoteRecord(
   assertGuard()
   const stillUnconfirmed = known?.unconfirmed !== undefined && known.unconfirmed === unconfirmed
   const held: HeldTextReason = stillUnconfirmed ? 'base-changed' : reason
-  const mark = stillUnconfirmed ? { unconfirmed } : {}
+  const mark = { ...(stillUnconfirmed ? { unconfirmed } : {}), ...(queued ? { queued } : {}) }
   // After this account's session ended here, the text is stored only while that end's record is still
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
-  const sealed = await cacheSealQueuePayload(plaintext, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
+  const seal = (text: string) => cacheSealQueuePayload(text, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
+  const sealed = await seal(plaintext)
   assertGuard()
   if (!sealed) return known ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
@@ -1052,7 +1095,7 @@ export async function writeHeldNoteRecord(
       const nextHeld = current.held === 'target-missing' ? 'target-missing' : keep ? 'base-changed' : reason
       if (!await casStub(current.id, current.rev, { sealed, held: nextHeld }, guard, { newNoteText: true })) return 'blocked'
       assertGuard()
-      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}) }
+      return { id: current.id, rev: (current.rev as number) + 1, payload: written, ...(keep ? { unconfirmed } : {}), ...(queued ? { queued } : {}) }
     }
   }
   // This page knows no record, and the text was typed on queued text (no server revision): the
@@ -1060,8 +1103,11 @@ export async function writeHeldNoteRecord(
   // of this browser (openHeldNoteRecords) before this page's save went on as it. A record of the
   // note's own held text that opens to exactly that text, with no prepared copy, is updated in place
   // at the revision read, as a save replaces the queued text it was typed on, so the newer text is
-  // not left only in this page; a 'target-missing' mark stays. One that opens to any other text, or
-  // carries a copy, was stored by another tab: it is never replaced, and the insert below takes none.
+  // not left only in this page; a 'target-missing' mark stays. The record keeps its own base: the version
+  // the queued text was typed on, which a later save can prove, and which this page's base does not name.
+  // The queued text joins the texts replaced on that base, as in a save that replaces it: it may be on the server.
+  // One that opens to any other text, or carries a copy, was stored by another tab: it is never replaced,
+  // and the insert below takes none.
   if (!known && base.digestOnly === undefined && base.revision === null) {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertGuard()
@@ -1073,9 +1119,17 @@ export async function writeHeldNoteRecord(
     if (typedOn?.v === 2 && !typedOn.copy && record && typeof record.rev === 'number'
       && normTitle(typedOn.body.meta.name) === normTitle(base.title) && typedOn.body.content === base.content) {
       const held = record.held === 'target-missing' ? 'target-missing' : reason
-      const updated = await casStub(record.id, record.rev, { sealed, held }, guard, { newNoteText: true })
+      const kept = { base: typedOn.base, prior: [...typedOn.prior, digest].slice(-32) }
+      const onRecordBase = JSON.stringify({ ...payload, ...kept })
+      const resealed = await seal(onRecordBase)
       assertGuard()
-      if (updated) return { id: record.id, rev: record.rev + 1, payload: written }
+      // Of the text sealed here, so this page's next write knows the record as its own. Taken before the write:
+      // nothing may run between it and the page knowing the record.
+      const holds = await heldRecordPayloadDigest(onRecordBase)
+      assertGuard()
+      const updated = resealed !== null && await casStub(record.id, record.rev, { sealed: resealed, held }, guard, { newNoteText: true })
+      assertGuard()
+      if (updated) return { id: record.id, rev: record.rev + 1, payload: holds, queued: { digest, ...kept } }
     }
   }
   const inserted = await insertIfNoOutstanding(
@@ -1309,6 +1363,7 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
     const digest = await heldRecordPayloadDigest(plaintext)
     // Held as not confirmed: this page's writes of exactly that text keep it so (HeldNoteRecordRef.unconfirmed).
     const unconfirmed = reason === 'base-changed' ? { unconfirmed: await heldTextDigest(payload) } : {}
+    const textDigest = await noteTextDigest(entry.itemUid, payload.body.meta, payload.body.content)
     assertGuard()
     reopened.push({
       ref: { id: entry.id, rev, payload: digest, ...unconfirmed },
@@ -1317,6 +1372,8 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
       draft: { title: payload.body.meta.name, content: payload.body.content },
       mtime: payload.body.meta.mtime,
       base: payload.base,
+      prior: payload.prior,
+      digest: textDigest,
       reason,
       ...(payload.copy ? { copy: payload.copy } : {}),
     })
@@ -1680,22 +1737,26 @@ async function updateNoteAtCapturedBase(
   const assertGuard = () => assertOfflineQueueAccountGuard(offlineQueueGuard, get())
   let admissionRevision: string | null = knownRevision(base.revision) ? base.revision : null
   // What the fresh read is compared with: the base the text was typed on, or the base of the held
-  // record the save goes on as (goOnAsHeldRecord), which is never proved by text.
+  // record the save goes on as (goOnAsHeldRecord), which is never proved by its own text.
   let proofBase: SealedEditingBase = base
   // The held record that save goes on as, at the revision it was read: retired once the save lands.
   let heldRecord: { id: string; rev: number } | null = null
   // Replay may have held this note's queued text, which this save was typed on (title and text, at
   // no server revision), as the note's own held text: its notebook turned read-only. The save then
   // goes on from that record's own base, as an editor that took the record in does: once write
-  // access is back, it is written only over the revision the record was typed on, never checked
-  // against queued text the server never had, and it retires the record once it lands.
+  // access is back, it is written only over the revision the record was typed on, or over the queued
+  // text itself if that reached the server with its answer lost, and it retires the record once it lands.
   const goOnAsHeldRecord = async (records: QueueEntry[]): Promise<boolean> => {
     if (base.digestOnly !== undefined || base.revision !== null) return false
     const held = await openHeldRefusedTextRecord(records, itemUid, offlineQueueGuard, accountEpoch)
     assertGuard()
     const payload = held === null ? null : parseSealedNotePayload(held)
     if (payload?.v !== 2 || payload.body.meta.name !== base.title || payload.body.content !== base.content) return false
-    proofBase = { title: '', content: '', revision: payload.base.revision, digestOnly: payload.base.digest }
+    const queuedText = await noteTextDigest(itemUid, payload.body.meta, payload.body.content)
+    assertGuard()
+    proofBase = {
+      title: '', content: '', revision: payload.base.revision, digestOnly: payload.base.digest, prior: [...payload.prior, queuedText].slice(-32),
+    }
     admissionRevision = knownRevision(proofBase.revision) ? proofBase.revision : null
     heldRecord = { id: records[0]!.id, rev: records[0]!.rev as number }
     return true
@@ -1911,9 +1972,10 @@ async function updateNoteAtCapturedBase(
         const heldRevision = core.savedRevisionOf(fresh)
         if (heldRevision) return await publish({ item: fresh, etag: heldRevision }, null)
       }
-      // A digest-only base cannot be compared, so a mismatch proves nothing about it; nor about
-      // queued text the server never had.
-      if (!await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)) {
+      // A digest-only base is compared only with the texts replaced on it, so a mismatch proves
+      // nothing about it; nor about queued text the server never had.
+      if (!await noteMatchesBase(core, fresh, itemUid, proofBase, assertGuard)
+        && !await noteHoldsPrior(fresh, itemUid, proofBase, assertGuard)) {
         return proofBase.digestOnly !== undefined || baseNeverOnServer ? refuse() : refuse('changed')
       }
       const freshRevision = core.savedRevisionOf(fresh)
@@ -2873,9 +2935,9 @@ async function queueSealedFavoriteUpdate(
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, getState())
   if (!knownRevision(base.revision)) return false
   const admissionRevision = base.revision
-  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch)
+  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
   assertGuard()
-  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return false
+  if (!await cacheEnsureEncryptedEnvelope(accountEpoch, guard.accountFingerprint)) return false
   assertGuard()
   const core = await import('@silentsuite/core')
   assertGuard()
@@ -3151,6 +3213,19 @@ async function queueSealedNoteUpdate(
 }
 
 /**
+ * A step in the local cache. Refused because another tab signed in to another account, whose cache it is
+ * now, it fails as any other step does, with the same message: this tab's account goes on. Whether this
+ * tab's account ended is for the caller's catch to check.
+ */
+async function cacheStep<T>(step: Promise<T>): Promise<T> {
+  try {
+    return await step
+  } catch (err) {
+    throw err instanceof AccountBoundaryChangedError ? new Error('The local cache belongs to another account') : err
+  }
+}
+
+/**
  * Queues an update for replay when it cannot be applied now. With
  * `persistEncryptedOfflineContent` the body goes to the encrypted local cache
  * and the queue entry stays content free; otherwise the content rides in the
@@ -3183,23 +3258,23 @@ async function queueOfflineUpdate(
       return await queueSealedNoteUpdate(type, itemUid, collectionUid, content, meta, options, offlineQueueGuard, accountEpoch, getState)
     }
     if (options?.persistEncryptedOfflineContent) {
-      await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+      await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       // The encrypted envelope commit validates the account fingerprint
       // meta record. Seed that record first so a cold, flag-disabled
       // cache can safely persist this content-free replay payload.
-      const encryptedEnvelopeReady = await cacheEnsureEncryptedEnvelope(accountEpoch)
+      const encryptedEnvelopeReady = await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       if (!encryptedEnvelopeReady) return false
       const cacheContent = await toCacheContent(type, itemUid, collectionUid, content, meta)
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
-      await cachePutItem({
+      await cacheStep(cachePutItem({
         itemUid,
         collectionType: type,
         collectionUid,
         content: cacheContent,
         lastModified: Date.now(),
-      }, accountEpoch)
+      }, accountEpoch, offlineQueueGuard.accountFingerprint))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       const cachedItems = await cacheGetItemsByType(type)
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
@@ -4275,7 +4350,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       diagnostics.startPhase('sessionRead')
       const desktopAuth = isDesktopBundle ? await import('@/app/stores/use-auth-store') : null
       const admission = desktopAuth?.getAdmittedDesktopSession()
-      const savedSession = isDesktopBundle ? admission?.savedSession : await secureGet('etebase_session')
+      // While a hosted sign-in waits for Billing, this tab holds a session that is not the shown account's.
+      const shown = useAuthStore.getState().user?.id
+      const unconfirmed = !!shown && shown !== 'self-hosted' && getSessionScope() === 'tab' && readTabSessionOwner() !== shown
+      const savedSession = isDesktopBundle ? admission?.savedSession : unconfirmed ? null : await secureGet('etebase_session')
       assertCurrent()
       diagnostics.completePhase('sessionRead', {
         session: classifySessionPersistence(savedSession),
@@ -4330,9 +4408,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       try {
         await cacheEnsureFingerprint(accountFingerprint, accountEpoch)
         assertCurrentAccountEpoch(accountEpoch)
-        cacheIsThisAccounts = true
-        await cacheEnsureEncryptedEnvelope(accountEpoch)
+        await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, accountFingerprint))
         assertCurrentAccountEpoch(accountEpoch)
+        cacheIsThisAccounts = true
         const auth = useAuthStore.getState()
         if (auth.hostedPlan === 'free' && auth.isDegraded()) {
           await restoreFreeChoices(accountFingerprint, accountEpoch).catch(() => undefined)
@@ -4345,6 +4423,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         logger.warn('[etebase-store] Cache fingerprint check failed', err)
       }
 
+      // They stay kept for a later start, and this one goes on.
+      const keptNotRestored = (err: unknown) => {
+        if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
+          throw new AccountBoundaryChangedError()
+        }
+        logger.warn('[etebase-store] Kept changes could not be restored', getSafeErrorDetails(err))
+      }
       // Changes kept when this account's last session ended return to the queue before
       // anything replays or reopens it; another account's kept changes are deleted (#1267).
       try {
@@ -4402,10 +4487,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
         }
       } catch (err) {
-        if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
-          throw new AccountBoundaryChangedError()
-        }
-        logger.warn('[etebase-store] Kept changes could not be restored', getSafeErrorDetails(err))
+        keptNotRestored(err)
       } finally {
         settleKeptChangesReturn(accountEpoch)
       }
@@ -4502,7 +4584,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
 
       if (!offline && optedIn) {
-        await session?.checkKept?.()
+        await session?.checkKept?.().catch(keptNotRestored)
         assertCurrent()
         set({ offlineReplayBlocked: undefined })
       }
@@ -6116,23 +6198,31 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
           // After the proof, right before the write: this exact record must still be the item's
           // only, unheld custody at this revision. A successor that replaced it, or was already
-          // written and acknowledged meanwhile, is never overwritten by these older bytes.
-          const current = await readOutstanding({ collectionType: entry.collectionType, itemUid }, guard)
-          assertOfflineQueueAccountGuard(guard, get())
-          const live = current.length === 1 ? current[0] : undefined
-          if (!live?.sealed || live.id !== entry.id || live.rev !== rev || live.held) {
-            throw new ReplayNotConfirmedError('Sealed custody changed during replay')
+          // written and acknowledged meanwhile, is never overwritten by these older bytes, and
+          // text discarded meanwhile is not sent. The write runs this once its text is encrypted,
+          // so a tab that stalled while it prepared the write reads the queue after that.
+          const assertStillQueued = async () => {
+            const current = await readOutstanding({ collectionType: entry.collectionType, itemUid }, guard)
+            assertOfflineQueueAccountGuard(guard, get())
+            const live = current.length === 1 ? current[0] : undefined
+            if (!live?.sealed || live.id !== entry.id || live.rev !== rev || live.held) {
+              throw new ReplayNotConfirmedError('Sealed custody changed during replay')
+            }
           }
           // A previous attempt may have committed before the tab closed or
           // the offline base could be retired. Acknowledge that exact body.
           let written: { kind: 'saved'; etag: string } | { kind: 'conflict' }
           try {
-            written = alreadySaved ? { kind: 'saved' as const, etag: provedRevision }
-              : await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
+            if (alreadySaved) {
+              await assertStillQueued()
+              written = { kind: 'saved', etag: provedRevision }
+            } else {
+              written = await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
                 etagOverride: provedRevision,
                 deps: [collection.item],
-                beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
+                beforeDispatch: assertStillQueued,
               })
+            }
           } catch (err) {
             // A note edit refused with 403 because this account can no longer edit its notebook is
             // held at once, with no retry spent: sending it again would only be refused again.
@@ -6354,9 +6444,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         if (type === 'calendar' && tempId) {
           if (!canWriteCollection(collection)) return null
-          await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+          await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) throw new Error('Offline encryption unavailable')
+          if (!await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint))) throw new Error('Offline encryption unavailable')
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           const sealed = await cacheSealQueuePayload(content,
             calendarCreateBinding(offlineQueueGuard.accountFingerprint, collection.uid, tempId), accountEpoch)
@@ -6735,8 +6825,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const saved = await queueTaskEdit(itemUid, collection.uid, revision, offlineQueueGuard, async prior => {
             if (pending !== !!prior) return null
             beforeDispatch()
-            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
-            if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return null
+            await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
+            if (!await cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint)) return null
             if (prior && (!options?.taskBase || await taskEditContent(prior, offlineQueueGuard) !== options.taskBase)) return null
             beforeDispatch()
             return cacheSealQueuePayload(JSON.stringify({ v: 1, collectionUid: collection.uid, expectedEtag: revision, content }),
@@ -7045,7 +7135,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // the copy stays, since taking it back could leave the item in neither place.
       const keptBoth = (): null => {
         if (!options?.suppressErrorToast) {
-          showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`)
+          showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`, { stay: true })
         }
         return null
       }

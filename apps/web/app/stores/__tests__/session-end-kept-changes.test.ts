@@ -266,7 +266,7 @@ vi.stubGlobal('BroadcastChannel', undefined)
 }
 
 import { endSessionOnSyncRefusal } from '@/app/lib/sync-session-refusal'
-import { CHANGES_NOT_KEPT_MESSAGE, endSessionAfterSyncRefusal, NOTE_TEXT_NOT_STORED_MESSAGE, refusedSessionWasReplaced, SERVER_SESSION_DELETE_WAIT_MS, useAuthStore } from '../use-auth-store'
+import { CHANGES_NOT_KEPT_MESSAGE, endSessionAfterSyncRefusal, NOTE_TEXT_NOT_STORED_MESSAGE, refusedSessionWasReplaced, SERVER_SESSION_DELETE_WAIT_MS, useAuthStore, watchSignedOutElsewhere } from '../use-auth-store'
 import { clearToasts, showErrorToast } from '@/app/stores/use-toast-store'
 import { deleteHeldNoteRecord, openHeldNoteRecords, useEtebaseStore, writeHeldNoteRecord } from '../use-etebase-store'
 import { useCalendarStore } from '../use-calendar-store'
@@ -281,6 +281,7 @@ import { taskEditBinding, clearAll as clearQueue, clearExpiredSessionEnded, enqu
 import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload, _resetForTests as forgetCacheKeyInMemory } from '@/app/lib/data-cache'
 import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
+import { browserCloses, stopTracking, trackConnections } from '@/app/lib/__tests__/closed-database'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
 import { getSessionScope, setSessionScope } from '@/app/lib/session-scope'
@@ -292,7 +293,11 @@ let account: KeepingAccount
 let fingerprint: string
 let saved: string
 
+/** Every database of this page that keeps a connection open. */
+const DATABASES = ['silentsuite-data-cache', 'silentsuite-kept-changes', 'silentsuite-offline-queue', 'silentsuite-secure'] as const
+
 beforeAll(async () => {
+  trackConnections()
   const core = await import('@silentsuite/core')
   // The fixture's session has no token; a signed-in tab's has one, which proves a stored session is its own.
   const signedIn = await core.restoreSession('', fixture.savedSyntheticAccount)
@@ -303,6 +308,7 @@ beforeAll(async () => {
 })
 
 afterAll(() => {
+  stopTracking()
   vi.unstubAllGlobals()
   harness.restore()
 })
@@ -384,6 +390,29 @@ async function signInWithPendingChange() {
   expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
   await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-1' }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
   expect((await getAll()).filter(record => record.accountFingerprint === fingerprint)).toHaveLength(1)
+}
+
+/** The keys of every record this browser stores, read without the app's own connections. */
+async function storedKeys(): Promise<Record<string, IDBValidKey[]>> {
+  const stores: Record<string, IDBValidKey[]> = {}
+  // Opening a database that is gone would create it without its stores.
+  const existing = new Set((await indexedDB.databases()).map((database) => database.name))
+  for (const name of DATABASES.filter((database) => existing.has(database))) {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    for (const store of Array.from(db.objectStoreNames)) {
+      stores[`${name}/${store}`] = await new Promise((resolve, reject) => {
+        const request = db.transaction(store, 'readonly').objectStore(store).getAllKeys()
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+    }
+    db.close()
+  }
+  return stores
 }
 
 /** The test account's session with the given token, as a sign-in would make it. */
@@ -554,6 +583,21 @@ describe('session end without Log out (#1267)', () => {
     expect(billingCalls()).toEqual(['POST /auth/refresh', 'DELETE /auth/session'])
     // It must end, so it waits up to a minute for a replay in another tab before it gives up keeping.
     expect(queueWaits).toEqual([60_000])
+  })
+
+  it('a refused Billing session keeps the pending change after the browser closed every database', async () => {
+    await signInWithPendingChange()
+    await browserCloses(DATABASES)
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(useAuthStore.getState().user).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
+    expect(await getAll()).toEqual([])
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect(requests).toEqual([])
   })
 
   it.each(['edit', 'delete', 'delete after hold'])('opens a queued task %s after a session end replaces the display key', async action => {
@@ -783,6 +827,22 @@ describe('session end without Log out (#1267)', () => {
 
     expect(await readKeptChangesSummary()).toBeNull()
     expect(await getAll()).toEqual([])
+  })
+
+  it('Log out deletes the stored sign-in, the cache, the queue and kept changes after the browser closed every database', async () => {
+    await keepAnotherAccountsChange()
+    await signInWithPendingChange()
+    const before = await storedKeys()
+    expect(before['silentsuite-secure/keyval']).toContain('etebase_session')
+    expect(before['silentsuite-data-cache/crypto']).toHaveLength(1)
+    expect(before['silentsuite-offline-queue/mutations']).toHaveLength(1)
+    expect(before['silentsuite-kept-changes/changes']).toHaveLength(1)
+    await browserCloses(DATABASES)
+
+    await useAuthStore.getState().logout()
+
+    expect(useAuthStore.getState().user).toBeNull()
+    expect(Object.entries(await storedKeys()).filter(([, keys]) => keys.length > 0)).toEqual([])
   })
 
   it('Log out counts the kept changes of another account that it deletes', async () => {
@@ -1937,6 +1997,35 @@ describe('session end without Log out (#1267)', () => {
     expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
     expect(billingCalls()).toEqual([])
     expect(requests).toEqual([])
+  })
+
+  it('clearing all site data signs the tab out where someone logged out before, and nothing of the account is stored again', async () => {
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'synthetic-earlier-logout')
+    establishLogoutGeneration('synthetic-earlier-logout')
+    await signInWithPendingChange()
+    const stopWatching = watchSignedOutElsewhere()
+    try {
+      localStorage.clear()
+      sessionStorage.clear()
+      await browserCloses(DATABASES, { emptied: true })
+      const core = await import('@silentsuite/core')
+
+      const outcome = await useEtebaseStore.getState().updateItem('notes', 'note-1', TYPED, {
+        meta: core.noteToItemMeta({ title: 'Synthetic', updated_at: new Date() }),
+        sealIntent: 'note',
+        base: { title: 'Synthetic', content: 'saved text', revision: 'rev-1' },
+        collectionUid: 'notebook-1',
+        persistEncryptedOfflineContent: true,
+      }).catch((err: unknown) => err)
+
+      expect(outcome).not.toBe('queued')
+      await vi.waitFor(() => expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false }))
+      await vi.waitFor(() => expect(useEtebaseStore.getState().account === null).toBe(true))
+      expect(Object.entries(await storedKeys()).filter(([, keys]) => keys.length > 0)).toEqual([])
+      expect(requests).toEqual([])
+    } finally {
+      stopWatching()
+    }
   })
 
   it('a refresh in a tab already signed out that finds the session ended keeps nothing and clears nothing', async () => {

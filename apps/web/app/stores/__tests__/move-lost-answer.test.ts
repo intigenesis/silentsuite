@@ -393,7 +393,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(moved).toBeNull()
       expect(await getAll(queueGuard())).toEqual([])
       expect(replayRuns).toEqual([])
-      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED, { stay: true }]])
       expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual([item.uid])
     })
 
@@ -412,7 +412,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(await liveTexts(account, target)).toEqual([BASE_BODY])
       expect(moved).toBeNull()
       expect(await getAll(queueGuard())).toEqual([])
-      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED, { stay: true }]])
     })
 
     // The queue refuses the source delete while another entry for the note waits, and the delete may have landed.
@@ -436,7 +436,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(queued(waiting)).toEqual([['delete', collection.uid, item.uid, item.etag]])
       expect(waiting[0]!.movedCopy).toBeUndefined()
       expect(replayRuns).toEqual([])
-      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED, { stay: true }]])
     })
 
     it.each([
@@ -468,7 +468,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(await liveTexts(account, target)).toEqual([BASE_BODY])
       expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
       expect(await getAll(queueGuard())).toEqual([])
-      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED, { stay: true }]])
     })
 
     it('a queue that refuses the source delete after a 502 keeps both and says so', async () => {
@@ -493,7 +493,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(await getAll(queueGuard())).toEqual([])
       expect(replayRuns).toEqual([])
       // Not "Please try again": a second move would leave a third copy.
-      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED]])
+      expect(toastMock.showErrorToast.mock.calls).toEqual([[NOTE_MOVE_UNCONFIRMED, { stay: true }]])
     })
   })
 
@@ -1086,7 +1086,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(sourceWrites).toEqual(['not applied'])
       expect(await liveTexts(account, target)).toEqual([expect.stringContaining('SUMMARY:Planning\r\n')])
       expect(queued(await getAll(queueGuard()))).toEqual([['update', source.uid, item.uid, item.etag]])
-      expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED])
+      expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED, { stay: true }])
       expect(replayRuns).toEqual([])
 
       await replayAll()
@@ -1113,7 +1113,7 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(replayRuns).toEqual([])
       // The calendar store adds its own "Failed to save event" after a move that returns nothing;
       // that second message is a separate issue.
-      expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED])
+      expect(toastMock.showErrorToast.mock.calls[0]).toEqual([EVENT_MOVE_UNCONFIRMED, { stay: true }])
     })
 
     it.each([409, 403])('a single event move whose source delete is refused with %i deletes the copy as before', async (status) => {

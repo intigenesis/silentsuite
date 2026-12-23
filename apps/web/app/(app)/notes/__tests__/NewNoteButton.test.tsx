@@ -521,6 +521,14 @@ describe('the notebook list of the split button', () => {
     expect(field()).toHaveAttribute('autocapitalize', 'off')
   })
 
+  it('asks Grammarly and browser writing suggestions to stay out of the find field', () => {
+    renderApp()
+    fireEvent.click(opener())
+
+    expect(field()).toHaveAttribute('writingsuggestions', 'false')
+    expect(field()).toHaveAttribute('data-gramm', 'false')
+  })
+
   it('moves from the field to the first notebook with Down', () => {
     renderApp()
     fireEvent.click(opener())

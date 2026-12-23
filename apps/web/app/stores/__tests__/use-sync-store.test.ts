@@ -1129,4 +1129,107 @@ describe('a replay owed by a note save that failed while the browser was online'
     await expect(poll()).resolves.toBe(0)
     expect(replay).toHaveBeenCalledTimes(1)
   })
+
+  // A replay can end with a note edit still waiting: it could not reach the server, or a newer save
+  // replaced the edit it read. No online event follows it either, so the tab owes the queue more.
+  const pageStart = () => useSyncStore.getState().replayOfflineQueue()
+  const reconnect = async () => {
+    useSyncStore.getState().setOnline(false)
+    window.dispatchEvent(new Event('online'))
+    await vi.waitFor(() => expect(isFullRefreshPending(getAccountEpoch())).toBe(false), { timeout: 5000 })
+  }
+
+  it.each([['page start', pageStart], ['reconnect', reconnect]] as const)('a %s that leaves a note edit waiting owes three automatic sends, and Sync now sends it after them', async (_case, start) => {
+    etebaseMock.state.syncEngine = engine()
+    waiting(1)
+    replayFails()
+    await start()
+    expect(replay).toHaveBeenCalledTimes(1)
+
+    for (let n = 0; n < 5; n++) await expect(poll()).resolves.toBe(0)
+    expect(replay).toHaveBeenCalledTimes(4)
+    await syncNow()
+    expect(replay).toHaveBeenCalledTimes(5)
+    // Neither gives automatic sends back.
+    await expect(poll()).resolves.toBe(0)
+    expect(replay).toHaveBeenCalledTimes(5)
+  })
+
+  it.each([['reconnect', 3, reconnect], ['replay of another trigger, such as a Retry in the banner', 0, pageStart]] as const)('once the automatic sends were spent, a %s that leaves the edit waiting allows %i more', async (_case, more, start) => {
+    etebaseMock.state.syncEngine = engine()
+    noteSaveFailsOnline()
+    waiting(1)
+    replayFails()
+    for (let n = 0; n < 5; n++) await poll()
+    expect(replay).toHaveBeenCalledTimes(3)
+
+    await start()
+    expect(replay).toHaveBeenCalledTimes(4)
+    for (let n = 0; n < 5; n++) await poll()
+    expect(replay).toHaveBeenCalledTimes(4 + more)
+  })
+
+  /** Each replay leaves the one note record at the next `rev`, with `retryCount` failed tries counted. */
+  const replayMovesRecordOn = (retryCount: (rev: number) => number) => {
+    const record = (rev: number) => ({ ...noteEntry, id: 'record-1', rev, retryCount: retryCount(rev) }) as QueueEntry
+    let rev = 1
+    vi.mocked(getPendingCount).mockResolvedValue(1)
+    vi.mocked(getAll).mockImplementation(async () => [record(rev)])
+    vi.mocked(replay).mockImplementation(async () => {
+      const entry = record(rev)
+      rev += 1
+      return [{ entry, success: false, error: 'Sealed custody changed during replay' }]
+    })
+  }
+
+  it('a newer save that replaced the edit while a replay ran gives three automatic sends again', async () => {
+    noteSaveFailsOnline()
+    replayMovesRecordOn(() => 0)
+    for (let n = 0; n < 5; n++) await expect(poll()).resolves.toBe(0)
+    expect(replay).toHaveBeenCalledTimes(5)
+
+    // The replays that follow leave the record as it is.
+    replayFails()
+    for (let n = 0; n < 5; n++) await poll()
+    expect(replay).toHaveBeenCalledTimes(8)
+  })
+
+  it('another note whose edit waits at another revision gives no automatic sends back', async () => {
+    noteSaveFailsOnline()
+    const tried = { ...noteEntry, id: 'record-1', rev: 1, retryCount: 0 } as QueueEntry
+    vi.mocked(getPendingCount).mockResolvedValue(2)
+    vi.mocked(getAll).mockResolvedValue([tried, { ...tried, id: 'record-2', itemUid: 'note-2', rev: 4 }])
+    vi.mocked(replay).mockResolvedValue([{ entry: tried, success: false, error: 'Network request failed' }])
+    for (let n = 0; n < 5; n++) await poll()
+    expect(replay).toHaveBeenCalledTimes(3)
+  })
+
+  it('a failed try counted on the record gives no automatic sends back', async () => {
+    noteSaveFailsOnline()
+    replayMovesRecordOn((rev) => rev - 1)
+    for (let n = 0; n < 5; n++) await poll()
+    expect(replay).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['only a calendar change still waits', () => waiting(0, 1)],
+    ['the note edit was held', () => { vi.mocked(getAll).mockResolvedValue([{ ...noteEntry, held: 'base-changed' }]) }],
+    ['the queue cannot be read', () => { vi.mocked(getAll).mockRejectedValueOnce(new Error('IndexedDB closed')) }],
+    ['the browser went offline', () => { vi.stubGlobal('navigator', { ...navigator, onLine: false }) }],
+    ['the account changed', () => { bumpAccountEpoch() }],
+  ] as const)('owes nothing after a replay when %s', async (_case, during) => {
+    waiting(1, 1)
+    vi.mocked(replay).mockImplementationOnce(async () => {
+      during()
+      return [{ entry: noteEntry, success: false, error: 'Network request failed' }]
+    })
+    await expect(pageStart()).resolves.toBe(0)
+    vi.unstubAllGlobals()
+
+    waiting(1)
+    await expect(poll()).resolves.toBe(0)
+    etebaseMock.state.syncEngine = engine()
+    await syncNow()
+    expect(replay).toHaveBeenCalledOnce()
+  })
 })

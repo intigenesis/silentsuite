@@ -3,6 +3,7 @@
 // runs in node like the web744 suites; navigator.onLine keeps the browser's online default.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { anotherAccountOwnsCache, browserCloses, stopTracking, trackConnections } from '@/app/lib/__tests__/closed-database'
 import { installLocks, installNamedLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import { taskEditBinding, holdReplayLock, _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
 import {
@@ -14,6 +15,7 @@ import {
   putMeta, ensureFingerprint, CACHE_SCHEMA_VERSION, openQueuePayload,
   getItemsByType,
 } from '@/app/lib/data-cache'
+import * as dataCache from '@/app/lib/data-cache'
 import * as generation from '@/app/lib/offline-generation'
 import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { TEST_FINGERPRINT, bumpEpochWhenQueuePutRuns, changeAccountWhenQueuePutRuns, queueGuard, resetRealOfflineQueue } from './offline-queue-store-test-utils'
@@ -1596,6 +1598,28 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect(toastMock.showErrorToast).toHaveBeenCalledOnce()
     })
 
+    it.each(['open', 'closed'])('leaves the local cache to the account that signed in since, and refuses an offline task edit (databases %s)', async databases => {
+      trackConnections()
+      try {
+        const { task } = await existingTask()
+        await ensureFingerprint(TEST_FINGERPRINT, getAccountEpoch())
+        expect(await dataCache.ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+        expect(await getAll(queueGuard())).toEqual([])
+        const expectTheirsKept = await anotherAccountOwnsCache('another account')
+        if (databases === 'closed') await browserCloses(['silentsuite-data-cache', 'silentsuite-offline-queue'])
+        fault = 'offline-before-apply'
+
+        expect(await useTaskStore.getState().updateTask(task.id, { title: 'Of this account' })).toBe(false)
+
+        await expectTheirsKept()
+        expect(await getAll()).toEqual([])
+        expect(useTaskStore.getState().tasks[0]?.title).toBe('Original')
+        expect(toastMock.showErrorToast.mock.calls).toEqual([['Failed to save task. Sync and try again.']])
+      } finally {
+        stopTracking()
+      }
+    })
+
     it('accepts a second save on the exact bytes just written even if parsing normalizes them', async () => {
       const { task } = await existingTask()
       expect(await useTaskStore.getState().updateTask(task.id, { categories: [''], percent_complete: 100, completed: false })).toBe('remote')
@@ -1735,7 +1759,10 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     it('replays the latest encrypted task after a display cache schema reset', async () => {
       const { task, serverTexts } = await existingTask()
       fault = 'offline-before-apply'
+      const keyReady = vi.spyOn(dataCache, 'ensureEncryptedEnvelope')
       expect(await useTaskStore.getState().updateTask(task.id, { title: 'Local revision' })).toBe('queued')
+      // Only this account's key may seal it.
+      expect(keyReady.mock.calls).toEqual([[getAccountEpoch(), TEST_FINGERPRINT]])
       await useTaskStore.getState().toggleComplete(task.id)
       expect(JSON.stringify(await getAll())).not.toContain('Local revision')
       await putMeta({ accountFingerprint: TEST_FINGERPRINT, cacheSchemaVersion: CACHE_SCHEMA_VERSION - 1, lastInvalidatedAt: null })

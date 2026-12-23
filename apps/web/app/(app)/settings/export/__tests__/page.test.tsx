@@ -17,6 +17,9 @@ import { ORIGINAL_STATES, contrast, hexRgb, resolveTokens, tokenRgb } from '@/ap
 import { vEventToImportEvent } from '@/app/components/import/import-mappers'
 import { expandEventsForRange } from '@/app/(app)/calendar/lib/calendar-grid-events'
 
+// Loaded here, before any test stubs URL.
+const realToasts = await vi.importActual<typeof import('@/app/stores/use-toast-store')>('@/app/stores/use-toast-store')
+
 // Mutable mock data so individual tests can configure collections + items.
 // `vi.hoisted` runs before the module mocks below are evaluated, which is
 // required because `vi.mock` factories are hoisted above the imports.
@@ -513,7 +516,7 @@ describe('ExportPage', () => {
     expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
     expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(2)
     expect(text).not.toContain('UID:three')
-    expect(showWarningToast).toHaveBeenCalledWith(expect.stringContaining('1 event'))
+    expect(showWarningToast).toHaveBeenCalledWith(expect.stringContaining('1 event'), { stay: true })
   })
 
   it('verifies calendar export has text/calendar MIME type', () => {
@@ -581,10 +584,10 @@ describe('ExportPage', () => {
     expect(clickedLink!.download).toBe('silentsuite-calendar.ics')
     expect(showWarningToast).toHaveBeenCalledWith(
       expect.stringContaining('1 event'),
+      { stay: true },
     )
-    expect(showWarningToast).not.toHaveBeenCalledWith(
-      expect.stringContaining('browser console'),
-    )
+    // Messages only, so the check holds however many arguments a warning is raised with.
+    expect(vi.mocked(showWarningToast).mock.calls.map((call) => call[0]).join()).not.toContain('browser console')
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('Meeting')
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('PRIVATE_EVENT_TITLE')
     warnSpy.mockRestore()
@@ -1270,6 +1273,8 @@ describe('ExportPage Notes export', () => {
       'silentsuite-notes/Work/Plan.md',
     ])
     expect(folders()).toEqual(['silentsuite-notes/Home', 'silentsuite-notes/Work'])
+    // Nothing was left out, so there is no warning.
+    expect(showWarningToast).not.toHaveBeenCalled()
   })
 
   it('leaves out notes it cannot read, says how many, exports the rest and logs no note text', async () => {
@@ -1291,6 +1296,7 @@ describe('ExportPage Notes export', () => {
     expect(zipPaths()).toEqual(['Secret notebook/Fine.md'])
     expect(showWarningToast).toHaveBeenCalledWith(
       "2 notes couldn't be read on this device and were left out of the export.",
+      { stay: true },
     )
     expect(showErrorToast).not.toHaveBeenCalled()
     expect(JSON.stringify(logged.flatMap((spy) => spy.mock.calls))).not.toMatch(/Secret|Fine|Gone|photo/)
@@ -1308,7 +1314,35 @@ describe('ExportPage Notes export', () => {
     expect(zipPaths()).toContain('silentsuite-notes/Work/Fine.md')
     expect(showWarningToast).toHaveBeenCalledWith(
       "1 note couldn't be read on this device and was left out of the export.",
+      { stay: true },
     )
+  })
+
+  it('shows both ZIP warnings while two warnings that stay are already open', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // The real stack, so what the cap does with the two warnings of one export is seen.
+    vi.mocked(showWarningToast).mockImplementation(realToasts.showWarningToast)
+    try {
+      realToasts.showWarningToast('First open warning', { stay: true })
+      realToasts.showWarningToast('Second open warning', { stay: true })
+      vi.mocked(serializeCalendarEvent).mockImplementationOnce(() => {
+        throw new Error('cannot serialize')
+      })
+      addNotebook('nb1', 'Work')
+      addNote('bad', 'nb1', noteItem(new Error('decrypt'), { name: 'Bad' }))
+      render(<ExportPage />)
+
+      fireEvent.click(button(/Export All Data/))
+      await vi.waitFor(() => expect(showWarningToast).toHaveBeenCalledTimes(2))
+      expect(realToasts.useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([
+        'Second open warning',
+        expect.stringContaining("skipped because they couldn't be serialized"),
+        "1 note couldn't be read on this device and was left out of the export.",
+      ])
+    } finally {
+      vi.mocked(showWarningToast).mockReset()
+      realToasts.clearToasts()
+    }
   })
 
   it('disables and refuses Notes and the ZIP while Notes failed to load, when there is a notebook', () => {
@@ -1483,6 +1517,7 @@ describe('ExportPage Notes export', () => {
     expect(zipPaths()).toEqual(['Work/From elsewhere.md', 'Work/Kept.md'])
     expect(showWarningToast).toHaveBeenCalledWith(
       "1 note couldn't be read on this device and was left out of the export.",
+      { stay: true },
     )
   })
 

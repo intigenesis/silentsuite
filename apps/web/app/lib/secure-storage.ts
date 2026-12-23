@@ -66,7 +66,9 @@ let dbPromise: Promise<IDBDatabase> | null = null
 
 function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+  // As in offline-queue.ts: a connection that did not open, or that the browser closed (site data
+  // cleared, or its database process ended), is not kept, so the next call opens a new one.
+  const opening: Promise<IDBDatabase> = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is not available'))
       return
@@ -78,13 +80,16 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME)
       }
     }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => {
-      dbPromise = null
-      reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      db.onclose = () => { if (dbPromise === opening) dbPromise = null }
+      resolve(db)
     }
+    request.onerror = () => reject(request.error)
   })
-  return dbPromise
+  dbPromise = opening
+  opening.catch(() => { if (dbPromise === opening) dbPromise = null })
+  return opening
 }
 
 function withStore<T>(

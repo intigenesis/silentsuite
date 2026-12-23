@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { setSessionScope } from '@/app/lib/session-scope'
 import { canWriteNotebook, newNoteNotebook, PLACEHOLDER_NOTEBOOKS, useNotebookStore } from '../use-notebook-store'
 
 const notebooks = [
@@ -152,6 +153,9 @@ describe('useNotebookStore', () => {
   })
 
   it('never writes the selection to storage', () => {
+    // Only a signed-in account's notebooks are saved.
+    setSessionScope('device')
+    onTestFinished(() => setSessionScope(null))
     useNotebookStore.getState().narrowTo('notes-a')
     const stored = [localStorage, sessionStorage].flatMap((storage) =>
       Object.keys(storage).filter((key) => key.includes('silentsuite-notebooks')).map((key) => storage.getItem(key)!))

@@ -120,7 +120,8 @@ function getCapabilities(data: SubscriptionData): SubscriptionCapabilities {
     canStartPaidSubscription: false,
     canReactivate,
     canRetryPayment: false,
-    canResumeCancellation: data.cancelAtPeriodEnd && data.status === 'active',
+    // Only Billing knows whether it can undo a cancellation; an older server cannot.
+    canResumeCancellation: false,
   }
 }
 
@@ -177,6 +178,17 @@ function LoadingSkeleton() {
   )
 }
 
+function ActionFailure({ message }: { message: string }) {
+  const tError = useTranslations('AppError')
+  return (
+    <div>
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">{message || tError('description')}</p>
+      {/* A Billing explanation (detail) is something the person can act on; only an unexplained failure offers a report. */}
+      {message === '' && <ReportFailureLink code="subscription_failed" />}
+    </div>
+  )
+}
+
 function CancelDialog({
   error,
   accessUntil,
@@ -192,7 +204,6 @@ function CancelDialog({
   onClose: () => void
   restoreFocusTo: HTMLElement | null
 }) {
-  const tError = useTranslations('AppError')
   return (
     <ModalDialog
       title="Cancel your subscription"
@@ -204,17 +215,10 @@ function CancelDialog({
     >
       <div className="space-y-4">
         <div className="space-y-2 text-sm text-[rgb(var(--foreground))]">
-          {/* Billing can't resume a pending cancellation; after the period ends this page offers Reactivate or Subscribe (SIGNUP-13). */}
           <p>Your access continues until {accessUntil}. After that, your account becomes read-only, and you can subscribe again from this page.</p>
           <p>Your data stays safe and encrypted. You can export it anytime.</p>
         </div>
-        {error !== null && (
-          <div>
-            <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error || tError('description')}</p>
-            {/* A Billing explanation (detail) is something the person can act on; only an unexplained failure offers a report. */}
-            {error === '' && <ReportFailureLink code="subscription_failed" />}
-          </div>
-        )}
+        {error !== null && <ActionFailure message={error} />}
         <div className="flex gap-3 pt-2">
           <Button
             variant="outline"
@@ -238,8 +242,17 @@ function CancelDialog({
   )
 }
 
+// Stripe's webhook updates the account shortly after Billing accepts the request.
+const KEEP_POLL_DELAYS_MS = [0, 1000, 2000, 4000] as const
 const PAYMENT_CONFIRMATION_POLL_DELAYS_MS = [2000, 5000, 10000] as const
 const PAYMENT_CONFIRMATION_DELAYED = 'Payment confirmation is taking longer than expected. Retry the payment status or choose another payment method.'
+
+/** Billing's explanation of a refused request, or '' for the translated fallback. */
+async function readFailureDetail(res: Response): Promise<string> {
+  let detail: unknown
+  try { detail = (await res.json())?.detail } catch { /* Use the translated fallback. */ }
+  return typeof detail === 'string' ? detail.trim().slice(0, 500) : ''
+}
 
 /** The live user object and boundary that started one operation. */
 interface OperationOwner {
@@ -329,6 +342,8 @@ export default function SubscriptionPage() {
   const [cancelledHere, setCancelledHere] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<{ owner: OperationOwner; message: string } | null>(null)
+  const [keeping, setKeeping] = useState<'idle' | 'busy' | 'delayed'>('idle')
+  const [keepError, setKeepError] = useState<{ owner: OperationOwner; message: string } | null>(null)
   const [showPlanSelection, setShowPlanSelection] = useState(false)
   const [paymentChoiceDismissible, setPaymentChoiceDismissible] = useState(false)
   const [paymentChoiceBusy, setPaymentChoiceBusy] = useState(false)
@@ -645,13 +660,11 @@ export default function SubscriptionPage() {
       if (res.ok) {
         setShowCancelDialog(false)
         setCancelledHere(true)
+        setKeeping('idle')
         await fetchSubscription(owner)
       } else {
-        let detail: unknown
-        try { detail = (await res.json())?.detail } catch { /* Use the translated fallback. */ }
-        if (ownerCurrent(owner)) {
-          setCancelError({ owner, message: typeof detail === 'string' ? detail.trim().slice(0, 500) : '' })
-        }
+        const message = await readFailureDetail(res)
+        if (ownerCurrent(owner)) setCancelError({ owner, message })
       }
     } catch {
       if (ownerCurrent(owner)) setCancelError({ owner, message: '' })
@@ -659,6 +672,45 @@ export default function SubscriptionPage() {
       // Neutral local cleanup for the page's still-current account, so a same-account fresh user
       // object never wedges the dialog; nothing is reset for another account.
       if (captureOwner()) setCancelling(false)
+    }
+  }
+
+  async function handleKeep() {
+    const owner = captureOwner()
+    if (!owner) return
+    setKeepError(null)
+    setKeeping('busy')
+    let next: 'idle' | 'delayed' = 'idle'
+    try {
+      const res = await createAuthenticatedPaymentFetch(principal.id, principal.epoch)(`${BILLING_API_URL}/subscription/resume`, {
+        method: 'POST',
+        credentials: 'include',
+      })
+      if (!captureOwner()) return
+      if (!res.ok) {
+        const message = await readFailureDetail(res)
+        const current = captureOwner()
+        if (current) setKeepError({ owner: current, message })
+        return
+      }
+      setCancelledHere(false)
+      next = 'delayed'
+      for (const delayMs of KEEP_POLL_DELAYS_MS) {
+        if (delayMs > 0) await new Promise(resolve => window.setTimeout(resolve, delayMs))
+        if (!captureOwner()) return
+        const nextData = await fetchSubscription()
+        if (nextData && !nextData.cancelAtPeriodEnd) {
+          next = 'idle'
+          break
+        }
+      }
+      // The button is gone now, so keyboard focus moves to the card's heading.
+      if (captureOwner()) cardHeadingRef.current?.focus()
+    } catch {
+      const current = captureOwner()
+      if (current) setKeepError({ owner: current, message: '' })
+    } finally {
+      if (captureOwner()) setKeeping(next)
     }
   }
 
@@ -771,6 +823,8 @@ export default function SubscriptionPage() {
   const accessUntilFormatted = data.renewalDate ? formatDateStr(data.renewalDate) : 'the end of your current period'
   const paidBonusAccessDate = getPaidBonusAccessDate(data)
   const trialPathLabel = data.trialPath && Object.hasOwn(TRIAL_PATH_LABELS, data.trialPath) ? TRIAL_PATH_LABELS[data.trialPath] : null
+  const canKeep = pageOwned && capabilities.canResumeCancellation && data.cancelAtPeriodEnd && !!data.renewalDate
+  const keepFailure = keepError && ownerCurrent(keepError.owner) ? keepError.message : null
   const modalIsOpen = showCancelDialog || showPlanSelection
   return (
     <>
@@ -902,7 +956,7 @@ export default function SubscriptionPage() {
           )}
 
           {/* Cancel at period end notice */}
-          {data.cancelAtPeriodEnd && !isCancelled && data.renewalDate && (
+          {data.cancelAtPeriodEnd && !isCancelled && data.renewalDate && keeping !== 'delayed' && (
             <p className="text-xs text-amber-700 dark:text-amber-400">
               Your subscription will be cancelled at the end of the current period ({formatDateStr(data.renewalDate)})
             </p>
@@ -939,6 +993,24 @@ export default function SubscriptionPage() {
             <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-11" onClick={openPaymentRecovery}>
               View payment
             </Button>
+          </div>
+        )}
+
+        {canKeep && (
+          <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
+            {keeping === 'delayed' ? (
+              <p role="status" className="text-sm text-[rgb(var(--foreground))]">Your subscription continues. Reload this page in a minute to see the change.</p>
+            ) : (
+              <>
+                <p className="text-sm text-[rgb(var(--foreground))]">
+                  If you keep it, your card is charged on {accessUntilFormatted}, then every {data.billingInterval === 'annual' ? 'year' : 'month'}.
+                </p>
+                <Button size="sm" className="w-full sm:w-auto min-h-11" onClick={() => { void handleKeep() }} disabled={keeping === 'busy'}>
+                  {keeping === 'busy' ? 'Keeping\u2026' : 'Keep subscription'}
+                </Button>
+              </>
+            )}
+            {keepFailure !== null && <ActionFailure message={keepFailure} />}
           </div>
         )}
 

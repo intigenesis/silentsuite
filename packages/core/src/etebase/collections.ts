@@ -352,7 +352,8 @@ function isConflictError(err: unknown): boolean {
  * Write `content` only if the server still holds the given revision. The
  * write goes through a clone, so the source item is never mutated. `deps` are
  * sent as transaction dependencies at their own saved revisions. A 409 is
- * reported as a conflict; every other error is rethrown.
+ * reported as a conflict; every other error is rethrown. `beforeDispatch` runs
+ * after the content is encrypted; when it throws or rejects, nothing is sent.
  */
 export async function updateItemIfUnchanged(
   account: Etebase.Account,
@@ -360,7 +361,7 @@ export async function updateItemIfUnchanged(
   item: Etebase.Item,
   content: string,
   meta: ItemMeta | undefined,
-  options: { etagOverride?: string; deps?: Etebase.Item[]; beforeDispatch?: () => void } = {},
+  options: { etagOverride?: string; deps?: Etebase.Item[]; beforeDispatch?: () => void | Promise<void> } = {},
 ): Promise<ConditionalUpdateResult> {
   const itemManager = account.getCollectionManager().getItemManager(collection);
   const clone = (item as any)._clone() as Etebase.Item;
@@ -369,7 +370,9 @@ export async function updateItemIfUnchanged(
     await clone.setMeta(mergedItemMeta(clone.getMeta?.(), meta));
   }
   await clone.setContent(content);
-  options.beforeDispatch?.();
+  // Awaited only when it is asynchronous, so a plain check and the write stay one step.
+  const pendingCheck = options.beforeDispatch?.();
+  if (pendingCheck) await pendingCheck;
   try {
     await itemManager.transaction([clone], options.deps);
   } catch (err) {

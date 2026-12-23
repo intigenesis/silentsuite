@@ -8,6 +8,12 @@ export interface ToastMessage {
   id: string
   message: string
   variant: ToastVariant
+  /** Stays on screen until it is closed, for a warning that must not be missed. */
+  stay?: true
+}
+
+export interface ToastOptions {
+  stay?: true
 }
 
 /** The stack holds this many: more would cover too much of a phone screen. */
@@ -18,19 +24,25 @@ interface ToastState {
 }
 
 interface ToastActions {
-  addToast: (message: string, variant: ToastVariant) => void
+  addToast: (message: string, variant: ToastVariant, options?: ToastOptions) => void
   removeToast: (id: string) => void
 }
 
 export const useToastStore = create<ToastState & ToastActions>((set) => ({
   toasts: [],
 
-  addToast: (message, variant) => {
+  addToast: (message, variant, options) => {
     set((state) => {
       // A repeat replaces the toast on screen instead of stacking a second one. Its new id makes
       // it a new element: a fresh timer, no leftover fade, and announced again.
       const others = state.toasts.filter((t) => t.message !== message || t.variant !== variant)
-      return { toasts: [...others, { id: crypto.randomUUID(), message, variant }].slice(-MAX_TOASTS) }
+      const toasts: ToastMessage[] = [...others, { id: crypto.randomUUID(), message, variant, stay: options?.stay }]
+      if (toasts.length > MAX_TOASTS) {
+        // A toast that stays goes only when there is nothing else to drop but the new one.
+        const passing = toasts.findIndex((t, i) => !t.stay && i < toasts.length - 1)
+        toasts.splice(Math.max(passing, 0), 1)
+      }
+      return { toasts }
     })
   },
 
@@ -47,13 +59,13 @@ export function clearToasts() {
 }
 
 /** Show an error toast from anywhere (including non-React code like stores). */
-export function showErrorToast(message: string) {
-  useToastStore.getState().addToast(message, 'error')
+export function showErrorToast(message: string, options?: ToastOptions) {
+  useToastStore.getState().addToast(message, 'error', options)
 }
 
 /** Show a warning toast from anywhere. */
-export function showWarningToast(message: string) {
-  useToastStore.getState().addToast(message, 'warning')
+export function showWarningToast(message: string, options?: ToastOptions) {
+  useToastStore.getState().addToast(message, 'warning', options)
 }
 
 /** Show a success toast from anywhere. */

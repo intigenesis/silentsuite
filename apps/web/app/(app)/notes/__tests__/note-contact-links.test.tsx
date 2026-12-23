@@ -139,6 +139,9 @@ describe('private Notes and Contacts links', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Link contacts' }))
     const search = dialog.getByRole('searchbox', { name: 'Search contacts' })
     await waitFor(() => expect(search).toHaveFocus())
+    // Grammarly and the browser's writing suggestions are asked to stay out of the search.
+    expect(search).toHaveAttribute('writingsuggestions', 'false')
+    expect(search).toHaveAttribute('data-gramm', 'false')
     expect(dialog.queryByText('Hidden Contact')).not.toBeInTheDocument()
     expect(dialog.getByRole('checkbox', { name: 'Alex other-contact@example.invalid' })).toBeVisible()
     fireEvent.change(search, { target: { value: 'linked-contact@example.invalid' } })

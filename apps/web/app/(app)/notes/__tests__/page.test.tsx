@@ -971,6 +971,14 @@ describe('NotesPage', () => {
     expect(screen.getByRole('button', { name: /Alpha/ })).toBeInTheDocument()
   })
 
+  it('asks Grammarly and browser writing suggestions to stay out of Search notes', () => {
+    loaded([note('a', { title: 'Alpha' })])
+    renderWithIntl(<NotesPage />)
+    const search = screen.getByRole('searchbox', { name: 'Search notes' })
+    expect(search).toHaveAttribute('writingsuggestions', 'false')
+    expect(search).toHaveAttribute('data-gramm', 'false')
+  })
+
   it('finds notes whatever accents or Unicode form the note and the query use', () => {
     const cityComposed = 'citt' + String.fromCharCode(0xe0)
     const cityDecomposed = 'citta' + String.fromCharCode(0x300)

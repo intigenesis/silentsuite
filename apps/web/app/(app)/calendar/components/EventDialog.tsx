@@ -1201,7 +1201,7 @@ export function EventDialog({
           if (!isCurrentAccountEpoch(openedEpoch)) return
           if (result === 'saved' || result === 'move-unconfirmed') {
             if (result === 'move-unconfirmed') {
-              showErrorToast(te('moveUnconfirmed'))
+              showErrorToast(te('moveUnconfirmed'), { stay: true })
             }
             onClose()
           } else if (result === 'retry-online') {

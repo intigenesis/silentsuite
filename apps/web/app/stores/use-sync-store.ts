@@ -5,7 +5,7 @@ import { recordActivity, recordSyncOutcome } from '@/app/lib/sync-activity'
 import { ACTIVITY_DOMAINS, DOMAIN_FAILURES } from '@/app/lib/activity-log'
 import { create } from 'zustand'
 import type { SyncStatus } from '@silentsuite/core'
-import { replay, getAll, getHeldCount, getPendingCount, getFailedCount, onCountChange, onEnqueue, queueCounts, ReplayNotConfirmedError, type ConfirmedRemoteMutation, type EnqueuedEntry, type QueueEntry, type OfflineQueueAccountGuard, type ReplayCheckpoint } from '@/app/lib/offline-queue'
+import { replay, getAll, getHeldCount, getPendingCount, getFailedCount, onCountChange, onEnqueue, queueCounts, ReplayNotConfirmedError, type ConfirmedRemoteMutation, type EnqueuedEntry, type QueueEntry, type OfflineQueueAccountGuard, type ReplayCheckpoint, type ReplayResult } from '@/app/lib/offline-queue'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { logger } from '@/app/lib/logger'
@@ -17,6 +17,7 @@ import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { allowsAndroidQueueReplay, isAndroidBundle } from '@/app/lib/android-bundle'
 import { androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { endSessionOnSyncRefusal } from '@/app/lib/sync-session-refusal'
+import { startTabOnlyLeaveGuard } from '@/app/lib/tab-only-changes'
 
 async function captureQueueGuard(replaying = false): Promise<OfflineQueueAccountGuard> {
   const accountEpoch = getAccountEpoch()
@@ -98,9 +99,9 @@ export function replayAfterEngineRecovery(engine: object, accountEpoch: number, 
  * A note save that fails while the browser says it is online is queued, and no online event
  * follows to send it. This tab then owes the queue a replay while a note edit waits in it: each
  * successful poll replays, at most AUTOMATIC_REPLAYS times, and so does a full refresh with no
- * source (Sync now). Another such failed change in Notes, or a held note edit made one replay
- * sends again (heldEditRetried), allows that many again. In memory and for one account epoch; a
- * page start replays anyway.
+ * source (Sync now). Another such failed change in Notes, a held note edit made one replay
+ * sends again (heldEditRetried), or a replay that left a note edit waiting (settleAfterReplay)
+ * allows that many again. In memory and for one account epoch; a page start replays anyway.
  */
 const AUTOMATIC_REPLAYS = 3
 let owedReplay: { accountEpoch: number; automaticLeft: number } | null = null
@@ -142,18 +143,39 @@ function replayOwed(accountEpoch: number) {
   return owedReplay !== null && owedReplay.accountEpoch === accountEpoch && isCurrentAccountEpoch(accountEpoch)
 }
 
-/** Whether a note edit that replay would send waits in this account's queue. Other apps' changes do not count. */
-async function noteEditWaits(guard: OfflineQueueAccountGuard): Promise<boolean> {
+/** The note edits in this account's queue that replay would send. Other apps' changes do not count. */
+async function waitingNoteEdits(guard: OfflineQueueAccountGuard): Promise<QueueEntry[]> {
   const entries = await getAll(guard)
   assertCurrentAccountEpoch(guard.accountEpoch)
-  return queueCounts(entries.filter((entry) => entry.collectionType === 'notes')).pendingQueueCount > 0
+  return entries.filter((entry) => entry.collectionType === 'notes' && queueCounts([entry]).pendingQueueCount > 0)
 }
 
-/** Forgets the owed replay once no note edit waits that replay would send; a queue that cannot be read keeps it. */
-async function settleOwedReplay(guard: OfflineQueueAccountGuard, owed: typeof owedReplay, pending?: number) {
-  if (!owed || owedReplay !== owed || owed.accountEpoch !== guard.accountEpoch) return
+async function noteEditWaits(guard: OfflineQueueAccountGuard): Promise<boolean> {
+  return (await waitingNoteEdits(guard)).length > 0
+}
+
+/** Forgets the owed replay `owed` once no note edit waits, unless a later one took its place. */
+function forgetOwedReplay(owed: typeof owedReplay) {
+  if (owedReplay === owed) owedReplay = null
+}
+
+/**
+ * After a replay: forgets the owed replay once no note edit waits that replay would send. While one
+ * still waits, no online event follows to send it, so this tab owes the queue the automatic replays:
+ * - when a newer save replaced an edit this replay tried to send (another `rev`, and no failed try
+ *   counted on it): that send was overtaken, it did not fail;
+ * - when nothing was owed, or this replay belongs to a reconnect.
+ * Otherwise a replay that failed is spent. A queue that cannot be read changes nothing.
+ */
+async function settleAfterReplay(guard: OfflineQueueAccountGuard, owed: typeof owedReplay, results: ReplayResult[]) {
   try {
-    if ((pending === 0 || !await noteEditWaits(guard)) && owedReplay === owed) owedReplay = null
+    const waiting = await waitingNoteEdits(guard)
+    if (waiting.length === 0) {
+      forgetOwedReplay(owed)
+      return
+    }
+    const overtaken = results.some(({ entry }) => waiting.some((now) => now.id === entry.id && now.rev !== entry.rev && now.retryCount === 0))
+    if (overtaken || !replayOwed(guard.accountEpoch) || reconnectEpoch === guard.accountEpoch) owesReplay('notes', guard.accountEpoch)
   } catch (err) {
     if (!(err instanceof AccountBoundaryChangedError)) logger.warn('[sync-store] Failed to read the queue after a replay', getSafeErrorDetails(err))
   }
@@ -257,6 +279,8 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
   setPartialLoad: (partial, domainCount = 0) => set({ partialLoad: partial, partialLoadDomainCount: partial ? domainCount : 0 }),
 
   initializeSync: () => {
+    startTabOnlyLeaveGuard(useSyncStore)
+
     const reconnect = async (epoch: number) => {
       // A local copy can open without discovery. Reconcile ownership first
       // on reconnect, including when an older engine is already running.
@@ -366,7 +390,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
     const count = await getPendingCount(guard)
     assertCurrentAccountEpoch(guard.accountEpoch)
     if (count === 0) {
-      await settleOwedReplay(guard, owed, 0)
+      forgetOwedReplay(owed)
       return 0
     }
 
@@ -439,7 +463,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       }
     }
 
-    await settleOwedReplay(guard, owed)
+    await settleAfterReplay(guard, owed, results)
     assertCurrentAccountEpoch(guard.accountEpoch)
     const succeeded = results.filter((r) => r.success).length
     const failed = results.filter((r) => !r.success).length
@@ -497,7 +521,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
         const mark = owedReplay
         const waits = await noteEditWaits(guard).catch(() => null)
         assertCurrentAccountEpoch(accountEpoch)
-        if (waits === false) await settleOwedReplay(guard, mark, 0)
+        if (waits === false) forgetOwedReplay(mark)
         owed = waits === true
       }
       if (engine && syncEngineBeforeReconcile && ((source && reconciledEtebase.offlineReplayBlocked === false) || owed)) {

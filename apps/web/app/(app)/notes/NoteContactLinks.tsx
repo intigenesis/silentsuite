@@ -117,6 +117,8 @@ export function NoteContactPicker({ noteId, restoreFocusTo, onClose }: {
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         spellCheck={false}
+        // Not in React's attribute types yet.
+        {...{ writingsuggestions: 'false' }}
         autoComplete="off"
         data-gramm="false"
         className="mt-3 min-h-11 w-full shrink-0 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 text-base text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--primary-text))]"

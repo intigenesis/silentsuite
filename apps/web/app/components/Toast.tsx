@@ -106,13 +106,14 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
   }, [removeToast, toast.id])
 
   useEffect(() => {
+    if (toast.stay) return
     const fadeTimer = setTimeout(() => setFadeOut(true), TOAST_DURATION - 300)
     const removeTimer = setTimeout(() => removeToast(toast.id), TOAST_DURATION)
     return () => {
       clearTimeout(fadeTimer)
       clearTimeout(removeTimer)
     }
-  }, [removeToast, toast.id])
+  }, [removeToast, toast.id, toast.stay])
 
   const Icon = variantIcons[toast.variant]
 
@@ -126,7 +127,8 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
       <span className="flex-1">{translateStoreMessage(toast.message, t)}</span>
       <button
         onClick={dismiss}
-        className="shrink-0 rounded p-0.5 transition-colors hover:bg-white/10"
+        // The ::before box makes the press area 24px without making the button or the toast larger.
+        className="relative shrink-0 rounded p-0.5 transition-colors before:absolute before:-inset-[3px] hover:bg-white/10"
         aria-label={t('dismiss')}
       >
         <X className="h-3.5 w-3.5" />

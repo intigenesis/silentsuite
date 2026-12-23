@@ -11,6 +11,9 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 CURRENT_RELEASE_VERSION = "0.5.27-beta.1"
 CURRENT_ANDROID_VERSION_CODE = 45
+# The hosted web app deploys from main before a release is published. It names the
+# last published release, so nobody is told about a version they cannot get yet.
+WEB_DISPLAY_VERSION = "0.5.27-beta"
 
 PACKAGE_JSON_PATHS = [
     "package.json",
@@ -42,7 +45,7 @@ def test_web_signup_uses_named_display_version_constant():
     constants = read("apps/web/app/lib/constants.ts")
     signup = read("apps/web/app/(auth)/signup/page.tsx")
 
-    assert f"DISPLAY_VERSION = '{CURRENT_RELEASE_VERSION}'" in constants
+    assert f"DISPLAY_VERSION = '{WEB_DISPLAY_VERSION}'" in constants
     assert "import { DISPLAY_VERSION }" in signup
     assert "v{DISPLAY_VERSION}" in signup
     assert "v0.3.0" not in signup
