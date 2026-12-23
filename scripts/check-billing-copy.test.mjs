@@ -41,12 +41,22 @@ test('annual-only billing copy guard catches prohibited purchase copy', () => {
   )
 })
 
-test('annual-only billing copy guard requires trials, cancellation, refund, and free all-feature self-hosting', () => {
+test('annual-only billing copy guard requires the Free plan, renewal, refund, and free all-feature self-hosting', () => {
   assert.ok(
     collectBillingCopyViolations({
-      'apps/docs/user-guide/faq.md': 'New hosted billing is annual only: €36 and €48. Self-hosting is free.',
+      'apps/docs/user-guide/faq.md': 'Hosted Free has no time limit. Premium costs €36 a year. Self-hosting is free.',
     }).some(violation => violation.file === 'apps/docs/user-guide/faq.md' && violation.rule === 'missing-complete-hosted-disclosure'),
   )
+})
+
+test('annual-only billing copy guard rejects the retired trial offer', () => {
+  const faq = readFileSync(resolve(repoRoot, 'apps/docs/user-guide/faq.md'), 'utf8')
+  for (const offer of ['Start a free trial.', 'Start with a 7-day trial.', 'Choose a 7-day no-card trial.', 'Choose a 30-day card-backed trial.']) {
+    assert.deepEqual(
+      collectBillingCopyViolations({ 'apps/docs/user-guide/faq.md': `${faq}\n${offer}\n` }),
+      [{ file: 'apps/docs/user-guide/faq.md', rule: 'retired-trial-offer' }],
+    )
+  }
 })
 
 test('annual-only billing guard rejects fresh transition source branches', () => {

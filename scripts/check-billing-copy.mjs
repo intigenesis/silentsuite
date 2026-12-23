@@ -34,17 +34,17 @@ const textExtensions = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.
 
 const prohibitedHostedCopy = /monthly and annual plans|pick monthly or annual|paid plans \(monthly or annual\)|change your payment info, plan|settings\/billing/i
 const requiredHostedDisclosure = [
-  /annual only/i,
-  /€36/,
-  /€48/,
-  /7-day/i,
-  /30-day/i,
-  /cancel/i,
-  /refund/i,
+  /no time limit/i,
+  /€36 a year/,
+  /until you cancel/i,
+  /full refund within 14 days/i,
   /self.host/i,
   /free/i,
   /every feature/i,
 ]
+
+// New accounts start on Free, so these pages must not offer a trial again.
+const retiredTrialOffer = /\b(?:free|7-day|30-day|no-card|card-backed)[ -]trial\b|\b\d+-day (?:no-card|card-backed) trial\b/i
 
 const billingRules = [
   ['monthly-or-supporter-pricing', /\b(?:early_monthly|standard_monthly|selfhost_supporter)\b|€\s*4\s*(?:\/|per\s+)month\b(?![^.\n]{0,90}\bbilled annually\b)|\bsupporter\b[^\n]{0,80}\b(?:checkout|subscription|pricing|€\s*4)\b/i],
@@ -229,6 +229,7 @@ export function collectBillingCopyViolations(overrides = {}) {
   for (const file of disclosureFiles) {
     const content = contentFor(file)
     if (prohibitedHostedCopy.test(content)) violations.push({ file, rule: 'prohibited-hosted-copy' })
+    if (retiredTrialOffer.test(content)) violations.push({ file, rule: 'retired-trial-offer' })
     if (!requiredHostedDisclosure.every(rule => rule.test(content))) {
       violations.push({ file, rule: 'missing-complete-hosted-disclosure' })
     }

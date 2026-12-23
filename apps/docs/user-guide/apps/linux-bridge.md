@@ -106,7 +106,7 @@ Common checks:
 
 ## Uninstall
 
-The following steps remove the Linux desktop bridge. They do not delete your SilentSuite account or server data, remove a self-hosted server, or cancel a hosted trial or subscription.
+The following steps remove the Linux desktop bridge. They do not delete your SilentSuite account or server data, remove a self-hosted server, or cancel a hosted subscription.
 
 ### Optional: Remove One Local Account
 

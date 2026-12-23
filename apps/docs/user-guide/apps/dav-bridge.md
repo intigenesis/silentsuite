@@ -1,6 +1,6 @@
 # SilentSuite Bridge
 
-SilentSuite Bridge is a local daemon that translates between CalDAV/CardDAV and the Etebase protocol. It runs on your machine and provides local DAV endpoints for supported desktop integrations, including Thunderbird, Calendar and Contacts on macOS, GNOME Calendar and Evolution, KDE Kontact, and Outlook on Windows.
+SilentSuite Bridge is a local daemon that translates between CalDAV/CardDAV and the Etebase protocol. It runs on your machine and provides local DAV endpoints for supported desktop integrations, including Thunderbird, Calendar and Contacts on macOS, GNOME Calendar and Evolution, KDE Kontact, and Outlook on Windows. Accounts on SilentSuite's hosted service need Premium to use it.
 
 ## How It Works
 
@@ -487,7 +487,7 @@ If you want to remove local Bridge account data before deleting the executable, 
 & "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe" --remove-account your@email.com
 ```
 
-Uninstalling the local Bridge only removes the desktop sync helper from this computer. It does not cancel a hosted SilentSuite trial or subscription. Cancel the trial from your SilentSuite billing/account page if you do not want it to continue.
+Uninstalling the local Bridge only removes the desktop sync helper from this computer. It does not cancel a hosted SilentSuite subscription. To stop the renewal, open **Settings → Subscription** in the web app.
 
 ## Environment Variables
 

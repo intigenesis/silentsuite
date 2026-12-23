@@ -2,15 +2,27 @@
 
 ## General
 
-New hosted billing is annual only: Early Adopter access is **€36 annually (€3 per month, billed annually)**, while future Standard access is **€48 annually (€4 per month, billed annually)**. Choose a **7-day no-card trial with no automatic charge** or a **30-day card-backed trial**. Billing displays the exact annual charge date and cancellation deadline; cancel before that deadline. Annual payments by card or prepaid with Bitcoin, Lightning, or Monero include a 30-day refund promise. Self-hosting remains free with every feature unlocked.
-
 ### What is SilentSuite?
 
 SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryption by default. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ### Is SilentSuite free?
 
-SilentSuite offers a hosted service with paid plans to fund development. Self-hosting is free and includes all features. See [Self-Hosting](/self-hosting/) for details.
+Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. Free has a storage limit, and the app shows how much you have used.
+
+Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
+
+### What does Premium cost?
+
+**Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. It adds more collections and notes, encrypted shares with others, External sharing and the [Bridge](./apps/dav-bridge.md) for desktop apps.
+
+Card payments renew each year until you cancel. A year prepaid with Bitcoin, Lightning or Monero does not renew. New accounts can request a full refund within 14 days of their first payment.
+
+Accounts created before the Free plan opened on December 23, 2026 keep their earlier [Terms](https://silentsuite.io/terms), including the 30-day refund, until we email about a change.
+
+### What happens when Premium ends?
+
+New accounts return to Free and keep their data. You choose which collections and up to 10 notes to edit. Extra shared collections and External sharing pause until you upgrade again. You can still export or delete your data.
 
 ### What platforms are supported?
 

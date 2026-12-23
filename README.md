@@ -8,7 +8,7 @@
 
 Keep your calendar, tasks, contacts and notes in sync with end-to-end encryption.
 
-[**Try the hosted app**](https://app.silentsuite.io/signup) · [**Self-host for free**](#self-host) · [Documentation](https://docs.silentsuite.io)
+[**Create a free account**](https://app.silentsuite.io/signup) · [**Self-host for free**](#self-host) · [Documentation](https://docs.silentsuite.io)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/day-dark.png" />
@@ -37,15 +37,20 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 
 ## Get started
 
-Choose the [hosted service](https://silentsuite.io/#pricing) for a free trial, or [self-host](#self-host) for free with every feature unlocked. Both use the same open protocol.
+[Create a free hosted account](https://app.silentsuite.io/signup), or [self-host](#self-host) for free with every feature unlocked. Both use the same open protocol.
 
-Hosted billing is annual only: Early Adopter access is €36 a year and future Standard access €48 a year. Start with a 7-day trial without a card or a 30-day trial with one, cancel before the deadline shown in Billing, and get a 30-day refund promise on annual payments.
+| Hosted plan | Price | What you get |
+| --- | --- | --- |
+| **Free** | €0, no card and no time limit | One calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. |
+| **Premium** | €36 a year | More collections and notes, encrypted shares with others and the Desktop Bridge. |
+
+€36 a year is the Early Adopter price. The future Standard price is €48 a year. Card payments renew each year until you cancel. New accounts can request a full refund within 14 days of their first payment. [Compare plans](https://silentsuite.io/#pricing)
 
 | Platform | How to connect |
 | --- | --- |
 | [Web](https://app.silentsuite.io) | Sign in from a browser. Import calendars and contacts from ICS and vCard files. |
 | [Android](https://docs.silentsuite.io/user-guide/apps/android) | Install from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android/) or a signed APK. Choose which calendars, address books and task lists to sync. |
-| [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. |
+| [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. Hosted accounts need Premium. |
 
 Find the signed Android APK, desktop downloads and checksums in the [latest release](https://github.com/silentsuite-io/silentsuite/releases/latest).
 
