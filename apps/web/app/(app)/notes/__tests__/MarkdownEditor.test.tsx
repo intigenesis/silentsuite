@@ -301,6 +301,10 @@ describe('MarkdownEditor', () => {
     const NEUTRAL_KING = String.fromCodePoint(0x1fa00)
     // A letter that takes two UTF-16 units.
     const RARE_LETTER = String.fromCodePoint(0x20bb7)
+    // Emoji made of several characters: a skin tone, two emoji with a joiner between them, and flags of two letters.
+    const [THUMB, TONE] = [String.fromCodePoint(0x1f44d), String.fromCodePoint(0x1f3fd)]
+    const [WOMAN, JOINER, LAPTOP] = [String.fromCodePoint(0x1f469), String.fromCodePoint(0x200d), String.fromCodePoint(0x1f4bb)]
+    const flag = (letters: string) => String.fromCodePoint(...Array.from(letters, (letter) => 0x1f1e6 + letter.charCodeAt(0) - 65))
 
     it.each([
       // The selected text is outside the change: it stays selected.
@@ -335,6 +339,9 @@ describe('MarkdownEditor', () => {
       // The same text was added and it is not known which one was selected: a cursor at the change.
       ['the same word added on its line', 'Buy [rice] today', 'Buy| rice and rice today'],
       ['one of two such words removed on its line', 'Buy rice and [rice] today', 'Buy| rice today'],
+      ['one of two such words removed before a word with the same first letter', 'Buy [rice], rice, rolls', 'Buy rice|, rolls'],
+      ['one of three such words removed, two of them selected', 'Buy [rice, rice], rice, rolls', 'Buy rice, rice|, rolls'],
+      ['a third such word added, two of them selected', '[rice rice] today', '|rice rice rice today'],
       ['a line changed above it and the same word added below it', 'List\nBuy [rice]', '|Food\nBuy rice\nCheck rice'],
       ['a line changed below it and the same word added above it', '[rice] first\nBuy eggs', 'rice |last\nrice first\nBuy milk'],
       ['the line below it replaced by the same word on its line', 'Buy [rice]\nEggs', 'Buy rice| and rice'],
@@ -378,6 +385,14 @@ describe('MarkdownEditor', () => {
       ['an emoji replaced by one with the same first half', `a ${GRINNING} o|n b`, `a |${SMILING} off b`],
       ['a selected emoji replaced by one with the same second half', `a [${GRINNING}] b`, `a |${NEUTRAL_KING} b`],
       ['an emoji added after one with the same second half', `[${GRINNING}z]`, `${GRINNING}|${NEUTRAL_KING}z`],
+      // Nor inside an emoji made of several characters.
+      ['a skin tone added to a selected emoji', `OK [${THUMB}] b`, `OK |${THUMB}${TONE} b`],
+      ['a skin tone removed from a selected emoji', `OK [${THUMB}${TONE}] b`, `OK |${THUMB} b`],
+      ['a skin tone added to an emoji before a cursor', `OK ${THUMB}| b`, `OK ${THUMB}${TONE}| b`],
+      ['a selected emoji joined to one added after it', `OK [${WOMAN}]`, `OK |${WOMAN}${JOINER}${LAPTOP}`],
+      ['a selected emoji joined to one added before it', `[${LAPTOP}] b`, `|${WOMAN}${JOINER}${LAPTOP} b`],
+      ['a flag replaced by one with the same first letter', `a ${flag('FR')} o|n b`, `a |${flag('FI')} off b`],
+      ['a letter of a flag removed, so that the selected flag is now read as two others', `${flag('US')}[${flag('DE')}]`, `|${flag('SDE')}`],
     ])('%s', (_name, before, after) => {
       const start = placed(before)
       const expected = placed(after)
