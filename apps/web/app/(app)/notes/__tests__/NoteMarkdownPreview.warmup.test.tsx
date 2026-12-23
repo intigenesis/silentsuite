@@ -12,7 +12,7 @@ const BODY = 'A **normal** note'
 // The wait before the busy box shows its placeholder bars (about 300 ms in the plan).
 const BARS_AFTER_MS = 300
 
-describe('warmNoteMarkdownWorker (N471, AC2)', () => {
+describe('warmNoteMarkdownWorker', () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })
@@ -93,7 +93,7 @@ describe('warmNoteMarkdownWorker (N471, AC2)', () => {
   })
 })
 
-describe('the busy box placeholder bars (N471, AC6)', () => {
+describe('the busy box placeholder bars', () => {
   beforeEach(() => {
     resetNotePreviewPendingForTests()
     vi.useFakeTimers()

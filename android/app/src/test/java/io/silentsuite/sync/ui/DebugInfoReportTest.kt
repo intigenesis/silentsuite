@@ -3,6 +3,8 @@ package io.silentsuite.sync.ui
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import at.bitfire.ical4android.TaskProvider.ProviderName
+import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SyncStops
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,6 +100,50 @@ class DebugInfoReportTest {
     }
 
     @Test
+    fun agesAreRelativeAndNeverNegative() {
+        val now = 1_000_000_000_000L
+        val minute = 60_000L
+        assertEquals("less than a minute ago", age(now - 59_000, now))
+        assertEquals("1 min ago", age(now - minute, now))
+        assertEquals("119 min ago", age(now - 119 * minute, now))
+        assertEquals("2 h ago", age(now - 120 * minute, now))
+        assertEquals("47 h ago", age(now - 47 * 60 * minute, now))
+        assertEquals("2 days ago", age(now - 48 * 60 * minute, now))
+        assertEquals("in the future (device clock changed)", age(now + 1, now))
+    }
+
+    @Test
+    fun syncHistoryShowsResultsAndStatesButNoIdentifiers() {
+        val now = 1_000_000_000_000L
+        assertEquals("Notes: last success never",
+            syncHistoryLine("Notes", SyncStatusStore.Status(), now, running = false, waiting = false))
+        val line = syncHistoryLine("Calendar", SyncStatusStore.Status(
+            lastSuccessAt = now - 26 * 3_600_000L,
+            lastFailureAt = now - 5 * 60_000L,
+            lastFailureCategory = SyncStatusStore.FailureCategory.UNKNOWN,
+            activeRequestId = "request-id",
+            activeAttemptId = "attempt-id",
+            attemptStartedAt = now - 180_000L,
+            attemptRequestId = "attempt-request-id",
+            structuralStorageFailure = true,
+        ), now, running = true, waiting = true, stops = SyncStops.Stops(3, now - 60_000L))
+        assertEquals("Calendar: last success 26 h ago, last failure 5 min ago (UNKNOWN), " +
+            "stopped early 3x (all accounts), last 1 min ago, " +
+            "unfinished attempt started 3 min ago, status record damaged, running now, waiting to start", line)
+        assertFalse(line.contains("-id"))
+    }
+
+    @Test
+    fun systemCodesReadAsWordsAndUnknownOnesKeepTheirNumber() {
+        assertEquals("restricted", standbyBucket(45))
+        assertEquals("active", standbyBucket(10))
+        assertEquals("other (99)", standbyBucket(99))
+        assertEquals("low memory", exitReason(3))
+        assertEquals("not responding", exitReason(6))
+        assertEquals("reason 99", exitReason(99))
+    }
+
+    @Test
     fun reportSourceLeavesOutDeviceInstallerAuthorityAndCaller() {
         val source = File("src/main/java/io/silentsuite/sync/ui/DebugInfoActivity.kt").readText()
 
@@ -105,6 +151,8 @@ class DebugInfoReportTest {
                 "Build.MODEL", "Build.DEVICE", "Build.DISPLAY", "Build.MANUFACTURER",
                 "getInstallerPackageName", "getInstallSourceInfo",
                 "KEY_AUTHORITY", "KEY_CALLER", "Sentry",
+                // An app stop's description and trace are free text from the system.
+                "it.description", "traceInputStream", "processStateSummary", "activeNetworkInfo",
         ))
             assertFalse("DebugInfoActivity must not use $forbidden", source.contains(forbidden))
     }

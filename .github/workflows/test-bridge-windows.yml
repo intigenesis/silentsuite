@@ -21,6 +21,9 @@ on:
       - 'tests/test_windows_installer_static.py'
       - '.github/workflows/test-bridge-windows.yml'
 
+permissions:
+  contents: read
+
 # A newer push to the same pull request cancels its superseded run. Every other
 # event gets a group of its own run, so main pushes and manual dispatches are
 # never cancelled.

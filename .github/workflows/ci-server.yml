@@ -359,6 +359,11 @@ jobs:
           if [ "$status" -eq 5 ]; then echo "No postgres_only tests collected."; exit 0; fi
           exit "$status"
 
+      # Calendar wakes depend on locking and commit order, so their ordinary tests run here too.
+      - name: Run the calendar wake tests on PostgreSQL
+        working-directory: server
+        run: python -m pytest etebase_server/fastapi/test_calendar_wake.py -m "not postgres_only" -v --tb=short
+
   self-host-contracts:
     name: Self-Host Release Contracts
     runs-on: ubuntu-latest

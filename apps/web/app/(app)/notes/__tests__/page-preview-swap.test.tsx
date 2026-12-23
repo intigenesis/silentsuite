@@ -1,4 +1,4 @@
-// N471: the swap from the loading box to the preview's own busy box is one commit in a real Suspense boundary, so the
+// The swap from the loading box to the preview's own busy box is one commit in a real Suspense boundary, so the
 // placeholder bars count their 300 ms from the press, not from the swap. (The unit tests mount the second box by hand;
 // this one lets React and next/dynamic do it.)
 import { act, fireEvent, screen } from '@testing-library/react'

@@ -48,29 +48,37 @@ afterEach(() => {
 })
 
 describe('Android first-open sync choice', () => {
-  it('preselects the recommendations, shows Notes without a switch and saves the exact choice', async () => {
+  it.each([
+    ['Android apps', 'androidOnly'],
+    ['SilentSuite only', 'webOnly'],
+  ])('saves %s only after confirmation', async (label, mode) => {
     const bridge = install(true)
     renderSetup()
-    const calendar = screen.getByRole('group', { name: 'Calendar' })
-    expect((calendar.querySelector('input[value="androidOnly"]') as HTMLInputElement).checked).toBe(true)
-    expect((screen.getByRole('group', { name: 'Contacts' }).querySelector('input[value="androidOnly"]') as HTMLInputElement).checked).toBe(true)
-    const tasks = screen.getByRole('group', { name: 'Tasks' })
-    expect((tasks.querySelector('input[value="webOnly"]') as HTMLInputElement).checked).toBe(true)
-    expect(screen.getByRole('radio', { name: 'Synced to the phone app (Not recommended)' })).toBe(tasks.querySelector('input[value="androidOnly"]'))
-    expect(screen.getByText('Notes')).toBeTruthy()
-    expect(screen.queryByRole('group', { name: 'Notes' })).toBeNull()
-    expect(screen.getByText('Other allowed apps can read phone copies. Change this anytime in Settings.')).toBeTruthy()
-
-    fireEvent.click(tasks.querySelector('input[value="androidOnly"]')!)
+    expect(screen.getByRole('heading', { name: 'Welcome to SilentSuite' })).toBeTruthy()
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
+    expect(screen.getByRole('radio', { name: 'Android apps' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: label }))
+    expect(screen.getByRole('radio', { name: label })).toBeChecked()
+    expect(bridge.commands).toHaveLength(0)
+    expect(!!screen.queryByText(/Other apps with permission/)).toBe(mode === 'androidOnly')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await waitFor(() => expect(bridge.commands).toHaveLength(1))
-    expect(bridge.commands[0]).toMatchObject({
-      operation: 'saveSetupModes',
-      args: { calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'androidOnly' },
-    })
-    expect(Object.keys(bridge.commands[0].args).sort()).toEqual(['calendar', 'contacts', 'tasks'])
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(bridge.commands[0].operation).toBe('saveSetupModes')
+    expect(bridge.commands[0].args).toEqual({ calendar: mode, contacts: mode, tasks: 'webOnly' })
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('keeps individual choices under Advanced and leaves Notes alone', async () => {
+    const bridge = install(true)
+    renderSetup()
+    fireEvent.click(screen.getByText('Advanced'))
+    fireEvent.change(screen.getByLabelText('Contacts'), { target: { value: 'webOnly' } })
+    fireEvent.change(screen.getByLabelText('Tasks'), { target: { value: 'androidOnly' } })
+    expect(screen.getByText('Custom settings')).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: 'Notes' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(bridge.commands).toHaveLength(1))
+    expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'webOnly', tasks: 'androidOnly' })
   })
 
   it('stays on the page with a retry message when Android refuses or is absent', async () => {

@@ -95,6 +95,23 @@ UPLOAD_WITH = {
     "retention-days": 1,
     "overwrite": True,
 }
+# The producer job also cross-builds the sync policy library, so it uploads the phone test APK too: its
+# own file and name, same-repository pull requests only. Etebase consumers never download it.
+POLICY_TEST_UPLOAD = {
+    "name": "Upload test-only sync policy APK",
+    "if": (
+        "github.event_name == 'pull_request' && "
+        "github.event.pull_request.head.repo.full_name == github.repository"
+    ),
+    "uses": UPLOAD,
+    "with": {
+        "name": "sync-policy-test-only-arm64-${{ github.sha }}",
+        "path": "${{ runner.temp }}/sync-policy-test-only/sync-policy-test-only-arm64.apk",
+        "if-no-files-found": "error",
+        "retention-days": 3,
+        "overwrite": True,
+    },
+}
 CONCURRENCY = {
     "group": (
         "${{ github.workflow }}-${{ github.event_name == 'pull_request' && "
@@ -145,6 +162,7 @@ GATE_PLACEMENT_VIOLATION = "build-pr: dependency-result gate must immediately fo
 REPORT_CONDITION_VIOLATION = "build-pr: only the two report uploads may carry a step condition"
 BUILD_PR_CONTINUE_VIOLATION = "build-pr: must not continue on error"
 
+POLICY_TEST_UPLOAD_VIOLATION = f"{PRODUCER}: must upload the test-only APK exactly as reviewed"
 CONCURRENCY_VIOLATION = "concurrency: must cancel only superseded pull_request runs in workflow-and-PR groups"
 
 
@@ -265,9 +283,11 @@ def ci_speed_violations(workflow: dict) -> list[str]:
         build = _index(steps, lambda step: _run(step).strip() == BUILD_SCRIPT)
         native = _index(steps, _is_native_verify)
         record = _index(steps, lambda step: _run(step).strip() == RECORD)
-        upload = _index(steps, lambda step: _uses(step) == UPLOAD)
+        upload = _index(steps, lambda step: _uses(step) == UPLOAD and step != POLICY_TEST_UPLOAD)
         if None in (build, native, record, upload) or not build < native < record < upload == len(steps) - 1:
             violations.append(f"{PRODUCER}: producer must build, verify, record, then upload last")
+        if steps.count(POLICY_TEST_UPLOAD) != 1:
+            violations.append(POLICY_TEST_UPLOAD_VIOLATION)
         last = steps[-1] if steps else {}
         if _uses(last) != UPLOAD or last.get("with") != UPLOAD_WITH:
             violations.append(f"{PRODUCER}: last step must be the pinned overwrite upload of the fixed staging folder")
@@ -507,6 +527,10 @@ def _mutation(workflow: dict, case: str) -> None:
         jobs[PRODUCER]["steps"][-1]["with"]["overwrite"] = False
     elif case == "upload-not-last":
         jobs[PRODUCER]["steps"].append({"name": "After upload", "run": "true"})
+    elif case == "policy-test-upload-unconditional":
+        del _step_named(jobs[PRODUCER], POLICY_TEST_UPLOAD["name"])["if"]
+    elif case == "policy-test-upload-wider-path":
+        _step_named(jobs[PRODUCER], POLICY_TEST_UPLOAD["name"])["with"]["path"] = "${{ runner.temp }}"
     elif case == "producer-needs-conscrypt":
         jobs[PRODUCER]["needs"] = ["signing-policy", CHANGES_JOB, "conscrypt-r28"]
     elif case == "static-job-waits":
@@ -580,6 +604,8 @@ MUTATIONS = {
     "job-level-concurrency": "build-pr: must not override concurrency",
     "upload-without-overwrite": f"{PRODUCER}: last step must be the pinned overwrite upload of the fixed staging folder",
     "upload-not-last": f"{PRODUCER}: producer must build, verify, record, then upload last",
+    "policy-test-upload-unconditional": POLICY_TEST_UPLOAD_VIOLATION,
+    "policy-test-upload-wider-path": POLICY_TEST_UPLOAD_VIOLATION,
     "producer-needs-conscrypt": f"{PRODUCER}: producer must need only signing-policy",
     "static-job-waits": f"{STATIC_JOB}: must not depend on another job",
     "static-job-conditional": f"{STATIC_JOB}: must not be conditional",

@@ -36,23 +36,21 @@ it('keeps the previous success distinct from an error and a new request', async 
   let snapshot = sample
   const commands = install(command => {
     if (command.operation === 'readSystemSync') return snapshot
-    if (command.operation === 'syncSystemType') snapshot = { ...sample, label: 'REQUESTED' }
     return null
   })
   renderWithIntl(<AndroidSystemSync type="calendar" />)
   expect(await screen.findByText('Check your connection')).toBeInTheDocument()
-  expect(screen.getByText(/Last successful sync/)).toBeInTheDocument()
+  expect(screen.getByText(/Last successful sync/)).not.toHaveTextContent('2023')
   expect(screen.getByText('Read only')).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: /All synced types/ })).toHaveAttribute('href', '/settings/android/#system-sync')
+  expect(screen.getByRole('link', { name: 'Sync interval 30 minutes All synced types' })).toHaveAttribute('href', '/settings/android/#system-sync')
   fireEvent.click(screen.getByRole('button', { name: 'Open calendar app' }))
-  const sync = screen.getByRole('button', { name: 'Sync now' })
-  await waitFor(() => expect(sync).toBeEnabled())
-  fireEvent.click(sync)
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Open calendar app' })).toBeEnabled())
+  snapshot = { ...sample, label: 'REQUESTED' }
+  fireEvent(window, new Event('systemsyncchange'))
   expect(await screen.findByText('Sync requested')).toBeInTheDocument()
-  expect(sync).toBeDisabled()
   expect(commands.filter(c => c.operation !== 'readSystemSync')).toMatchObject([
     { operation: 'openSystemApp', args: { type: 'calendar' } },
-    { operation: 'syncSystemType', args: { type: 'calendar' } },
   ])
 })
 
@@ -64,7 +62,7 @@ it('offers permission repair and refreshes the contacts tab on return', async ()
   } : null)
   renderWithIntl(<AndroidSystemSync type="contacts" />)
   const repair = await screen.findByRole('button', { name: 'Check permissions' })
-  expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
   expect(screen.getByText('Manually')).toBeInTheDocument()
   fireEvent.click(repair)
   expect(commands[1]).toMatchObject({ operation: 'openIntegrationPermissions', args: { type: 'contacts' } })
@@ -154,6 +152,7 @@ it('distinguishes a missing task provider from missing collection data', async (
   renderWithIntl(<AndroidSystemSync type="tasks" />)
   expect(await screen.findByText('Install a compatible tasks app')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Open tasks app' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
   expect(screen.getByText('Device auto-sync is off')).toBeInTheDocument()
   expect(screen.getByText('No collections yet.')).toBeInTheDocument()
 })
@@ -163,4 +162,26 @@ it.each([{ type: 'contacts' }, { unexpected: true }])('refuses a mismatched snap
   renderWithIntl(<AndroidSystemSync type="calendar" />)
   expect(await screen.findByText('Sync information is unavailable.')).toBeInTheDocument()
   expect(screen.queryByText('Family')).toBeNull()
+})
+
+it('fills free space with the fifth calendar and preserves zero counts and colors', async () => {
+  const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 320, 48))
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe() { this.callback() }
+    disconnect() {}
+  })
+  try {
+    install(command => {
+      if (command.operation !== 'readSystemSync') throw new Error()
+      const offset = command.args.offset
+      return { ...sample, total: 5, offset, collections: Array.from({ length: offset ? 1 : 4 }, (_, i) =>
+        ({ name: 'Calendar ' + (offset + i), removed: false, readOnly: false, itemCount: offset ? 0 : 7, color: '#123456' })) }
+    })
+    renderWithIntl(<AndroidSystemSync type="calendar" />)
+    const last = await screen.findByText('Calendar 4')
+    expect(last.parentElement?.querySelector('svg')).toHaveStyle({ color: '#123456' })
+    expect(screen.getByText('0')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  } finally { rect.mockRestore() }
 })

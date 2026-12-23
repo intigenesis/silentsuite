@@ -1,4 +1,4 @@
-// N471: once the warm-up has fetched the preview's code, the first Preview renders it at once. A next/dynamic
+// Once the warm-up has fetched the preview's code, the first Preview renders it at once. A next/dynamic
 // component suspends on its first render even when its code is here, and React then shows the loading
 // placeholder for at least 300 ms (measured: the first Preview took 330 ms in every browser and network
 // profile with only the placeholder), so the page uses the warmed-up component directly.

@@ -262,9 +262,27 @@ class DeviceSignOutRuntimeTest {
         val row = mainRow("changed", session = "kept-session")
         val revoked = mutableListOf<String>()
         DepartingSession.revoker = { session, _ -> revoked += session; DepartingSession.Outcome.ENDED }
-        dirtyContact(addressBook(row))
+        val book = addressBook(row)
+        val contact = dirtyContact(book)
+        // A successful insert alone does not establish that the account-scoped
+        // inventory sees the edit while Android is processing account changes.
+        fun assertPendingContact(stage: String) {
+            assertTrue("$stage: address book disappeared", book in manager.getAccountsByType(book.type))
+            val uri = ContentUris.withAppendedId(ContactsContract.RawContacts.CONTENT_URI, contact)
+            val columns = arrayOf(ContactsContract.RawContacts.ACCOUNT_NAME, ContactsContract.RawContacts.ACCOUNT_TYPE,
+                ContactsContract.RawContacts.DIRTY)
+            requireNotNull(context.contentResolver.query(uri, columns, null, null, null)).use { cursor ->
+                assertTrue("$stage: provider contact missing", cursor.moveToFirst())
+                assertTrue("$stage: wrong address book", cursor.getString(0) == book.name && cursor.getString(1) == book.type)
+                assertTrue("$stage: provider edit no longer pending", cursor.getInt(2) != 0)
+            }
+            val keys = requireNotNull(DeviceSignOut.nativeKeys(context, row)) { "$stage: inventory unreadable" }
+            assertTrue("$stage: contact missing from pending edits", "con:$contact" in keys)
+        }
+        assertPendingContact("Before sign-out")
         assertEquals(CurrentAccountSignOutState.ChangesFound, signOut(row, emptySet()))
         assertTrue(present(row))
+        assertPendingContact("After refusal")
         assertEquals("kept-session", manager.getUserData(Account(row.name, row.type), AccountSettings.KEY_ETEBASE_SESSION))
         assertTrue(revoked.isEmpty())
         assertNull(DeviceSignOut.readMarker(context))

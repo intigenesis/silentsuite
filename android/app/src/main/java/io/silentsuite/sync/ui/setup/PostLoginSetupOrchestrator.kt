@@ -64,6 +64,7 @@ object PostLoginSetupOrchestrator {
         val userDecision: UserDecision = UserDecision.NONE,
         val permissions: Map<Integration, PermissionEvidence> = emptyMap(),
         val initialSyncRequestId: String? = null,
+        val appOnlySetup: Boolean = false,
     )
 
     sealed class Decision {
@@ -166,7 +167,13 @@ object PostLoginSetupOrchestrator {
         }
 
         return when (input.userDecision) {
-            UserDecision.NONE -> Decision.AwaitIntegrationDecision
+            // Continue on the welcome page already confirmed this choice. An empty
+            // permissions map alone can also mean legacy setup has no collections.
+            UserDecision.NONE -> if (input.appOnlySetup && input.permissions.isEmpty()) {
+                continueWithPermissions(input)
+            } else {
+                Decision.AwaitIntegrationDecision
+            }
             UserDecision.SKIP_INTEGRATIONS -> Decision.BeginInitialSync(limited = true)
             UserDecision.CONTINUE -> continueWithPermissions(input)
             UserDecision.RETRY_INVENTORY,

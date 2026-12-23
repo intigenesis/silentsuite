@@ -1,18 +1,19 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { deviceTimezone, timezoneDisplayName, zonesShowDifferentTimes } from '@/app/lib/tz'
+import { deviceTimezone, shortTimezoneLabel, timezoneDisplayName, zonesShowDifferentTimes } from '@/app/lib/tz'
 
 interface CalendarTimezoneNoteProps {
   /** Zone the calendar shows times in (the synced preference, or the device zone). */
   displayTz: string
   /** Date the calendar is showing; picks the right offset around DST changes. */
   refDate: Date
+  compact?: boolean
   className?: string
 }
 
 /** Quiet "Times in <zone>" note; names the device zone too when its clock reads differently. */
-export function CalendarTimezoneNote({ displayTz, refDate, className = '' }: CalendarTimezoneNoteProps) {
+export function CalendarTimezoneNote({ displayTz, refDate, compact, className = '' }: CalendarTimezoneNoteProps) {
   const t = useTranslations('CalendarTimezone')
   const deviceTz = deviceTimezone()
   const zone = timezoneDisplayName(displayTz, refDate)
@@ -20,6 +21,20 @@ export function CalendarTimezoneNote({ displayTz, refDate, className = '' }: Cal
   const text = differs
     ? t('timesInWithDevice', { zone, device: timezoneDisplayName(deviceTz, refDate) })
     : t('timesIn', { zone })
+  if (compact) {
+    if (!differs) return null
+    return (
+      <span className={`text-xs font-medium text-amber-700 dark:text-amber-400 ${className}`} title={text}>
+        <span className="sr-only">{text}</span>
+        <span aria-hidden="true">
+          {t('timesInWithDevice', {
+            zone: shortTimezoneLabel(displayTz, refDate),
+            device: shortTimezoneLabel(deviceTz, refDate),
+          })}
+        </span>
+      </span>
+    )
+  }
   return (
     <span
       className={`min-w-0 truncate text-xs ${

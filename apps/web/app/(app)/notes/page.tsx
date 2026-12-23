@@ -19,7 +19,7 @@ import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '
 import { NOTE_CONTROL, NOTE_CONTROL_HEIGHT } from './note-control'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
-import { ArrowLeft, Eye, Folder, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
+import { ArrowLeft, Eye, Folder, Layers, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { DateFormat, Note, TimeFormat } from '@silentsuite/core'
 import {
@@ -2075,7 +2075,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               inline text lets the label wrap under the title on narrow phones. It takes focus
               only from code, as the last place left when a row or button is gone. */}
           <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-[rgb(var(--foreground))]">
-            {t('title')}
+            <span className={isAndroidBundle ? 'sr-only' : undefined}>{t('title')}</span>
             {' '}
             <span
               data-testid="notes-experimental-label"
@@ -2092,7 +2092,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             aria-label={collectionsT('manageNotebooks')}
             className="touch-target rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2 md:hidden"
           >
-            <Folder className="h-5 w-5" />
+            {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
           </button>
           {/* Notebooks are managed in the sidebar; while it is collapsed this reveals it.
               Hidden below md with a variant, because the size class also sets display
@@ -2105,7 +2105,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               title={collectionsT('manageNotebooks')}
               className={`${NOTE_CONTROL} max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
             >
-              <Folder className="h-5 w-5" />
+              {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
             </button>
           )}
           {renderNewNoteButton(newNoteRef, focusHeaderNewNoteLost)}
@@ -2148,7 +2148,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             />
           ) : (
             <>
-              <div className="relative mb-2">
+              {!isAndroidBundle && <div className="relative mb-2">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
                 <input
                   type="search"
@@ -2160,7 +2160,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                   autoComplete="off"
                   className={`w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-2 pl-9 pr-3 text-sm ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]`}
                 />
-              </div>
+              </div>}
               {listedNotes.length === 0 ? (
                 query.trim() ? (
                   <NotesEmptyState

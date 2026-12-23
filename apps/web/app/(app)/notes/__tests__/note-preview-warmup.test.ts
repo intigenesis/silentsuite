@@ -1,4 +1,4 @@
-// N471: a warm-up whose import fails (offline, a lost chunk) leaves Preview as it was: no unhandled rejection and
+// A warm-up whose import fails (offline, a lost chunk) leaves Preview as it was: no unhandled rejection and
 // no preview component taken from the warm-up, so the page falls back to its own lazy import.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {

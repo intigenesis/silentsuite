@@ -3,7 +3,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 import { useSyncFailures } from '@/app/lib/sync-activity'
-import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { ACTIVITY_DOMAINS } from '@/app/lib/activity-log'
@@ -57,6 +59,7 @@ function getTooltipText(t: Translate, status: SyncStatus, lastSyncedAt: Date | n
 
 export function SyncIndicator() {
   const t = useTranslations('SharedSync')
+  const android = useTranslations('AndroidSettings')
   const syncStatus = useSyncStore((s) => s.syncStatus)
   const lastSyncedAt = useSyncStore((s) => s.lastSyncedAt)
   const error = useSyncStore((s) => s.error)
@@ -78,10 +81,67 @@ export function SyncIndicator() {
   const isError = syncStatus === 'error'
   const needsAttention = syncStatus === 'synced' && heldQueueCount > 0
   const syncedWarning = syncStatus === 'synced' && (partialLoad || needsAttention)
-  const handleSync = useCallback(() => {
+  const handleSync = useCallback(async () => {
     if (isSyncing || isOffline) return
     simulateSyncCycle()
-  }, [isSyncing, isOffline, simulateSyncCycle])
+    if (!isAndroidBundle) return
+    const epoch = getAccountEpoch()
+    const client = connectAndroidSettings()
+    if (!client) return showErrorToast(android('controlUnavailable'))
+    try {
+      await client.request({ operation: 'syncAll', args: {} })
+    } catch {
+      if (isCurrentAccountEpoch(epoch)) showErrorToast(android('controlUnavailable'))
+    } finally {
+      client.close()
+    }
+  }, [isSyncing, isOffline, simulateSyncCycle, android])
+
+  useEffect(() => {
+    if (!isAndroidBundle || isSyncing || isOffline) return
+    const main = document.getElementById('main-content')
+    if (!main) return
+    let start: Touch | undefined
+    let distance = 0
+    function cancel() {
+      start = undefined
+      distance = 0
+    }
+    function begin(event: TouchEvent) {
+      cancel()
+      if (event.touches.length !== 1 || !(event.target instanceof Element) ||
+        event.target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return
+      // Lists inside the shell often own their own scroll position.
+      for (let node: Element | null = event.target; node; node = node.parentElement) {
+        if (node.scrollTop > 0) return
+        if (node === main) break
+      }
+      start = event.touches[0]
+    }
+    function move(event: TouchEvent) {
+      if (document.body.classList.contains('is-drag-moving')) return cancel()
+      const touch = event.touches[0]
+      if (!start || !touch || event.touches.length !== 1 || event.defaultPrevented) return cancel()
+      distance = touch.clientY - start.clientY
+      if (distance < 0 || Math.abs(touch.clientX - start.clientX) > distance) return cancel()
+      if (event.cancelable) event.preventDefault()
+    }
+    function end() {
+      // Match the web gesture's 80px threshold after 50% resistance.
+      if (distance >= 160) void handleSync()
+      cancel()
+    }
+    main.addEventListener('touchstart', begin, { passive: true })
+    main.addEventListener('touchmove', move, { passive: false })
+    main.addEventListener('touchend', end)
+    main.addEventListener('touchcancel', cancel)
+    return () => {
+      main.removeEventListener('touchstart', begin)
+      main.removeEventListener('touchmove', move)
+      main.removeEventListener('touchend', end)
+      main.removeEventListener('touchcancel', cancel)
+    }
+  }, [handleSync, isSyncing, isOffline])
 
   // Update tooltip text on an interval while visible so relative times stay fresh
   useEffect(() => {

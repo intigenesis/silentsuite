@@ -286,9 +286,13 @@ class PostLoginSetupActivity : BaseActivity() {
 
     private fun orchestrationInput(): PostLoginSetupOrchestrator.Input {
         val ownership = ownership()
+        val current = state()
         return PostLoginSetupOrchestrator.Input(
-            state = state(),
+            state = current,
             ownership = ownership,
+            appOnlySetup = current == PostLoginSetupState.PERMISSIONS &&
+                ownership == PostLoginSetupOrchestrator.Ownership.EXACT &&
+                accountCreationId?.let { SystemSyncPolicy(applicationContext).choseAppOnlyAtSetup(account, it) } == true,
             bootstrapSucceeded = App.postLoginBootstrapSucceeded,
             syncConfiguration = model.syncConfigurationOutcome(),
             inventory = model.inventoryOutcome,

@@ -29,4 +29,16 @@ if [[ -n "$navigation_mode" ]]; then
   fi
 fi
 
+# On API 35 the unlock key sent at boot sometimes takes longer than Android's five second input timeout.
+# Most runs in which the app never got window focus started that way, so a leftover "not responding"
+# dialog is the likely cause. Print what has focus, close such a dialog and prevent new ones. The app is
+# not installed yet. If it hangs during a test, Android now kills it, which still fails the run.
+if [[ "$api_level" == "35" ]]; then
+  adb shell settings put global hide_error_dialogs 1
+  echo "Window focus and last ANR before the tests:"
+  adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+  adb shell dumpsys window lastanr | grep -E 'no ANR|ANR time|at fault|Reason:' || true
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
+fi
+
 exec bash "$(dirname "$0")/run-focused-runtime-tests.sh" "$api_level" "$shard"

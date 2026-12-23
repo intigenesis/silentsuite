@@ -1,5 +1,6 @@
 'use client'
 
+import { SearchAllSetting } from '@/app/components/android-search'
 import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
 import { AppLockSetting } from './app-lock-setting'
@@ -36,6 +37,7 @@ function ExperimentalSettings() {
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
       </div>
       {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
+      {isAndroidBundle && <SearchAllSetting />}
       {isAndroidBundle && <OfflineCopySetting />}
       {isIOSStore && <AppLockSetting />}
       {isIOSStore && <IOSRemindersSetting />}

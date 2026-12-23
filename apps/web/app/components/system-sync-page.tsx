@@ -3,11 +3,11 @@
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, CalendarDays, CheckCircle2, ChevronRight, ExternalLink, ListChecks, RefreshCw, Users } from 'lucide-react'
+import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, ListChecks, RefreshCw, Users } from 'lucide-react'
 import { AndroidSettingsError, connectAndroidSettings, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 
 type Snapshot = AndroidSettingsResult<'readSystemSync'>
-type Action = 'syncSystemType' | 'openSystemApp' | 'openIntegrationPermissions'
+type Action = 'openSystemApp' | 'openIntegrationPermissions'
 
 export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   const t = useTranslations('SystemSync')
@@ -59,7 +59,6 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
       setActionError(null)
       try {
         await client.request({ operation: action, args: { type } })
-        if (active && action === 'syncSystemType') refresh()
       } catch (error) {
         if (active && !(error instanceof AndroidSettingsError && error.code === 'cancelled')) setActionError(action)
       } finally {
@@ -92,19 +91,19 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   )
   return <SystemSyncPage data={snapshot} busy={busy} settingsHref="/settings/android/#system-sync"
     error={actionError ? actionError === 'openSystemApp' ? t('noApp') : settings('changeFailed') : null}
-    onOpen={() => controls.current?.run('openSystemApp')} onSync={() => controls.current?.run('syncSystemType')}
+    onOpen={() => controls.current?.run('openSystemApp')}
     onRepair={() => controls.current?.run('openIntegrationPermissions')} onMore={() => controls.current?.more()} />
 }
 
 const icons = { calendar: CalendarDays, contacts: Users, tasks: ListChecks }
-const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-60'
+const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-2 py-2 sm:px-4 text-sm font-medium disabled:opacity-60'
 const secondary = button + ' border border-[rgb(var(--border))] hover:bg-[rgb(var(--background))]'
 const muted = 'text-sm text-[rgb(var(--muted))]'
 
 /** One read-only view for a type whose data is maintained by the device. */
-export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onSync, onRepair, onMore }: {
+export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepair, onMore }: {
   data: Snapshot; busy: boolean; error: string | null; settingsHref: string
-  onOpen: () => void; onSync: () => void; onRepair: () => void; onMore: () => void
+  onOpen: () => void; onRepair: () => void; onMore: () => void
 }) {
   const t = useTranslations('SystemSync')
   const settings = useTranslations('AndroidSettings')
@@ -116,52 +115,69 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onSync
   const interval = data.interval === -1 ? settings('manual')
     : data.interval % 3600 === 0 ? settings('hours', { count: data.interval / 3600 })
     : settings('minutes', { count: data.interval / 60 })
+  const more = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const button = more.current
+    if (!button || typeof ResizeObserver === 'undefined') return
+    const fill = () => {
+      const row = button.parentElement?.querySelector('li')?.getBoundingClientRect()
+      if (!row?.height) return
+      const bottom = window.innerHeight
+      if (button.getBoundingClientRect().top + row.height <= bottom) onMore()
+    }
+    const observer = new ResizeObserver(fill)
+    observer.observe(button.parentElement!)
+    window.addEventListener('resize', fill)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', fill)
+    }
+  }, [data, onMore])
   const last = data.lastSuccessAt ? new Date(data.lastSuccessAt) : null
 
   return (
     <section className="mx-auto max-w-xl space-y-6 py-2 text-[rgb(var(--foreground))] md:py-6">
       <div className="space-y-4 rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 sm:p-5">
-        <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <Icon aria-hidden className="h-5 w-5 shrink-0" />{t(`title.${data.type}`)}
-        </h2>
         <div role="status" className="space-y-1">
           <p className="flex items-center gap-2 font-medium">
             <StatusIcon aria-hidden className={`h-4 w-4 shrink-0 ${active ? 'motion-safe:animate-spin' : data.label === 'SYNCED' ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
             {t(`status.${data.label}`)}
           </p>
-          {last && <p className={muted}>{t('lastSuccess', { time: last.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>}
+          {last && <p className={muted}>{t('lastSuccess', { time: last.toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })}</p>}
           {!data.master && data.label !== 'SYNC_PAUSED' && <p className={muted}>{t('status.SYNC_PAUSED')}</p>}
           {data.master && !data.automatic && data.interval > 0 && <p className={muted}>{settings('automaticSyncOff')}</p>}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {data.provider && <button type="button" className={button + ' bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
-            disabled={busy} onClick={onOpen}>{t(`open.${data.type}`)}<ExternalLink aria-hidden size={16} /></button>}
-          {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
-          <button type="button" className={secondary} disabled={busy || !data.canSync || active} onClick={onSync}>
-            <RefreshCw aria-hidden size={16} />{t('syncNow')}
-          </button>
+        <div className="flex items-center justify-between gap-2 [overflow-wrap:anywhere]">
+          {data.provider && <button type="button" className={button + ' text-balance bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
+            disabled={busy} onClick={onOpen}>{t(`open.${data.type}`)}<ExternalLink aria-hidden size={16} className="shrink-0" /></button>}
+          <Link href={settingsHref} aria-label={`${settings('syncInterval')} ${interval} ${t('allTypes')}`}
+            className="flex min-h-11 max-w-[46%] shrink-0 items-center gap-1 text-sm">
+            <span>
+              {interval}
+              <span className="block text-xs text-[rgb(var(--muted))]">{t('allTypes')}</span>
+            </span>
+            <ChevronRight aria-hidden size={16} className="shrink-0" />
+          </Link>
         </div>
+        {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
         {error && <p role="alert" className="text-sm">{error}</p>}
-        <Link href={settingsHref} className="flex min-h-11 items-center gap-2 border-t border-[rgb(var(--border))] pt-3 text-sm">
-          <span className="flex-1">{settings('syncInterval')}<span className={muted + ' block'}>{t('allTypes')}</span></span>
-          {interval}<ChevronRight aria-hidden size={16} />
-        </Link>
       </div>
       <div className="px-1">
         <h3 className="mb-2 font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>
         {data.total === null ? <p className={muted}>{data.label === 'CHECKING' ? t('status.CHECKING') : t('loadFailed')}</p>
           : data.total === 0 ? <p className={muted}>{t('empty')}</p> : (
-            <ul className="divide-y divide-[rgb(var(--border))]">
+            <ul className="space-y-1">
               {data.collections.map((item, index) => (
                 <li key={index} className="flex min-h-12 items-center gap-3 py-3 text-sm">
-                  <Icon aria-hidden size={17} className="shrink-0 text-[rgb(var(--muted))]" />
+                  <Icon aria-hidden style={{ color: item.color }} size={17} className="shrink-0 text-[rgb(var(--muted))]" />
                   <bdi className="flex-1 [overflow-wrap:anywhere]">{item.name || t('untitled')}</bdi>
+                  {item.itemCount !== undefined && <span className={muted + ' tabular-nums'}>{item.itemCount.toLocaleString(locale)}</span>}
                   {(item.removed || item.readOnly) && <span className={muted}>{item.removed ? t('removed') : t('readOnly')}</span>}
                 </li>
               ))}
             </ul>
           )}
-        {data.total !== null && data.collections.length < data.total && <button type="button" className={secondary} onClick={onMore}>{t('more')}</button>}
+        {data.total !== null && data.collections.length < data.total && <button ref={more} type="button" className="mx-auto flex min-h-11 items-center gap-1 text-sm text-[rgb(var(--primary-text))]" onClick={onMore}>{t('more')}<ChevronDown aria-hidden size={16} /></button>}
       </div>
     </section>
   )

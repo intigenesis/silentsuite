@@ -10,7 +10,7 @@ import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ChevronDown, ChevronRight, Plus, RefreshCcw } from 'lucide-react'
 import type { CollectionAccessLevel } from '@silentsuite/core'
-import { ExternalSharingLink, type ExternalShareOptions } from '@/app/lib/outbound-caldav/settings-entry'
+import { SharingTabs } from '@/app/lib/outbound-caldav/settings-entry'
 import { isManagedBirthdayCalendar, useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
 import { useHiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import {
@@ -19,7 +19,7 @@ import {
   type PendingCollectionInvite,
 } from '@/app/stores/use-etebase-store'
 import { CollectionDialog } from './collection-dialog'
-import { ShareChooser, ShareDialog, type ShareForm } from './share-dialog'
+import { ShareDialog, type ShareForm } from './share-dialog'
 import { FingerprintConfirmDialog } from './sharing-dialogs'
 import {
   ACCESS_LEVEL_LABELS,
@@ -85,24 +85,6 @@ function sameUidSet(a: readonly string[], b: readonly string[]): boolean {
 const secondaryButton = 'max-md:min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] disabled:opacity-50'
 const primaryButton = 'max-md:min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[rgb(var(--primary-strong))] px-3 py-1.5 text-xs font-medium text-white hover:bg-[rgb(var(--primary-strong-hover))] disabled:opacity-50'
 const groupLabelClass = 'px-1 text-[11px] font-semibold uppercase tracking-wide text-[rgb(var(--muted))]'
-
-function ShareButton({ external, onShare }: { external?: ExternalShareOptions; onShare: () => void }) {
-  const [choosing, setChoosing] = useState(false)
-  const close = () => setChoosing(false)
-  useEffect(() => {
-    if (!external) setChoosing(false)
-  }, [external])
-
-  return <>
-    <button type="button" onClick={external ? () => setChoosing(true) : onShare} className={primaryButton}>
-      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-      Share
-    </button>
-    {choosing && external && (
-      <ShareChooser {...external} onClose={close} onNative={() => { close(); onShare() }} />
-    )}
-  </>
-}
 
 export default function SharingSettingsPage() {
   const free = useAuthStore(s => s.hostedPlan === 'free')
@@ -619,8 +601,6 @@ export default function SharingSettingsPage() {
   ) : null
   const sheetOpen = shareOpen || openCard !== null
 
-  const shareButton = (external?: ExternalShareOptions) => <ShareButton external={external} onShare={openShare} />
-
   const renderGroups = (list: typeof rows) => groupCards(list).map((group) => (
     <div key={group.type} className="space-y-1">
       <p className={groupLabelClass}>{GROUP_LABELS[group.type]}</p>
@@ -650,6 +630,7 @@ export default function SharingSettingsPage() {
 
   return (
     <div className="space-y-6">
+      {!isAndroidBundle && !isIOSStore && <SharingTabs current="people" />}
       <div className="space-y-2">
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
@@ -665,8 +646,10 @@ export default function SharingSettingsPage() {
         {free ? <>
           <PremiumPrompt>Free lets you accept one encrypted share. With Premium, you can also invite others and share through DAV.</PremiumPrompt>
           {!isAndroidBundle && !isIOSStore && <DesktopBrowserLink href="/settings/external-sharing" className={secondaryButton}>Manage existing shares</DesktopBrowserLink>}
-        </>
-          : isAndroidBundle || isIOSStore ? shareButton() : <ExternalSharingLink>{shareButton}</ExternalSharingLink>}
+        </> : <button type="button" onClick={openShare} className={primaryButton}>
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          Share
+        </button>}
       </div>
 
       {!sheetOpen && status}

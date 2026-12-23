@@ -9,6 +9,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
@@ -52,11 +54,19 @@ open class BaseActivity : AppCompatActivity() {
         return false
     }
 
+    // The bundled page can override Android's night mode. Keep its choice across onResume.
+    protected var webDarkTheme: Boolean? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            applyReadableSystemBars()
+        }
+
     private fun applyReadableSystemBars() {
-        val systemBarColor = ContextCompat.getColor(this, R.color.semantic_system_bar)
-        // The navigation bar blends into the page: semantic_background resolves to the light
-        // page by day and the dark page at night, like the theme's navigationBarColor below 35.
-        val pageColor = ContextCompat.getColor(this, R.color.semantic_background)
+        val webDark = webDarkTheme
+        val statusColor = ContextCompat.getColor(this,
+            if (webDark == false) R.color.semantic_on_system_bar else R.color.semantic_system_bar)
+        val navigationColor = if (webDark != null) statusColor else ContextCompat.getColor(this, R.color.semantic_background)
         val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
@@ -65,15 +75,22 @@ open class BaseActivity : AppCompatActivity() {
 
         if (Build.VERSION.SDK_INT >= 35) {
             window.setNavigationBarContrastEnforced(false)
-            installSystemBarScrims(systemBarColor, pageColor)
+            installSystemBarScrims(statusColor, navigationColor)
+        } else if (webDark != null) {
+            // Before API 35 AndroidX can draw both opaque bars directly.
+            val style = if (webDark) SystemBarStyle.dark(statusColor)
+                else SystemBarStyle.light(statusColor, statusColor)
+            enableEdgeToEdge(style, style)
         }
-        // The navy status bar requires light clock/battery/connectivity icons. Explicitly
-        // clear the light status appearance so edge-to-edge defaults or theme inheritance
-        // cannot leave dark icons on it. Native navigation glyphs follow the page: dark on the
-        // light page, light on the dark page.
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = !nightMode
+            if (webDark == null) {
+                // Native screens always use a navy status bar above the page.
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = !nightMode
+            } else {
+                isAppearanceLightStatusBars = !webDark
+                isAppearanceLightNavigationBars = !webDark
+            }
         }
     }
 
@@ -86,9 +103,8 @@ open class BaseActivity : AppCompatActivity() {
                     it.isClickable = false
                     it.isFocusable = false
                     it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    it.setBackgroundColor(color)
                     overlay.addView(it, FrameLayout.LayoutParams(0, 0))
-                })
+                }).apply { setBackgroundColor(color) }
             }
         statusBarScrims = scrims(statusBarScrims, STATUS_BAR_SCRIM_TAG, statusColor)
         navigationBarScrims = scrims(navigationBarScrims, NAVIGATION_BAR_SCRIM_TAG, navigationColor)

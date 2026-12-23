@@ -84,17 +84,16 @@ class ContactTest {
 
     @Test
     fun fromReaderLenientRecoversValidCardsWhenOneIsMalformed() {
-        // The middle card has a property line with no colon, which is
-        // syntactically invalid and rejected by ez-vcard. The valid cards on
-        // either side must still be imported.
+        // The block scanner finds the VCARD prefix, but ez-vcard ignores
+        // the misspelled component, leaving no card to import.
         val vcard = """
             BEGIN:VCARD
             VERSION:4.0
             FN:Alice
             END:VCARD
-            BEGIN:VCARD
+            BEGIN:VCARDX
             VERSION:4.0
-            NoColonLine
+            FN:Broken
             END:VCARD
             BEGIN:VCARD
             VERSION:4.0
@@ -105,6 +104,14 @@ class ContactTest {
         assertEquals(2, result.contacts.size)
         assertEquals(1, result.failed)
         assertEquals(listOf("Alice", "Bob"), result.contacts.mapNotNull { it.displayName }.sorted())
+    }
+
+    @Test
+    fun fromReaderLenientKeepsCardWithMalformedProperty() {
+        val vcard = "BEGIN:VCARD\r\nVERSION:4.0\r\nNoColonLine\r\nFN:Alice\r\nEND:VCARD"
+        val result = Contact.fromReaderLenient(StringReader(vcard), null)
+        assertEquals(0, result.failed)
+        assertEquals("Alice", result.contacts.single().displayName)
     }
 
     @Test
@@ -565,6 +572,13 @@ class ContactTest {
         assertNotNull(c.unknownProperties)
         assertTrue(c.unknownProperties!!.contains("X-CUSTOM-OEM-FIELD"))
         assertFalse(c.unknownProperties!!.contains("X-SILENTSUITE-FAVORITE"))
+    }
+
+    @Test
+    fun testFavoriteConsumesMixedCaseDuplicates() {
+        val c = parseInline("X-SILENTSUITE-FAVORITE:0", "item3.x-SilentSuite-Favorite;TYPE=pref:", " 1")
+        assertTrue(c.favorite)
+        assertFalse(c.unknownProperties.orEmpty().contains("X-SILENTSUITE-FAVORITE", ignoreCase = true))
     }
 
     @Test

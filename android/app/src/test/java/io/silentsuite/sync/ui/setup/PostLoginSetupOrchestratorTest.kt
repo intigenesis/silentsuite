@@ -138,6 +138,31 @@ class PostLoginSetupOrchestratorTest {
     }
 
     @Test
+    fun `an explicit app-only setup continues without offering Android access after inventory`() {
+        fun next(inventory: PostLoginSetupOrchestrator.InventoryOutcome) =
+            PostLoginSetupOrchestrator.decide(
+                PostLoginSetupOrchestrator.Input(
+                    state = PostLoginSetupState.PERMISSIONS,
+                    ownership = exact,
+                    bootstrapSucceeded = true,
+                    inventory = inventory,
+                    appOnlySetup = true,
+                )
+            )
+
+        assertEquals(PostLoginSetupOrchestrator.Decision.LoadInventory, next(notStarted))
+        assertEquals(PostLoginSetupOrchestrator.Decision.BeginInitialSync(limited = false), next(usable))
+        assertEquals(
+            PostLoginSetupOrchestrator.Decision.BeginInitialSync(limited = true),
+            next(PostLoginSetupOrchestrator.InventoryOutcome.LIMITED),
+        )
+        assertEquals(
+            PostLoginSetupOrchestrator.Decision.ShowInventoryRecovery,
+            next(PostLoginSetupOrchestrator.InventoryOutcome.RECOVERY),
+        )
+    }
+
+    @Test
     fun `every user decision is admitted only at its durable decision point`() {
         val expectedAtPermissions = mapOf(
             PostLoginSetupOrchestrator.UserDecision.NONE to

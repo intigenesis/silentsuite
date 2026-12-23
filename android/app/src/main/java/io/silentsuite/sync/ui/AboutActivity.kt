@@ -194,6 +194,12 @@ class AboutActivity : BaseActivity() {
                 "OkHttp", null, "https://square.github.io/okhttp/",
                 "Square, Inc.", R.string.about_license_info_no_warranty, "apache2.html"
         ), ComponentInfo(
+                "Tink", null, "https://github.com/tink-crypto/tink-java",
+                "Google LLC", R.string.about_license_info_no_warranty, "apache2.html"
+        ), ComponentInfo(
+                "UnifiedPush Android connector", null, "https://codeberg.org/UnifiedPush/android-connector",
+                "UnifiedPush", R.string.about_license_info_no_warranty, "apache2.html"
+        ), ComponentInfo(
                 "Project Lombok", null, "https://projectlombok.org/",
                 "The Project Lombok Authors", R.string.about_license_info_no_warranty, "mit.html"
         ))

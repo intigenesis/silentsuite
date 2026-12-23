@@ -23,10 +23,10 @@ from tests.test_macos_dav_discovery import (
 GOOD_UIDS = ("contact-good-1", "contact-good-2")
 BAD_UID = "contact-unreadable"
 BAD_NAME = "Private Unreadable Name"
-# A legacy file: photo the web import wrote as inline base64; vobject cannot decode it.
+# A line without a property name; vobject cannot parse the card.
 BAD_CONTENT = (
     "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:" + BAD_UID + "\r\nFN:" + BAD_NAME + "\r\n"
-    "PHOTO;ENCODING=b;TYPE=JPEG:file:///home/u/x.jpg\r\nEND:VCARD"
+    "home/u/x.jpg\r\nEND:VCARD"
 )
 
 SYNC_REPORT = b"""<?xml version="1.0" encoding="utf-8"?>

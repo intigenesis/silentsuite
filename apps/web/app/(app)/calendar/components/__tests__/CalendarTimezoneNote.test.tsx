@@ -13,6 +13,19 @@ vi.mock('@/app/lib/tz', async (importOriginal) => ({
 const winter = new Date(Date.UTC(2026, 0, 15, 12))
 
 describe('CalendarTimezoneNote', () => {
+  it('omits the compact note when the clocks agree', () => {
+    device.tz = 'Europe/Paris'
+    const { container } = renderWithIntl(<CalendarTimezoneNote compact displayTz="Europe/Berlin" refDate={winter} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows short labels with full zone names for screen readers in compact mode', () => {
+    device.tz = 'America/New_York'
+    renderWithIntl(<CalendarTimezoneNote compact displayTz="Europe/Berlin" refDate={winter} />)
+    expect(screen.getByText('Times in GMT+1, this device: EST')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByText('Times in Europe/Berlin (GMT+1), this device: America/New York (EST)')).toHaveClass('sr-only')
+  })
+
   it('names the display zone quietly when the device shows the same time', () => {
     device.tz = 'Europe/Berlin'
     renderWithIntl(<CalendarTimezoneNote displayTz="Europe/Berlin" refDate={winter} />)

@@ -60,12 +60,12 @@ export default function AuthenticatedShell({ children }: { children: React.React
               {!isSelfHosted && degraded && <DegradedModeBanner />}
               {!isSelfHosted && readOnly && <ReadOnlyBanner />}
               <PendingSyncBanner />
-              <main id="main-content" className="relative z-0 flex-1 overflow-auto p-3 pb-20 md:p-4 md:pb-4 page-transition">
+              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:p-4' : 'p-3 pb-20 md:p-4 md:pb-4'}`}>
                 {children}
               </main>
             </div>
             <RightSidebarSlot />
-            <BottomNav />
+            {!isAndroidBundle && <BottomNav />}
             <FeedbackPrompt />
             <ToastContainer>
               <OfflineToast />

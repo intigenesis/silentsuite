@@ -25,6 +25,7 @@ from silentsuite_bridge.local_cache import (
     db,
     models,
 )
+from tests.mock_etebase import RemovedCollection
 
 BROKEN = "collection-broken"
 HEALTHY = "collection-healthy"
@@ -268,7 +269,7 @@ def test_removed_membership_with_pending_edit_does_not_stop_others(
     world = _World(tmp_path)
     pending = world.pending_edit(BROKEN)
     removal = _idle_page("list-1")
-    removal.removed_memberships = [BROKEN]
+    removal.removed_memberships = [RemovedCollection(BROKEN)]
     world.collection_pages.append(removal)
     world.item_mgrs[BROKEN].transaction.side_effect = NotFound("synthetic")
     world.col_mgr.upload.side_effect = NotFound("synthetic")
@@ -299,6 +300,30 @@ def test_removed_membership_with_pending_edit_does_not_stop_others(
         caplog.text
     )
     _assert_private(caplog)
+
+
+def test_failed_pull_keeps_items_until_the_server_reports_the_removal(tmp_path):
+    world = _World(tmp_path)
+    cached = world.pending_edit(BROKEN)
+    models.ItemEntity.update(dirty=False).where(
+        models.ItemEntity.id == cached.id
+    ).execute()
+    world.item_mgrs[BROKEN].list.side_effect = NotFound("synthetic")
+
+    # A refused or failed pull alone is no proof that access ended.
+    with pytest.raises(NotFound):
+        world.service.sync()
+    assert world.collection(BROKEN).deleted is False
+    assert [row.id for row in world.items(BROKEN)] == [cached.id]
+
+    removal = _idle_page("list-1")
+    removal.removed_memberships = [RemovedCollection(BROKEN)]
+    world.collection_pages.append(removal)
+    world.service.sync()
+
+    assert world.collection(BROKEN).deleted is True
+    assert world.items(BROKEN) == []
+    assert world.collection(HEALTHY).deleted is False
 
 
 def test_permission_restored_uploads_kept_edit_and_succeeds(tmp_path):

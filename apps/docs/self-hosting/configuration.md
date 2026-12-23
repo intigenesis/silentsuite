@@ -20,8 +20,9 @@ Compose and container runtime settings are environment variables in the `.env` f
 | `ETEBASE_MFA_ENROLLMENT_ENABLED` | No | `false` | Allows accounts to enroll an authenticator app as a second factor. Turning it off stops new enrollment only; accounts that already enrolled still need their second factor. See [Multi-factor authentication](#multi-factor-authentication). |
 | `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty | Base64url-encoded 32-byte key that encrypts authenticator secrets at rest. With no key the server refuses enrollment. Generate it once, back it up with the database and never commit it. |
 | `ETEBASE_WEBAUTHN_ORIGIN` | No | empty | One HTTPS web origin for [experimental security keys](#security-keys-for-web-sign-in). Leave empty to disable them. |
+| `ETEBASE_CALENDAR_WAKE_ORIGIN` | No | empty | The public ntfy server for [faster Android calendar updates](#faster-android-calendar-updates), such as `https://push.example.org`. Leave empty to turn them off. |
 
-After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `ETEBASE_WEBAUTHN_ORIGIN`, `SERVER_PORT`), recreate the server container:
+After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `ETEBASE_WEBAUTHN_ORIGIN`, `ETEBASE_CALENDAR_WAKE_ORIGIN`, `SERVER_PORT`), recreate the server container:
 
 ```bash
 docker compose up -d --force-recreate server
@@ -86,6 +87,41 @@ To add a key, users need an active authenticator and a compatible web client wit
 Before changing hosts, warn users, verify code sign-in and let them remove obsolete keys. A new hostname requires fresh registration. A port change keeps the same relying party ID. Either change interrupts pending key requests.
 
 To roll back, clear the origin on every server and verify code sign-in. Keep the upgraded schema, registered keys and MFA settings. Leave keys off until pending requests expire and all servers run a compatible version.
+
+## Faster Android calendar updates
+
+This option is experimental and off by default. Android phones normally look for calendar changes on a schedule. With this option your server can tell a phone that one of its calendars changed, through an [ntfy](https://ntfy.sh) server that you choose. The phone then runs a normal sync. Android can still delay that sync to save battery.
+
+Upgrade first. Then set the ntfy server in `.env` and recreate the server container:
+
+```bash
+ETEBASE_CALENDAR_WAKE_ORIGIN=https://push.example.org
+```
+
+Use `https://` and a lowercase domain name, without a port, path or trailing slash. Any other value stops the server at startup.
+
+**What you need**
+
+- An ntfy server that is reachable on port 443 with a valid certificate. The name must resolve only to public addresses, including one IPv4 address, also from inside your own network. SilentSuite refuses a name that resolves to a private address.
+- If your ntfy server denies anonymous access, allow anonymous writes to topics that start with `up`.
+- A SilentSuite Android version that offers the option, and the ntfy app on the phone with this server set as its default server. Exclude the ntfy app from battery optimization.
+
+The feature is being tested with ntfy server 2.38.4 and ntfy for Android 1.25.2. All users of your SilentSuite server use the same ntfy server. Each phone can register up to 200 calendars, each user up to 5 phones and each server up to 200 phones.
+
+**Who learns what**
+
+- Your SilentSuite server stores which collections the phone syncs as calendars, and the phone's push address. It still cannot read their names or contents.
+- The ntfy server sees the push address, your server's IP address and when a change was announced. The message is encrypted for the phone and names no account, calendar or event.
+
+To turn it off for everyone, clear the setting and recreate the server container. The server then deletes all registered push addresses. If you go back to an older release instead, that release ignores them.
+
+If updates do not arrive, look for `calendar_wake=` in the server log:
+
+| Log entry | Meaning |
+|---|---|
+| `private_origin` | The ntfy name resolves to a private address, or to no public IPv4 address. |
+| `unreachable` | The ntfy server did not answer in time, refused the connection, redirected or was overloaded. |
+| `rejected` | The ntfy server refused a message. Check its access rules. |
 
 ## Advanced Variables
 

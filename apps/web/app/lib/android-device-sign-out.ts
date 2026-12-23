@@ -5,7 +5,7 @@ import { captureSignOutAccount, readLocalOnlyChanges } from '@/app/lib/local-onl
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 /**
- * Sign-out in the Android web home ends everything on the device, and Android owns it: this opens the native
+ * Android handles sign-out for the current account on this device. The web home opens the native
  * question and sends only what the page alone knows, before the native screen covers (and pauses) it:
  * - how many changes exist only in this page's storage, or -1 when they cannot be counted (never 0 then);
  * - this page's own sync token, so Android can log it out once the account is gone. A page that shares the

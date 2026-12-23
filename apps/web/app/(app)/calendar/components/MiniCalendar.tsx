@@ -256,7 +256,7 @@ export function MiniCalendar() {
                   ? 'bg-[rgb(var(--primary))]/20 font-medium text-emerald-800 dark:text-emerald-400'
                   : cell.inCurrentMonth
                     ? 'text-[rgb(var(--foreground))] hover:bg-[rgb(var(--background))]'
-                    : 'text-[rgb(var(--muted))]/50 hover:bg-[rgb(var(--background))]'
+                    : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--background))]'
             }`}
           >
             {cell.date.getDate()}

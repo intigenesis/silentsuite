@@ -1,0 +1,1 @@
+When Android stops a sync partway, for example because the connection drops, SilentSuite no longer shows an error. The next sync picks up where it left off. Debug info now lists the last sync results, battery and network limits, and why Android last closed the app. It still leaves out account names and server addresses.

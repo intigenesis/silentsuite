@@ -1,9 +1,9 @@
-// N471 (AC7): the page stays on screen while the preview's code is still loading, with the busy box where
+// The page stays on screen while the preview's code is still loading, with the busy box where
 // the preview will be. Without a loading placeholder on the preview import, the preview's lazy component
 // suspends to the nearest Suspense boundary above the page, which in the browser hides the whole page until the
-// code arrives (measured in three engines, N471 mechanism.md). jsdom does not hide the page the way a browser
+// code arrives. jsdom does not hide the page the way a browser
 // does (the base leaves the preview column empty), so the failing check here is the busy box; the page-wide
-// blank itself is measured in a browser (timing.md).
+// blank itself is measured in a browser.
 import { act, fireEvent, screen } from '@testing-library/react'
 import { Suspense, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

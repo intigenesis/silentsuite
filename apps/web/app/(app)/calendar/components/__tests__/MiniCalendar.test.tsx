@@ -5,6 +5,7 @@ import { MiniCalendar } from '../MiniCalendar'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { composite, contrast, resolveTokens, tokenRgb } from '@/app/__tests__/theme-tokens'
 
 const storeMock = vi.hoisted(() => ({
   routerPush: vi.fn(),
@@ -381,4 +382,23 @@ it('moves by day and week without selecting until activation', () => {
   fireEvent.keyDown(days[index]!, { key: 'ArrowRight' })
   fireEvent.click(days[index + 1]!)
   expect(calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 4, 26))
+})
+
+it.each([
+  { dark: false },
+  { dark: true },
+  { dark: false, increaseContrast: true },
+  { dark: true, increaseContrast: true },
+])('keeps the days outside the current month readable: %o', (state) => {
+  storeMock.calendarState.currentDate = new Date(2026, 4, 25)
+  render(<MiniCalendar />)
+  const { className } = screen.getByRole('button', { name: 'Monday, June 1, 2026' })
+  const [, token, opacity] = /(?:^| )text-\[rgb\(var\(--([\w-]+)\)\)\](?:\/(\d+))?(?= |$)/.exec(className)!
+  const tokens = resolveTokens(state)
+  // The sidebar paints the surface behind the days; hovering a day paints the page background.
+  for (const name of ['surface', 'background']) {
+    const page = tokenRgb(tokens, name)
+    const text = composite(tokenRgb(tokens, token!), Number(opacity ?? 100) / 100, page)
+    expect(contrast(text, page), name).toBeGreaterThanOrEqual(4.5)
+  }
 })

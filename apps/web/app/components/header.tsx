@@ -6,10 +6,10 @@ import { usePathname } from 'next/navigation'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
-import { androidPageDomain, useAndroidPresentation } from '@/app/lib/android-presentation'
-import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import { AndroidDrawer } from './android-drawer'
+import { AndroidSearch } from './android-search'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { Crown, LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
+import { Crown, LogOut, Menu, Settings, Lock } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -34,8 +34,6 @@ const titleKeys: Record<string, 'calendar' | 'tasks' | 'notes' | 'contacts' | 's
 
 export function Header() {
   const pathname = usePathname()
-  const domain = androidPageDomain(pathname)
-  const presentation = useAndroidPresentation()
   const t = useTranslations('Navigation')
   const android = useTranslations('AndroidSettings')
   const chrome = useTranslations('SharedChrome')
@@ -83,7 +81,7 @@ export function Header() {
   // browser's tabs, so it counts them first; a count that fails counts as having
   // changes (#1113 D1).
   const logoutCheckRunning = useRef(false)
-  // In the Android web home, sign-out ends the whole device and Android asks the question.
+  // Android asks for confirmation before signing out the current account.
   useEffect(() => isAndroidBundle ? watchDeviceSignOutSync() : undefined, [])
   const handleLogout = async () => {
     if (logoutCheckRunning.current) return
@@ -104,19 +102,6 @@ export function Header() {
       setSignOutCheck({ account, changes })
     } finally {
       logoutCheckRunning.current = false
-    }
-  }
-
-  const openSyncOverview = async () => {
-    setMenuOpen(false)
-    const client = connectAndroidSettings()
-    if (!client) return showErrorToast(android('controlUnavailable'))
-    try {
-      await client.request({ operation: 'openSyncOverview', args: {} })
-    } catch {
-      showErrorToast(android('controlUnavailable'))
-    } finally {
-      client.close()
     }
   }
 
@@ -145,13 +130,17 @@ export function Header() {
   // The sidebars can leave a tablet header narrower than a phone. Size the extra
   // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className="relative z-40 [container-type:inline-size] flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm px-4">
-      {/* Mobile: show app branding since sidebar is hidden */}
+    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4 border-b'} border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
+
       <div className="flex min-w-0 items-center gap-2">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
+        {isAndroidBundle && <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-[rgb(var(--surface))]"
+          aria-label={chrome('userMenu')} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+          <Menu size={19} />
+        </button>}
+        {!isAndroidBundle && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
           <span className="h-7 w-7 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
-        </div>
-        <h1 className="truncate text-sm font-semibold text-[rgb(var(--foreground))]">
+        </div>}
+        <h1 className={`truncate text-sm text-[rgb(var(--foreground))] ${isAndroidBundle ? 'font-medium' : 'font-semibold'}`}>
           {title}
         </h1>
       </div>
@@ -170,15 +159,16 @@ export function Header() {
             <span className="hidden [@container(min-width:38rem)]:inline">{chrome('upgradePremium')}</span>
           </DesktopBrowserLink>
         )}
-        {(!domain || presentation[domain]) && <SyncIndicator />}
+        {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
+        <SyncIndicator />
         <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
           <Lock className="h-3 w-3 text-success-500" />
           <span className="text-[10px] font-medium text-success-500">{chrome('e2eEncrypted')}</span>
         </div>
-        <ThemeToggle />
+        {!isAndroidBundle && <ThemeToggle />}
 
         {/* User menu */}
-        <div ref={menuRef} className="relative">
+        {isAndroidBundle ? (menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />) : <div ref={menuRef} className="relative">
           <button
             ref={triggerRef}
             // Keep a pointer click on the trigger from closing on blur and reopening on click.
@@ -210,17 +200,7 @@ export function Header() {
                   {user?.email}
                 </p>
               </div>
-              {isAndroidBundle ? <button
-                type="button"
-                ref={(el) => { menuItemsRef.current[0] = el }}
-                onClick={openSyncOverview}
-                role="menuitem"
-                tabIndex={-1}
-                className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm [overflow-wrap:anywhere] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus:outline-none"
-              >
-                <RefreshCw className="h-4 w-4 shrink-0" />
-                {android('openSyncOverview')}
-              </button> : <DesktopBrowserLink
+              <DesktopBrowserLink
                 ref={(el) => { menuItemsRef.current[0] = el }}
                 href={isIOSStore ? "/settings" : "/settings/account"}
                 onClick={() => setMenuOpen(false)}
@@ -230,9 +210,9 @@ export function Header() {
               >
                 <Settings className="h-4 w-4" />
                 {chrome('accountSettings')}
-              </DesktopBrowserLink>}
+              </DesktopBrowserLink>
               <button
-                ref={(el) => { menuItemsRef.current[1] = el }}
+                ref={(el) => { menuItemsRef.current[2] = el }}
                 onClick={() => {
                   setMenuOpen(false)
                   void handleLogout()
@@ -242,11 +222,11 @@ export function Header() {
                 className="flex w-full items-center gap-2 px-3 py-2 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus:outline-none transition-colors"
               >
                 <LogOut className="h-4 w-4" />
-                {isAndroidBundle ? android('signOut') : chrome('logOut')}
+                {chrome('logOut')}
               </button>
             </div>
           )}
-        </div>
+        </div>}
       </div>
       {signOutCheck && (
         <SignOutDialog

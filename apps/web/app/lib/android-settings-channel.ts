@@ -42,7 +42,8 @@ export interface AndroidSettingsArgs {
   readTransfers: { offset: number }
   importCollection: { type: Integration; uid: string }
   exportData: { type: Integration; uid?: string } | { type: 'zip' }
-  readPresentation: NoArgs
+  readPresentation: { restored?: true }
+  readNavigation: NoArgs
   readSystemSync: { type: Integration; offset: number; revision: number }
   syncSystemType: { type: Integration }
   openSystemApp: { type: Integration }
@@ -50,6 +51,7 @@ export interface AndroidSettingsArgs {
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
   refreshAfterInvitation: NoArgs
+  syncAll: NoArgs
   openSyncOverview: NoArgs
   openAccountPicker: NoArgs
   addAccount: NoArgs
@@ -111,7 +113,16 @@ const integration = z.object({
   automatic: z.boolean(),
 }).strict()
 
+const systemLabel = z.enum([
+  'CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED', 'NEVER_SYNCED', 'SYNCED',
+  'INTERRUPTED', 'NETWORK', 'AUTHENTICATION', 'CONFIGURATION', 'PROVIDER', 'STORAGE',
+  'PARENT_REFRESH', 'CHILD_REMOVED', 'UNKNOWN', 'SYNC_PAUSED', 'PERMISSION_NEEDED',
+  'TASK_APP_NEEDED', 'SETUP_NEEDED',
+])
+const navigationEntry = z.object({ mode: z.enum(integrationModes), label: systemLabel.optional() }).strict()
+
 export const androidSettingsReadResults = {
+  readNavigation: z.object({ calendar: navigationEntry, contacts: navigationEntry, tasks: navigationEntry }).strict(),
   readTransfers: z.object({
     ready: z.array(z.enum(integrationTypes)).max(3),
     collections: z.array(z.object({
@@ -127,18 +138,15 @@ export const androidSettingsReadResults = {
   }).strict(),
   readSystemSync: z.object({
     type: z.enum(integrationTypes),
-    label: z.enum([
-      'CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED', 'NEVER_SYNCED', 'SYNCED',
-      'INTERRUPTED', 'NETWORK', 'AUTHENTICATION', 'CONFIGURATION', 'PROVIDER', 'STORAGE',
-      'PARENT_REFRESH', 'CHILD_REMOVED', 'UNKNOWN', 'SYNC_PAUSED', 'PERMISSION_NEEDED',
-      'TASK_APP_NEEDED', 'SETUP_NEEDED',
-    ]),
+    label: systemLabel,
     lastSuccessAt: z.number().int().positive().max(8640000000000000).nullable(),
     interval: z.union([z.literal(-1), z.number().int().positive()]),
     master: z.boolean(), automatic: z.boolean(), canSync: z.boolean(),
     provider: z.boolean(), permissionRequired: z.boolean(),
     collections: z.array(z.object({
       name: z.string().max(240), readOnly: z.boolean(), removed: z.boolean(),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      itemCount: z.number().int().nonnegative().max(2147483647).optional(),
     }).strict()).max(4),
     total: z.number().int().nonnegative().nullable(),
     offset: z.number().int().nonnegative(),

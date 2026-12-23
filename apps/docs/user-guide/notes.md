@@ -308,7 +308,7 @@ The owner of a shared notebook can make it read-only for you while you edit one 
 
 Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** shows as an icon only. On a phone with a note open, **Preview** sits in the bar at the top, to the right of the title, and **Note actions** ("...") sits beside it. On a computer, both are in the row with the notebook menu.
 
-The preview sets headings 1 to 6 apart from body text, and it keeps lines to the same width as the editor. A table or a code block wider than that scrolls sideways inside its own box, and on the web Tab reaches the box so the keyboard can scroll it. A table or code block that fits has nothing to scroll, so Tab skips it. On the web, a word longer than the line, such as a long address, breaks at the edge of the line.
+The preview sets headings 1 to 6 apart from body text, and it keeps lines to the same width as the editor. A table or a code block wider than that scrolls sideways inside its own box, so it stays within the preview. On the web, Tab reaches scrollable boxes and skips tables and code blocks that fit. The web preview also wraps a word longer than the line, such as a long address, at the edge of the line.
 
 The preview supports standard Markdown, such as headings, lists, links, code blocks, and quotes, plus tables, task lists (`- [ ]` and `- [x]`), and strikethrough (`~~text~~`). Task list checkboxes are read-only in the preview; to check or clear one, change the `[ ]` or `[x]` in the text.
 

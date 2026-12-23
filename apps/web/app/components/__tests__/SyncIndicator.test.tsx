@@ -7,9 +7,15 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getAccountEpoch, bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { recordSyncOutcome } from '@/app/lib/sync-activity'
+import { PullToRefresh } from '../PullToRefresh'
 import { SyncIndicator } from '../SyncIndicator'
 import type { SyncStatus } from '@silentsuite/core'
 
+const native = vi.hoisted(() => ({ android: false }))
+vi.mock('@/app/lib/android-bundle', async (original) => ({
+  ...await original<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return native.android },
+}))
 // Mock the sync store
 const mockSyncState = {
   syncStatus: 'synced' as SyncStatus,
@@ -36,6 +42,7 @@ vi.mock('@/app/lib/format-time-ago', () => ({
 
 describe('SyncIndicator', () => {
   beforeEach(() => {
+    native.android = false
     mockSyncState.syncStatus = 'synced'
     mockSyncState.lastSyncedAt = null
     mockSyncState.error = null
@@ -167,6 +174,53 @@ describe('SyncIndicator', () => {
     const button = screen.getByRole('button', { name: 'Sync now' })
     fireEvent.click(button)
     expect(mockSyncState.simulateSyncCycle).toHaveBeenCalledTimes(1)
+  })
+
+  it('requests the app and all enabled Android types once per header tap or pull', async () => {
+    native.android = true
+    const port = Object.assign(new EventTarget(), { postMessage: vi.fn((raw: string) => {
+      const { version, id } = JSON.parse(raw)
+      port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version, id, ok: true, result: null }) }))
+    }) })
+    vi.stubGlobal('silentSuiteAndroidSettings', port)
+    try {
+      renderWithIntl(<><SyncIndicator /><main id="main-content"><PullToRefresh><div>List</div></PullToRefresh></main></>)
+      const list = screen.getByText('List')
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sync now' })) })
+      expect(port.postMessage).toHaveBeenCalledTimes(1)
+      expect(mockSyncState.simulateSyncCycle).toHaveBeenCalledTimes(1)
+      fireEvent.touchStart(list, { touches: [{ clientX: 10, clientY: 10 }] })
+      fireEvent.touchMove(list, { touches: [{ clientX: 10, clientY: 180 }] })
+      await act(async () => { fireEvent.touchEnd(list) })
+      expect(mockSyncState.simulateSyncCycle).toHaveBeenCalledTimes(2)
+      expect(port.postMessage).toHaveBeenCalledTimes(2)
+      for (const [raw] of port.postMessage.mock.calls) {
+        expect(JSON.parse(raw)).toMatchObject({ operation: 'syncAll', args: {} })
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('ignores nested scrolling, horizontal swipes, short pulls and cancellation', () => {
+    native.android = true
+    renderWithIntl(<><SyncIndicator /><main id="main-content"><div><span>List</span></div></main></>)
+    const list = screen.getByText('List')
+    function pull(x: number, y: number, cancel = false) {
+      fireEvent.touchStart(list, { touches: [{ clientX: 0, clientY: 0 }] })
+      fireEvent.touchMove(list, { touches: [{ clientX: x, clientY: y }] })
+      if (cancel) fireEvent.touchCancel(list)
+      fireEvent.touchEnd(list)
+    }
+    list.parentElement!.scrollTop = 40
+    pull(0, 180)
+    list.parentElement!.scrollTop = 0
+    pull(220, 180)
+    pull(0, 80)
+    pull(0, 180, true)
+    document.body.classList.add('is-drag-moving')
+    try { pull(0, 180) } finally { document.body.classList.remove('is-drag-moving') }
+    expect(mockSyncState.simulateSyncCycle).not.toHaveBeenCalled()
   })
 
   it('shows a privacy-safe preference warning with the keyboard-accessible retry action', () => {

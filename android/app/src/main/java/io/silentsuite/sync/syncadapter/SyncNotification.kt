@@ -69,6 +69,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
         detailsIntent = Intent(context, NotificationHandlerActivity::class.java)
         detailsIntent.putExtra(DebugInfoActivity.KEY_THROWABLE, e)
         detailsIntent.putExtra(DebugInfoActivity.KEY_SYNC_AUTHORITY, authority)
+        detailsIntent.putExtra(DebugInfoActivity.KEY_ERROR_AT, System.currentTimeMillis())
         detailsIntent.data = Uri.parse("uri://" + javaClass.name + "/" + notificationTag)
     }
 

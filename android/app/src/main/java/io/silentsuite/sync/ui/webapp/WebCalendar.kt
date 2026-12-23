@@ -214,10 +214,11 @@ internal class WebCalendar private constructor(private val context: Context) {
     }
 
     @MainThread
-    fun open(context: Context, row: ExactAccountIdentity, home: Boolean = false): Boolean {
+    fun open(context: Context, row: ExactAccountIdentity, home: Boolean = false, upgrade: Boolean = false): Boolean {
         val profile = enabledProfile(row) ?: return false
         val existing = views[profile.name]?.firstOrNull { it.isInternalView() }
         if (existing != null) {
+            if (upgrade) return false // Leave an existing Calendar window and its navigation alone.
             if (existing === context) return true
             val task = context.getSystemService(ActivityManager::class.java)?.appTasks
                 ?.firstOrNull { it.taskInfo.taskId == existing.taskId } ?: return false
@@ -230,6 +231,7 @@ internal class WebCalendar private constructor(private val context: Context) {
         }
         val intent = if (home) WebAppActivity.homeIntent(context, row.account(), row.creationId)
             else WebAppActivity.newIntent(context, row.account(), row.creationId)
+        if (upgrade) intent.putExtra(WebAppActivity.EXTRA_UPGRADE, true)
         // Each profile has its own document task so repeat Open can foreground the exact writer.
         intent.data = Uri.Builder().scheme("silentsuite-webapp").authority(profile.name).build()
         // The launcher activity can finish when web home opens, so its document must stay in Recents.

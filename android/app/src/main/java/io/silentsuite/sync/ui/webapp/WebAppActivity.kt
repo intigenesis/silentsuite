@@ -92,6 +92,9 @@ class WebAppActivity : BaseActivity() {
     internal val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
     /** The first-open sync choice of a row still in setup. Every exit reports a [SetupOutcome]. */
     internal val isSetup get() = isInternalEntry && !isHome && intent.getBooleanExtra(EXTRA_SETUP, false)
+    private val upgrading get() = isInternalEntry && !isHome && !isSetup && intent.getBooleanExtra(EXTRA_UPGRADE, false)
+    private var upgradeDialog: androidx.appcompat.app.AlertDialog? = null
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(), resultRegistryForTesting ?: activityResultRegistry,
     ) {
@@ -166,12 +169,16 @@ class WebAppActivity : BaseActivity() {
             if (row == null || WebHome.setupPending(this, row) != true) return endSetup(SetupOutcome.STALE)
             if (!WebHome.canOpenSetup(row)) return endSetup(SetupOutcome.FAILED)
         }
-        if (!isHome && !calendar.canOpenInBuild()) return refuse(R.string.web_calendar_missing_bundle)
         if (name.isNullOrBlank() || type.isNullOrBlank() || creationId.isNullOrBlank()) {
             finish()
             return
         }
         val row = ExactAccountIdentity(type, name, creationId)
+        // Recents retains the original upgrade intent across process death. The saved
+        // account choice, scoped to this creation ID, decides whether it became home.
+        if (upgrading && WebHome.choice(this, row) == true) intent.putExtra(EXTRA_HOME, true)
+        if (!isHome && !calendar.canOpenInBuild()) return refuse(R.string.web_calendar_missing_bundle)
+        if (upgrading && !WebHome.canUpgrade(this, row)) return openNativeDashboard(row, leaveWeb = true)
         if (isHome) WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
         if (isHome && !WebHome.canOpen(this, row)) return openNativeDashboard(row, leaveWeb = true)
         val bundle = calendar.bundle() ?: return if (isHome) openNativeDashboard(row, leaveWeb = true)
@@ -215,6 +222,7 @@ class WebAppActivity : BaseActivity() {
         if (isHome) BackgroundRefresh.schedule(applicationContext)
         closeUnlessStillBound()
         if (isFinishing) return
+        if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)
         settingsChannel?.resume()
         homeStatus?.refresh()
     }
@@ -243,6 +251,7 @@ class WebAppActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        webView?.removeCallbacks(upgradeTimeout)
         settingsChannel?.pause()
         // The web view writes cookies to disk only now and then. Without this, a
         // sign-in refreshed just before the app is killed is lost and the next
@@ -266,6 +275,7 @@ class WebAppActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
+        upgradeDialog?.dismiss()
         if (listeningForAccounts) AccountManager.get(this).removeOnAccountsUpdatedListener(accountsListener)
         destroyWebView()
         EngineHost.webActivityDestroyed()
@@ -310,14 +320,25 @@ class WebAppActivity : BaseActivity() {
             saveFormData = false
         }
         val channel = try {
+            WebSystemBars.listen(view, bundle) { dark ->
+                if (webView === view) webDarkTheme = dark
+            }
             if (isInternalEntry && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 WebSettingsChannel(view, bundle, row, currentRow = {
                     resultIsStillBound(view, bundle, row, profile)
-                }, actions = WebSettingsActions(this, profile), setup = isSetup).also { it.register(lifecycleScope) }
+                }, actions = WebSettingsActions(this, profile), setup = isSetup,
+                    upgradeSession = if (upgrading) { restored ->
+                        view.post { onUpgradeSession(row, restored) }
+                    } else null,
+                ).also { it.register(lifecycleScope) }
             } else null
         } catch (_: RuntimeException) {
             view.destroy()
             return unsupportedWebView(row)
+        }
+        if (upgrading && channel == null) {
+            view.destroy()
+            return openNativeDashboard(row, leaveWeb = true)
         }
         if ((isHome || isSetup) && channel == null) {
             view.destroy()
@@ -387,10 +408,12 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                WebSystemBars.observeTheme(view)
                 channel?.pageCommitted(url)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                WebSystemBars.observeTheme(view)
                 channel?.pageFinished(url)
             }
 
@@ -439,6 +462,13 @@ class WebAppActivity : BaseActivity() {
         }
         setContentView(container)
         webView = view
+        // A broken page or missing bridge must never strand an existing user at sign-in.
+        if (upgrading) {
+            view.alpha = 0f
+            view.setOnTouchListener { _, _ -> true }
+            view.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            container.addView(android.widget.ProgressBar(this), 0)
+        }
         if (!isInternalEntry) WebCalendar.get().attachView(profile, this)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -448,6 +478,8 @@ class WebAppActivity : BaseActivity() {
                 val atLogin = url.isNullOrEmpty() || url == "about:blank" || Uri.parse(url).path == bundle.startPath
                 if (isSetup) {
                     endSetup(SetupOutcome.CANCELLED)
+                } else if (upgrading) {
+                    openNativeDashboard(row, leaveWeb = true)
                 } else if (view.canGoBack()) {
                     view.goBack()
                 } else if (isHome && (pageFailed || atLogin) && matchesBoundRow(row)) {
@@ -509,7 +541,8 @@ class WebAppActivity : BaseActivity() {
 
     /** A screen that cannot be shown: setup reports a failure, other entries explain or close. */
     private fun refuse(message: Int?) {
-        if (isSetup) endSetup(SetupOutcome.FAILED)
+        if (upgrading && boundRow != null) openNativeDashboard(checkNotNull(boundRow), leaveWeb = true)
+        else if (isSetup) endSetup(SetupOutcome.FAILED)
         else if (message == null) finish()
         else showMessage(message)
     }
@@ -542,6 +575,37 @@ class WebAppActivity : BaseActivity() {
     private fun openRecovery(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
         startActivity(WebRecoveryActivity.newIntent(this, row, reason))
         closeProfile()
+    }
+
+    private val upgradeTimeout = Runnable { boundRow?.let { onUpgradeSession(it, false) } }
+
+    private fun onUpgradeSession(row: ExactAccountIdentity, restored: Boolean) {
+        if (!upgrading || !matchesBoundRow(row) ||
+            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        if (!restored || settingsChannel?.onAppPage() != true || !WebHome.finishUpgrade(this, row)) return openNativeDashboard(row, leaveWeb = true)
+        intent.putExtra(EXTRA_HOME, true)
+        val view = checkNotNull(webView)
+        val container = view.parent as LinearLayout
+        container.removeViewAt(0)
+        homeStatus = WebHomeStatus(this, row, container).also { it.refresh() }
+        view.bringToFront()
+        view.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        view.setOnTouchListener(null)
+        view.alpha = 1f
+        ReminderDelivery.rebuild(this)
+        BackgroundRefresh.schedule(applicationContext)
+        upgradeDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.overview_upgrade_title)
+            .setMessage(R.string.overview_upgrade_message)
+            .setPositiveButton(R.string.overview_upgrade_next) { _, _ ->
+                upgradeDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.overview_upgrade_sync_title)
+                    .setMessage(R.string.overview_upgrade_sync)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+            .setNegativeButton(R.string.skip, null)
+            .show()
     }
 
     internal fun openNativeDashboard(row: ExactAccountIdentity, leaveWeb: Boolean) {
@@ -606,6 +670,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_CREATION_ID = "creationId"
         private const val STATE_TASK_REMINDER_HIDDEN = "webapp.task_reminder_hidden"
         private const val STATE_PROFILE = "webapp.profile"
+        internal const val EXTRA_UPGRADE = "webapp.upgrade"
         private const val EXTRA_HOME = "webapp.home"
         private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"

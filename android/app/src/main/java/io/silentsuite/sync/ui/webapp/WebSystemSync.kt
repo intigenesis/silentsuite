@@ -5,6 +5,7 @@ package io.silentsuite.sync.ui.webapp
 import android.accounts.Account
 import android.content.ContentResolver
 import androidx.lifecycle.ViewModelProvider
+import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
@@ -20,20 +21,41 @@ internal class WebSystemSync(private val activity: WebAppActivity, private val r
 
     init {
         model.initialize(activity, account, row.creationId)
+        model.countItemsFor = null // A retained model still needs a fresh load for this document.
         model.observe(activity) {
             revision++
             activity.systemSyncChanged()
         }
-        refresh()
     }
 
     fun refresh() = model.loadAccount()
+
+    // The drawer can see status across types, never another page’s collection data.
+    fun label(type: SystemSyncPolicy.Type, state: SystemSyncPolicy.Effective): String {
+        val info = model.value
+        val service = when (type) {
+            SystemSyncPolicy.Type.CALENDAR -> info?.caldav
+            SystemSyncPolicy.Type.CONTACTS -> info?.carddav
+            SystemSyncPolicy.Type.TASKS -> info?.taskdav
+        }
+        val status = systemDashboardState(service, state, ContentResolver.getMasterSyncAutomatically(), info?.loadFailed == true)
+        return presentAccountDashboard(status, null).label.name
+    }
 
     fun snapshot(request: WebSettingsProtocol.Request): JSONObject {
         val type = SystemSyncPolicy.Type.valueOf(request.string("type").uppercase())
         val policy = checkNotNull(SystemSyncPolicy(activity).read(account, row.creationId))
         val state = policy.types.getValue(type)
         check(policy.readable && state.mode == SystemSyncPolicy.Mode.ANDROID_ONLY)
+        val collectionType = when (type) {
+            SystemSyncPolicy.Type.CALENDAR -> CollectionInfo.Type.CALENDAR
+            SystemSyncPolicy.Type.CONTACTS -> CollectionInfo.Type.ADDRESS_BOOK
+            SystemSyncPolicy.Type.TASKS -> CollectionInfo.Type.TASKS
+        }
+        if (model.countItemsFor != collectionType) {
+            model.countItemsFor = collectionType
+            refresh()
+        }
         val info = model.value
         val service = when (type) {
             SystemSyncPolicy.Type.CALENDAR -> info?.caldav
@@ -50,7 +72,9 @@ internal class WebSystemSync(private val activity: WebAppActivity, private val r
         collections?.asSequence()?.drop(offset)?.take(4)?.forEach { item ->
             val name = item.displayName
             val preview = if (name.length <= 240) name else name.take(239).dropLastWhile { it.isHighSurrogate() } + "…"
-            items.put(JSONObject().put("name", preview).put("readOnly", item.isReadOnly).put("removed", item.removed))
+            items.put(JSONObject().put("name", preview).put("readOnly", item.isReadOnly).put("removed", item.removed)
+                .putOpt("color", item.color?.let { "#%06X".format(java.util.Locale.ROOT, it and 0xFFFFFF) })
+                .putOpt("itemCount", item.itemCount))
         }
         return JSONObject()
             .put("type", request.string("type"))

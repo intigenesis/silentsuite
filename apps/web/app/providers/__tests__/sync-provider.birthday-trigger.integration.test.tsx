@@ -61,6 +61,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
+import { contactSource } from '@/app/lib/contact-source'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { birthdayMarkerContent } from '@silentsuite/core'
 import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
@@ -131,6 +132,8 @@ describe('SyncProvider requests Birthdays generation after a successful contact 
       await waitFor(() => expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('loaded'))
       await waitFor(() => expect(useContactStore.getState().contacts.map((c) => c.id)).toEqual(['contact-1']))
       await waitFor(() => expect(birthdayMock.scheduleBirthdayReconcile).toHaveBeenCalled())
+      // The loaded record keeps the exact text it was read from, for a later save's proof.
+      expect(useContactStore.getState().contacts[0]![contactSource]).toBe(VCARD)
     } finally {
       unmount()
     }

@@ -67,6 +67,9 @@ class WebSignInActivity : BaseActivity() {
             WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(object : ServiceWorkerClient() {
                 override fun shouldInterceptRequest(request: WebResourceRequest) = WebBundleResponses.blocked()
             })
+            WebSystemBars.listen(view, bundle) { dark ->
+                if (webView === view) webDarkTheme = dark
+            }
             WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(bundle.originUrl)) { sender, message, origin, mainFrame, reply ->
                 if (sender === view && mainFrame && WebAppRequestPolicy.Origin.of(origin.toString()) == bundle.origin &&
                     message.type == WebMessageCompat.TYPE_STRING) receive(view, bundle, message.data, reply)
@@ -125,7 +128,12 @@ class WebSignInActivity : BaseActivity() {
                 verifiedLoad = -1
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                WebSystemBars.observeTheme(view)
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
+                WebSystemBars.observeTheme(view)
                 val (load, marker) = servedMarker ?: return
                 if (load != loads.get()) return
                 // An error page or a network document at the same address cannot carry this marker.

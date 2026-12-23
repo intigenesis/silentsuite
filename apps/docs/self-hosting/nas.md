@@ -27,7 +27,7 @@ SilentSuite listens on port `39128`. Put it behind your own HTTPS reverse proxy 
 ## Create your account
 
 1. Open your HTTPS address and choose **Sign up**.
-2. Enter the installation password. Read it over SSH: `sudo cat /path/to/silentsuite/installation-password/password.txt`.
+2. Enter the installation password. Read it over SSH: `sudo cat /path/to/silentsuite/installation-password/password.txt`. The startup log still shows the default CasaOS path. Use the folder you chose in step 1.
 3. Choose your own account password. It encrypts your data and cannot be recovered.
 
 Proxy settings, backup and restore (use your folder in place of `/DATA/AppData/silentsuite`): see the [CasaOS package notes](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/casaos/README.md).

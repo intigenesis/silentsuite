@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
-import { ChevronLeft, ChevronRight, Plus, Folder, PanelRightOpen, Search as SearchIcon } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, Folder, Layers, PanelRightOpen, Search as SearchIcon } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -38,6 +38,8 @@ import { RightSidebarPortal } from '@/app/components/right-sidebar'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
 import { floatingFromDisplay } from './lib/calendar-grid-events'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { toSearchResults } from './lib/search-results'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
@@ -334,6 +336,22 @@ function CalendarPageBody() {
     [currentDate, currentView, dateFormat, firstDayOfWeek, mobileCalendarMode],
   )
 
+  const compactDateLabel = useMemo(() => {
+    if (!isAndroidBundle) return
+    const view = mobileCalendarMode === 'agenda' ? currentView : mobileCalendarMode
+    if (!custom && view === 'month') {
+      return formatDate(currentDate, 'system', { month: 'short', year: 'numeric' }, locale)
+    }
+    const start = !custom && view === 'week' ? startOfWeek(currentDate, firstDayOfWeek) : currentDate
+    const days = custom?.days ?? (view === 'threeDay' ? 3 : 7)
+    // Format endpoints separately so Intl doesn't add both years across New Year.
+    const end = addDays(start, days - 1)
+    const formatter = new Intl.DateTimeFormat(formatLocale(locale), { month: 'short', day: 'numeric' })
+    return start.getFullYear() === end.getFullYear()
+      ? formatter.formatRange(start, end)
+      : `${formatter.format(start)}–${formatter.format(end)}`
+  }, [currentDate, currentView, custom, firstDayOfWeek, locale, mobileCalendarMode])
+
   const currentDateForNote = currentDate instanceof Date ? currentDate : new Date(currentDate)
 
   // The Place form starts on a day of the week on screen.
@@ -467,6 +485,33 @@ function CalendarPageBody() {
     }
   }
 
+  const searchFingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const navigation = useTranslations('Navigation')
+  const searchableEvents = useMemo(() => events.filter(event => visibleCalendarIds.has(event.calendarId ?? 'default')), [events, visibleCalendarIds])
+  const [linkedEvent, clearLinkedEvent] = useLinkedItemSelection('calendar', searchFingerprint, searchableEvents, isLoading,
+    () => showErrorToast(navigation('searchMissing')))
+  useEffect(() => {
+    if (!linkedEvent) return
+    const event = events.find(item => item.id === linkedEvent)
+    if (event) {
+      const result = toSearchResults([event], new Date(), userTz)[0]!
+      setCurrentDate(event.allDay ? new Date(result.startDate) : floatingFromDisplay(result.startDate, userTz))
+      setSelectedEvent(event.id)
+      setEventInstanceDate(result.instanceDate)
+    }
+    clearLinkedEvent(null)
+  }, [linkedEvent, events, userTz, setCurrentDate, setSelectedEvent, clearLinkedEvent])
+
+  const collectionButton = (
+    <button
+      onClick={() => setCollectionSheetOpen(true)}
+      className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))] transition-colors"
+      aria-label={t('manageCalendars')}
+    >
+      {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
+    </button>
+  )
+
   const searchResults = searchQuery.trim() !== '' ? (
     <div className="mt-2 max-w-md space-y-1">
       {visibleSearchResults.map(({ event: e, startDate, instanceDate }) => {
@@ -504,7 +549,7 @@ function CalendarPageBody() {
   ) : null
 
   return (
-    <div className="flex h-full flex-col gap-3">
+    <div className={`flex h-full flex-col ${isAndroidBundle ? 'gap-1 md:gap-3' : 'gap-3'}`}>
       {/* Desktop toolbar */}
       <div className="hidden md:flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -563,8 +608,13 @@ function CalendarPageBody() {
       </div>
 
       {/* Mobile toolbar */}
-      <div className="flex flex-col gap-2 md:hidden">
-        <div className="flex items-center justify-between">
+      <div className={`flex md:hidden ${isAndroidBundle ? 'shrink-0 flex-wrap items-center' : 'flex-col gap-2'}`}>
+        <div className={`flex items-center justify-between ${isAndroidBundle ? 'max-w-full grow basis-[max-content]' : ''}`}>
+          {isAndroidBundle && (
+            <h2 className="px-1 text-sm font-medium" title={customLabel ?? mobileDateLabel} aria-label={customLabel ?? mobileDateLabel}>
+              {compactDateLabel}
+            </h2>
+          )}
           <div className="flex items-center gap-1">
             <button
               onClick={() => navigate(-1, true)}
@@ -575,7 +625,7 @@ function CalendarPageBody() {
             </button>
             <button
               onClick={navigateToday}
-              className="max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-md px-3 text-sm font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] active:bg-[rgb(var(--border))] transition-colors"
+              className={`max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-md ${isAndroidBundle ? 'px-1' : 'px-3'} text-sm font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] active:bg-[rgb(var(--border))] transition-colors`}
             >
               {calendarText('today')}
             </button>
@@ -587,17 +637,36 @@ function CalendarPageBody() {
               <ChevronRight className="h-5 w-5" />
             </button>
           </div>
-          <button
-            onClick={() => setCollectionSheetOpen(true)}
-            className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))] transition-colors"
-            aria-label={t('manageCalendars')}
-          >
-            <Folder className="h-5 w-5" />
-          </button>
+          {!isAndroidBundle && collectionButton}
         </div>
-        <div className="flex items-center gap-2 px-1">
-          <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{customLabel ?? mobileDateLabel}</h2>
-          {!custom && mobileCalendarMode === 'agenda' && weekNumber !== null && (
+        <div className={isAndroidBundle ? 'flex min-w-0 grow basis-[9.5rem] items-center gap-1' : 'flex items-center gap-2 px-1'}>
+          {isAndroidBundle ? (
+            <select
+              aria-label={calendarText('mobileView')}
+              value={custom ? `custom:${custom.name}` : mobileCalendarMode}
+              onChange={event => {
+                const value = event.target.value
+                const builtIn = mobileViews.find(([view]) => view === value)
+                if (builtIn) {
+                  setSelectedView('')
+                  setMobileCalendarMode(builtIn[0])
+                } else {
+                  setSelectedView(value.slice('custom:'.length))
+                }
+              }}
+              className="min-h-11 min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 text-sm font-medium"
+            >
+              {mobileViews.map(([view, label]) => <option key={view} value={view}>{label}</option>)}
+              {enabled && views.length > 0 && (
+                <optgroup label={customText('title')}>
+                  {views.map(view => <option key={view.name} value={`custom:${view.name}`}>{view.name}</option>)}
+                </optgroup>
+              )}
+            </select>
+          ) : (
+            <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{customLabel ?? mobileDateLabel}</h2>
+          )}
+          {!isAndroidBundle && !custom && mobileCalendarMode === 'agenda' && weekNumber !== null && (
             <span
               className="rounded-md bg-[rgb(var(--surface))] px-2 py-0.5 text-xs font-medium text-[rgb(var(--muted))]"
               title={calendarText('calendarWeek')}
@@ -605,9 +674,10 @@ function CalendarPageBody() {
               {calendarText('week', { number: weekNumber })}
             </span>
           )}
+          {isAndroidBundle && collectionButton}
         </div>
-        <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} className="px-1" />
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={calendarText('mobileView')}>
+        <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} compact={isAndroidBundle} className={isAndroidBundle ? 'basis-full px-1 py-1' : 'px-1'} />
+        {!isAndroidBundle && <div className="flex flex-wrap items-center gap-1" role="group" aria-label={calendarText('mobileView')}>
           {mobileViews.map(([view, label]) => (
             <button
               key={view}
@@ -624,7 +694,7 @@ function CalendarPageBody() {
             </button>
           ))}
           {customPicker}
-        </div>
+        </div>}
       </div>
 
       <ConnectedCalendarStatus />
@@ -636,7 +706,7 @@ function CalendarPageBody() {
       ) : (
         <>
           {/* Search bar */}
-          <div className="px-1">
+          {!isAndroidBundle && <div className="px-1">
             <div className="hidden md:block">
               <div className="relative max-w-md">
                 <SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
@@ -667,7 +737,7 @@ function CalendarPageBody() {
               </div>
               {searchResults}
             </div>
-          </div>
+          </div>}
 
           {/* Desktop: schedule-x grid */}
           {!custom && <div className="hidden md:flex md:flex-1 md:min-h-0">
@@ -736,7 +806,7 @@ function CalendarPageBody() {
                 )}
               </PullToRefresh>
             ) : (
-              <div className="mobile-calendar-grid-scroll flex flex-1 min-h-[520px] overflow-x-auto overflow-y-hidden pb-1">
+              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? 'min-h-0' : 'min-h-[520px]'} overflow-x-auto overflow-y-hidden pb-1`}>
                 <CalendarGrid
                   key={mobileCalendarMode}
                   displayView={mobileCalendarMode}

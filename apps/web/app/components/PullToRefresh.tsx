@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 
 const PULL_THRESHOLD = 80
@@ -66,7 +67,8 @@ export function PullToRefresh({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const container = containerRef.current
-    if (!container) return
+    // Android handles pulls across the whole main area in SyncIndicator.
+    if (!container || isAndroidBundle) return
 
     container.addEventListener('touchstart', handleTouchStart, { passive: true })
     container.addEventListener('touchmove', handleTouchMove, { passive: false })

@@ -17,7 +17,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   if (isOverview) {
     return (
       <div className="mx-auto w-full max-w-4xl space-y-6">
-        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('settings')}</h2>
+        {!isAndroidBundle && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('settings')}</h2>}
         <div>{children}</div>
       </div>
     )

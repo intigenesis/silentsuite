@@ -36,6 +36,7 @@ internal class WebSettingsChannel(
     private val actions: WebSettingsActions,
     /** The first-open choice: admits only [SETUP_PATH] and only [Operation.saveSetupModes]. */
     private val setup: Boolean = false,
+    private val upgradeSession: ((Boolean) -> Unit)? = null,
 ) {
     private val protectedPaths = if (setup) setOf(SETUP_PATH) else appPaths
 
@@ -178,7 +179,7 @@ internal class WebSettingsChannel(
 
     fun systemSyncChanged() {
         val document = committed ?: return
-        if (admitted(document) && path(view.url) !in settingsPaths)
+        if (admitted(document))
             view.evaluateJavascript("window.dispatchEvent(new Event('systemsyncchange'))", null)
     }
 
@@ -223,7 +224,12 @@ internal class WebSettingsChannel(
             val load = document?.load
             val session = if (load != null && resumed && loads.get() == load && adoptedLoad != load &&
                 path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow())
-                actions.adoptSession(row) else null
+                if (upgradeSession != null) {
+                    // Login only asks after startup restore found no remembered session.
+                    upgradeSession.invoke(false)
+                    null
+                } else actions.adoptSession(row)
+            else null
             if (session == null || load == null) return send(reply, id, error = Error.UNAVAILABLE)
             adoptedLoad = load
             send(reply, id, JSONObject().put("session", session))
@@ -261,11 +267,18 @@ internal class WebSettingsChannel(
             (!request.operation.syncRepair || actions.repairsEnabled(row))
         actions.run(row, request, androidSettings, { sameRoute() && sameMode() }) { result, error ->
             if (sameRoute()) {
-                if (sameMode()) send(reply, id, result, error)
+                if (sameMode()) {
+                    // A shipped URL alone does not establish that the account restored.
+                    if (error == null && request.operation == Operation.readPresentation && request.args["restored"] == true)
+                        upgradeSession?.invoke(true)
+                    send(reply, id, result, error)
+                }
                 else send(reply, id, error = Error.UNAVAILABLE)
             }
         }
     }
+
+    fun onAppPage(): Boolean = committed?.let(::admitted) == true
 
     private fun admitted(document: Proof): Boolean {
         if (closed || !resumed || committed !== document || loads.get() != document.load) return false

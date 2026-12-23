@@ -63,6 +63,9 @@ fn contact_echo_protection_depends_on_access_and_revision() {
         assert_eq!(normal.action(&LIVE, pending()), APPLY);
         assert_eq!(normal.action(&DELETED, echo()), APPLY);
         assert_eq!(replay.action(&LIVE, pending()), keep);
+        let retry = listing(kind, false, &["another"]);
+        assert_eq!(retry.action(&LIVE, echo()), keep);
+        assert_eq!(retry.action(&LIVE, pending()), keep);
         let deletion = if writable { None } else { APPLY };
         assert_eq!(replay.action(&DELETED, pending()), deletion);
     }
@@ -133,7 +136,7 @@ impl Destination for Fake {
         Ok(())
     }
 
-    fn local(&mut self, _: &Item<'_>) -> Result<Local<'_>, ()> {
+    fn local<'a>(&'a mut self, _: &'a Item<'_>) -> Result<Local<'a>, ()> {
         Ok(Local {
             pending: self.dirty,
             ..Local::default()
@@ -239,7 +242,7 @@ fn missing_or_dirty_blocked_item_stays_unresolved() {
         let run = listing(Collection::Calendar, false, &["a"]);
         let items: &[Item<'_>] = if dirty { &[DELETED] } else { &[] };
         let page = run.apply_page(items, Some("end"), true, &mut dest);
-        assert!(matches!(page, Ok(Progress::Unresolved)));
+        assert!(matches!(page, Ok(Progress::Unresolved(1))));
         assert!(dest.events.is_empty());
     }
 }
@@ -254,8 +257,17 @@ fn bad_item_does_not_starve_later_items_or_allow_checkpoint() {
     let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest);
     let run = more(first.unwrap());
     let last = run.apply_page(&[OTHER], Some("end"), true, &mut dest);
-    assert!(matches!(last, Ok(Progress::Unresolved)));
+    assert!(matches!(last, Ok(Progress::Unresolved(1))));
     assert_eq!(dest.events, ["failed a", "persist b"]);
+}
+
+#[test]
+fn unresolved_count_includes_each_distinct_missing_failure() {
+    let mut dest = Fake::default();
+    let run = listing(Collection::Calendar, false, &["a", "b", "a"]);
+    let page = run.apply_page(&[], Some("end"), true, &mut dest);
+    assert!(matches!(page, Ok(Progress::Unresolved(2))));
+    assert!(dest.events.is_empty());
 }
 
 #[test]
@@ -263,7 +275,7 @@ fn partial_retry_clears_only_recovered_failures() {
     let mut dest = Fake::default();
     let run = listing(Collection::Calendar, false, &["a", "b"]);
     let page = run.apply_page(&[OTHER], None, true, &mut dest);
-    assert!(matches!(page, Ok(Progress::Unresolved)));
+    assert!(matches!(page, Ok(Progress::Unresolved(1))));
     assert_eq!(dest.events, ["persist b", "clear b"]);
 }
 
@@ -342,7 +354,7 @@ fn skipped_fetch_reports_unresolved_items_from_the_previous_page() {
     let run = listing(Collection::Calendar, false, &[]);
     let first = run.apply_page(&[LIVE], Some("mid"), false, &mut dest);
     let result = more(first.unwrap()).before_fetch(Some("mid"), &mut dest);
-    assert!(matches!(result, Ok(Progress::Unresolved)));
+    assert!(matches!(result, Ok(Progress::Unresolved(1))));
     assert_eq!(dest.events, ["failed a"]);
 }
 

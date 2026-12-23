@@ -115,6 +115,8 @@ function alternatives(node: ts.Node, file: ts.SourceFile, consts: Map<string, ts
 function classColours(classes: string[]): ClassColour[] {
   const parsed = classes.flatMap((token) => {
     const match = /^((?:[\w-]+:)*)!?(text|bg)-(.+)$/.exec(token)
+    // ::backdrop paints outside the dialog, behind its own background and content.
+    if (match?.[1]?.split(':').includes('backdrop')) return []
     return match ? [{ cls: token, prop: match[2] as Prop, dark: match[1]!.split(':').includes('dark'), value: match[3]!, important: token.includes('!') }] : []
   })
   // An !important colour wins over the plain one for the same property.
@@ -221,6 +223,11 @@ function pairContrast(values: Record<string, string>, page: string, text: ClassC
 }
 
 describe('accent class pairs keep 4.5:1 in every chosen appearance', () => {
+  it('pairs dialog text with the panel, excluding only the separate backdrop layer', () => {
+    const panel = ['bg-white', 'dark:bg-black', 'text-emerald-600']
+    expect(classColours([...panel, 'backdrop:bg-black/50', 'dark:backdrop:bg-black/70']).map(c => c.cls)).toEqual(panel)
+  })
+
   it('finds the accent pairs, including the split calendar drag preview', () => {
     expect(new Set(pairs.map((p) => p.file)).size).toBeGreaterThan(40)
     expect(pairs.some((p) => p.file.endsWith('CalendarGrid.tsx') && p.text.cls === 'text-emerald-600/[var(--accent-soft-alpha)]' && p.bg?.cls === 'bg-emerald-500/20')).toBe(true)

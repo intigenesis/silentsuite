@@ -165,12 +165,25 @@ class RefreshHostRuntimeTest {
             awaitTitle(view, "fixture start")
             onMain { view.loadUrl("$ORIGIN/settings/android/") }
             awaitTitle(view, "fixture settings")
+            // The page can finish loading before Android verifies its document marker.
+            // Probe with a read so each interval change is still sent exactly once.
+            await("the verified Settings document to read device settings") {
+                val reply = settingsCommand(view, "readDeviceSettings", "{}")
+                if (reply.optString("error") == "unavailable") null else {
+                    assertTrue("Settings read failed: ${reply.optString("error")}", reply.getBoolean("ok"))
+                    reply.getJSONObject("result")
+                }
+            }
+            fun setInterval(seconds: Long) {
+                val reply = settingsCommand(view, "setSyncInterval", """{"seconds":$seconds}""")
+                assertTrue("Interval $seconds failed: ${reply.optString("error")}", reply.getBoolean("ok"))
+            }
             // Manual sync to automatic in the open Settings: the job exists before the home closes or resumes.
-            assertTrue(settingsCommand(view, "setSyncInterval", """{"seconds":$INTERVAL_SECONDS}""").getBoolean("ok"))
+            setInterval(INTERVAL_SECONDS)
             assertEquals(INTERVAL_SECONDS, policy.read(account, row.creationId)?.interval)
             assertEquals(TimeUnit.SECONDS.toMillis(INTERVAL_SECONDS), checkNotNull(pendingJob()) { "no job after the interval change" }.intervalMillis)
             // Back to manual: no job is left to deliver.
-            assertTrue(settingsCommand(view, "setSyncInterval", """{"seconds":${AccountSettings.SYNC_INTERVAL_MANUALLY}}""").getBoolean("ok"))
+            setInterval(AccountSettings.SYNC_INTERVAL_MANUALLY)
             assertNull(pendingJob())
         }
     }

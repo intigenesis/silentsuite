@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
-import { ExternalSharingLink, ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
+import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -706,8 +706,10 @@ it('tells the owner to recreate a share whose collections no longer match the ap
 it('names the new settings copy and the sharing page link', async () => {
   mixedFetch()
   localStorage.setItem(preference, 'on')
-  render(<><ExternalSharingPublisher /><ExternalSharingLink /><ExternalSharingPage /></>)
-  expect(await screen.findByRole('link', { name: 'Manage external shares' })).toHaveAttribute('href', '/settings/external-sharing')
+  render(<><ExternalSharingPublisher /><ExternalSharingPage /></>)
+  const tabs = await screen.findByRole('navigation', { name: 'Sharing with' })
+  expect(within(tabs).getByRole('link', { name: 'Apps and AI agents' })).toHaveAttribute('aria-current', 'page')
+  expect(within(tabs).getByRole('link', { name: 'SilentSuite users' })).toHaveAttribute('href', '/settings/sharing')
   expect(screen.getByRole('heading', { name: 'External sharing', level: 2 })).toBeInTheDocument()
   expect(screen.getByText('To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge.')).toBeInTheDocument()
 })

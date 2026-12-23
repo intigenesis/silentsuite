@@ -258,6 +258,11 @@ constructor(internal val context: Context, internal val account: Account) {
             return accountManager.getUserData(account, key) == value
         }
 
+        // A stale or unreadable preference is not evidence that the account never chose.
+        internal fun hasNoHomeChoice(manager: AccountManager, account: Account): Boolean =
+            manager.getUserData(account, KEY_WEB_HOME) == null &&
+                manager.getUserData(account, KEY_SESSION_SHARED) == null
+
         /** A prior Web Calendar opt-in never supplies a home choice for this row. */
         internal fun webHomeChoice(manager: AccountManager, account: Account, creationId: String): Boolean? =
             when (manager.getUserData(account, KEY_WEB_HOME)) {

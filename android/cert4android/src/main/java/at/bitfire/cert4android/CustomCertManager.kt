@@ -41,7 +41,9 @@ import javax.net.ssl.X509TrustManager
  * The actual binding code is called by the looper in the main thread, so waiting for the
  * service would block forever.
  *
- * @throws IllegalStateException if run from main thread
+ * @throws IllegalStateException if run from main thread, or if the service isn't bound within 30 seconds
+ * @throws InterruptedException if the thread is interrupted while waiting for the service, for example
+ * because Android stopped the sync that needs it
  */
 class CustomCertManager @JvmOverloads constructor(
         val context: Context,
@@ -101,14 +103,16 @@ class CustomCertManager @JvmOverloads constructor(
             serviceConn = newServiceConn
 
             Constants.log.fine("Waiting for service to be bound")
-            synchronized(serviceLock) {
-                if (service == null)
-                    try {
+            try {
+                synchronized(serviceLock) {
+                    if (service == null)
                         serviceLock.wait(30_000)
-                    } catch(e: InterruptedException) {
-                    }
-                if (service == null)
-                    throw IllegalStateException("CustomCertService failed to bind within 30 seconds")
+                    checkNotNull(service) { "CustomCertService failed to bind within 30 seconds" }
+                }
+            } catch (e: Exception) {
+                // The caller never gets an instance to close, so release the binding here.
+                close()
+                throw e
             }
         } else
             Constants.log.severe("Couldn't bind CustomCertService to context")

@@ -24,6 +24,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.net.http.SslCertificate
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.CalendarContract
@@ -45,6 +46,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.SwitchPreferenceCompat
@@ -86,11 +88,13 @@ import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
+import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.AndroidCurrentAccountSignOut
 import io.silentsuite.sync.ui.AppSettingsActivity
+import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
@@ -211,7 +215,9 @@ class WebAppActivityRuntimeTest {
                 return
             }
 
+            assertTrue(onMain { WebHome.canUpgrade(context, row) })
             assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
+            assertFalse(onMain { WebHome.canUpgrade(context, row) })
             assertNull(WebHome.choice(context, identity(sibling)))
             launchHomeEntry()
             val home = await("the launcher to open the opted-in web home") {
@@ -696,6 +702,34 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
             }
+
+            // Simulate the authenticated shell after its own remembered session restores.
+            val upgrade = addHostedAccount("upgrade-restored")
+            val row = identity(upgrade)
+            val intent = WebAppActivity.newIntent(context, upgrade, row.creationId)
+                .putExtra(WebAppActivity.EXTRA_UPGRADE, true)
+            ActivityScenario.launch<WebAppActivity>(intent).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                assertTrue(settingsCommand(scenario, "readPresentation").getBoolean("ok"))
+                assertNull(WebHome.choice(context, row))
+                assertTrue(settingsCommand(scenario, "readPresentation", """{"restored":true}""").getBoolean("ok"))
+                val device = UiDevice.getInstance(instrumentation)
+                val next = context.getString(R.string.overview_upgrade_next)
+                requireNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile(
+                    java.util.regex.Pattern.quote(next), java.util.regex.Pattern.CASE_INSENSITIVE))), 5_000)).click()
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.overview_upgrade_sync_title))), 5_000))
+                device.pressBack()
+                assertEquals(true, WebHome.choice(context, row))
+                assertFalse(onMain { WebHome.canUpgrade(context, row) })
+            }
+            // A fresh copy of the system's original Recents intent lacks EXTRA_HOME.
+            val original = WebAppActivity.newIntent(context, upgrade, row.creationId)
+                .putExtra(WebAppActivity.EXTRA_UPGRADE, true)
+            ActivityScenario.launch<WebAppActivity>(original).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                scenario.onActivity { assertTrue(it.isHome) }
+            }
         }
     }
 
@@ -832,6 +866,20 @@ class WebAppActivityRuntimeTest {
                 assertFalse(ContentResolver.getSyncAutomatically(account, authority))
 
                 ContentResolver.setIsSyncable(account, authority, 1)
+                // Reset removes managed modes. Both default adapters receive manual sync while automatic sync is paused.
+                val previousDispatch = requestSyncDispatchOverride
+                val dispatched = mutableListOf<String>()
+                try {
+                    requestSyncDispatchOverride = { owner, target, extras ->
+                        assertEquals(account, owner)
+                        assertTrue(extras.getBoolean(ContentResolver.SYNC_EXTRAS_MANUAL))
+                        dispatched.add(target)
+                    }
+                    assertTrue(settingsCommand(scenario, "syncAll").getBoolean("ok"))
+                    assertEquals(listOf(App.addressBooksAuthority, authority), dispatched)
+                } finally {
+                    requestSyncDispatchOverride = previousDispatch
+                }
                 assertFalse(repairs().getBoolean("masterPaused"))
                 assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 ContentResolver.setSyncAutomatically(account, authority, true)
@@ -1565,6 +1613,40 @@ class WebAppActivityRuntimeTest {
             assertEquals(expected, evaluate(scenario, "location.href"))
             assertEquals(account.name, evaluate(scenario, "decodeURIComponent(location.hash.slice('#android-account='.length))"))
             assertEquals("The page's own script file comes from the fixture bundle", "object", evaluate(scenario, "typeof window.fixture"))
+            if (onMain { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }) {
+                awaitWebBars(scenario, dark = false)
+                evaluate(scenario, "document.documentElement.classList.add('dark'); true")
+                awaitWebBars(scenario, dark = true)
+                evaluate(scenario, "document.documentElement.classList.remove('dark'); true")
+                awaitWebBars(scenario, dark = false)
+                scenario.moveToState(Lifecycle.State.STARTED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitWebBars(scenario, dark = false)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun awaitWebBars(scenario: ActivityScenario<WebAppActivity>, dark: Boolean) {
+        await("web status and navigation colors and icons, dark=$dark") {
+            var matches = false
+            scenario.onActivity { activity ->
+                val window = activity.window
+                val decor = window.decorView
+                val icons = WindowCompat.getInsetsController(window, decor)
+                val color = if (dark) activity.getColor(R.color.semantic_system_bar) else android.graphics.Color.WHITE
+                val colorsMatch = if (Build.VERSION.SDK_INT >= 35) {
+                    listOf(BaseActivity.STATUS_BAR_SCRIM_TAG, BaseActivity.NAVIGATION_BAR_SCRIM_TAG).all { tag ->
+                        BaseActivity.SCRIM_EDGES.all { (_, edge) ->
+                            val scrim = decor.findViewWithTag<View>("$tag-$edge")
+                            (scrim?.background as? ColorDrawable)?.color == color
+                        }
+                    }
+                } else window.statusBarColor == color && window.navigationBarColor == color
+                matches = colorsMatch && icons.isAppearanceLightStatusBars == !dark &&
+                    icons.isAppearanceLightNavigationBars == !dark
+            }
+            if (matches) Unit else null
         }
     }
 
@@ -1959,6 +2041,7 @@ class WebAppActivityRuntimeTest {
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readPresentation").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "readDeviceSettings").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "syncAll").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "openSyncOverview").getString("error"))
             // Next's login router changes the URL without replacing the verified login document.
             evaluate(scenario, "history.replaceState(null, '', '/calendar/'); true")
@@ -1970,6 +2053,8 @@ class WebAppActivityRuntimeTest {
             assertEquals("unavailable", settingsCommand(scenario, "readSystemSync",
                 """{"type":"calendar","offset":0,"revision":0}""").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "syncSystemType", """{"type":"calendar"}""").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "syncAll", """{"account":"sibling"}""").getString("error"))
+            assertTrue(settingsCommand(scenario, "syncAll").getBoolean("ok"))
             postSettings(scenario, "openSyncOverview", "{}")
             finishExactOverview(account)
             val finished = AtomicReference<(() -> Unit)?>()
@@ -2051,7 +2136,11 @@ class WebAppActivityRuntimeTest {
                 AccountActivity.AccountInfo().apply {
                     caldav = homeService(CollectionInfo.Type.CALENDAR).apply {
                         val sample = requireNotNull(infos).single()
-                        infos = List(5) { sample.copy(uid = "hidden-$it", displayName = "Calendar $it") }
+                        infos = List(5) {
+                            sample.copy(uid = "hidden-$it", displayName = "Calendar $it",
+                                color = if (it == 0) 0x8001ABEF.toInt() else null,
+                                itemCount = if (it == 0) 0 else null)
+                        }
                     }
                     carddav = homeService(CollectionInfo.Type.ADDRESS_BOOK)
                 }
@@ -2060,10 +2149,20 @@ class WebAppActivityRuntimeTest {
                     settingsCommand(scenario, "readSystemSync", page).getJSONObject("result")
                         .takeIf { it.optInt("total") == 5 }
                 }
+                val navigation = settingsCommand(scenario, "readNavigation").getJSONObject("result")
+                val calendar = navigation.getJSONObject("calendar")
+                assertEquals("androidOnly", calendar.getString("mode"))
+                assertEquals(snapshot.getString("label"), calendar.getString("label"))
+                assertEquals(2, calendar.length())
                 assertEquals("calendar", snapshot.getString("type"))
                 assertTrue(snapshot.getLong("lastSuccessAt") > 0)
                 assertFalse(snapshot.toString().contains("hidden-"))
-                assertEquals(4, snapshot.getJSONArray("collections").length())
+                val collections = snapshot.getJSONArray("collections")
+                assertEquals(4, collections.length())
+                assertEquals("#01ABEF", collections.getJSONObject(0).getString("color"))
+                assertEquals(0, collections.getJSONObject(0).getInt("itemCount"))
+                assertFalse(collections.getJSONObject(1).has("color"))
+                assertFalse(collections.getJSONObject(1).has("itemCount"))
                 val next = JSONObject(page).put("offset", 4).put("revision", snapshot.getLong("revision"))
                 val more = settingsCommand(scenario, "readSystemSync", next.toString()).getJSONObject("result")
                 if (more.getInt("revision") == snapshot.getInt("revision")) {

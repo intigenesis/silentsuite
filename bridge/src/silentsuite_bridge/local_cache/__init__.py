@@ -1628,10 +1628,13 @@ class Etebase:
                         ).execute()
                         forget_rendered_uids(collection.id)
 
-                for col_uid in col_list.removed_memberships:
+                for removed in col_list.removed_memberships:
                     try:
+                        # The SDK yields RemovedCollection objects, not uid
+                        # strings. Peewee would stringify one and match no row,
+                        # losing the removal once the cursor below is saved.
                         collection = models.CollectionEntity.get(
-                            local_user=self.user, uid=col_uid
+                            local_user=self.user, uid=removed.uid
                         )
                         if collection.dirty or collection.new:
                             continue

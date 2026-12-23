@@ -519,6 +519,62 @@ test('no other workflow listens to comments or holds actions: write', () => {
   }
 })
 
+// The one step that may skip forks: a test-only APK for our own phones that no job
+// reads. Pinned whole and to its job, so the condition is refused anywhere else.
+const SAME_REPO = "if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository"
+const POLICY_APK_UPLOAD = new RegExp(
+  [
+    String.raw`(?<=\n {2}etebase-16kb:\n(?: {4}.*\n|\n)*) {6}- name: Upload test-only sync policy APK`,
+    ` {8}${SAME_REPO.replace(/[.|]/g, String.raw`\$&`)}`,
+    String.raw` {8}uses: actions/upload-artifact@[0-9a-f]{40} # v[\d.]+`,
+    ' {8}with:',
+    String.raw` {10}name: sync-policy-test-only-arm64-\$\{\{ github\.sha \}\}`,
+    String.raw` {10}path: \$\{\{ runner\.temp \}\}/sync-policy-test-only/sync-policy-test-only-arm64\.apk`,
+    ' {10}if-no-files-found: error',
+    ' {10}retention-days: 3',
+    String.raw` {10}overwrite: true\n(?=\n {6}- name: )`,
+  ].join(String.raw`\n`),
+)
+const assertRunsForForks = (name, text) => {
+  const checked = name === 'build-android.yml' ? text.replace(POLICY_APK_UPLOAD, '') : text
+  assert.doesNotMatch(checked, /head\.repo\.(full_name|fork)/, `${name} must run for forks`)
+}
+
+test('only the test-only sync policy APK upload may skip forks', () => {
+  const name = 'build-android.yml'
+  const text = read(name)
+  const [step] = text.match(POLICY_APK_UPLOAD) ?? []
+  assert.ok(step, 'the pinned upload step')
+  assertRunsForForks(name, text)
+
+  const edit = (source, from, to) => {
+    assert.equal(source.split(from).length, 2, `one ${JSON.stringify(from)}`)
+    return source.replace(from, () => to)
+  }
+  const condition = `        ${SAME_REPO}\n`
+  const unconditional = edit(text, condition, '')
+  assertRunsForForks(name, unconditional)
+  const build = '      - name: Build 16 KB-aligned Etebase client AAR\n'
+  const upload = '      - name: Upload same-run Etebase artifact\n'
+  const otherJob = '      - name: Require successful static contracts and native producers\n'
+  const refused = {
+    'condition moved to the build step': edit(unconditional, build, build + condition),
+    'condition moved to another upload': edit(unconditional, upload, upload + condition),
+    'condition also on another step': edit(text, build, build + condition),
+    'condition on its job': edit(text, '\n  etebase-16kb:\n', `\n  etebase-16kb:\n    ${SAME_REPO}\n`),
+    'condition on another job': edit(text, '\n  build-pr:\n', `\n  build-pr:\n    ${SAME_REPO}\n`),
+    'step moved to another job': edit(edit(text, step, ''), otherJob, `${step}\n${otherJob}`),
+    'step repeated': edit(text, step, `${step}\n${step}`),
+    'step uploads something else': edit(text, 'sync-policy-test-only-arm64.apk', '*.apk'),
+    'step gains a key': edit(text, step, `${step}        continue-on-error: true\n`),
+    'fork flag instead': edit(text, SAME_REPO, 'if: ${{ !github.event.pull_request.head.repo.fork }}'),
+  }
+  for (const [label, changed] of Object.entries(refused)) {
+    assert.throws(() => assertRunsForForks(name, changed), /must run for forks/, label)
+  }
+  assert.throws(() => assertRunsForForks('ci.yml', text), /must run for forks/, 'another workflow')
+})
+
 test('every allowlisted workflow is an unprivileged pull_request build or test', () => {
   assert.deepEqual([...ALLOWED_WORKFLOWS].sort(), [...ALLOWED_WORKFLOWS])
   for (const path of ALLOWED_WORKFLOWS) {
@@ -526,7 +582,7 @@ test('every allowlisted workflow is an unprivileged pull_request build or test',
     const name = path.slice('.github/workflows/'.length)
     const text = read(name)
     assert.match(text, /\n {2}pull_request:\n {4}branches: \[main\]\n/, `${name} runs on pull_request to main only`)
-    assert.doesNotMatch(text, /head\.repo\.(full_name|fork)/, `${name} must run for forks`)
+    assertRunsForForks(name, text)
     assert.doesNotMatch(text, /pull_request_target|workflow_run|^\s*environment:/m, name)
     const secrets = [...text.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map(m => m[1]).filter(s => s !== 'GITHUB_TOKEN')
     assert.deepEqual(secrets, [], `${name} uses no repository secrets`)

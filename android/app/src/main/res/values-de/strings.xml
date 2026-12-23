@@ -637,6 +637,11 @@
     <string name="web_home_mode_android_only">Nur mit Android synchronisieren</string>
     <string name="web_home_mode_web_only">Nur in dieser App</string>
     <string name="web_home_choice_failed">Deine Auswahl für Startansicht und Synchronisierung konnte nicht gespeichert werden. Versuche es erneut.</string>
+    <string name="overview_upgrade_title">Das ist jetzt die neue Übersicht.</string>
+    <string name="overview_upgrade_message">Tippe oben links auf das Menü, um die Seitenleiste zu öffnen und zwischen deinen Apps zu wechseln.</string>
+    <string name="overview_upgrade_next">Weiter</string>
+    <string name="overview_upgrade_sync_title">Deine Android-Synchronisierung bleibt unverändert</string>
+    <string name="overview_upgrade_sync">In der Seitenleiste siehst du die Synchronisierung. Für die klassische Übersicht deaktiviere unter Einstellungen › Android-Einstellungen die Option „Web-App als Android-Startansicht verwenden“.</string>
     <string name="web_home_preference">Web-Startansicht verwenden (experimentell)</string>
     <string name="web_home_preference_summary">Beim Start von SilentSuite öffnet sich die Web-Startansicht dieses Kontos. Die Android-Synchronisierung und die Synchronisierungsübersicht bleiben verfügbar.</string>
     <string name="web_home_reset_sync_modes">Nicht lesbare Synchronisierungsauswahl zurücksetzen</string>
@@ -1119,4 +1124,19 @@
     <string name="sync_items_pending">Ausstehende Einträge: %1$d. Die Synchronisierung versucht es erneut.</string>
     <string name="web_home_setup_page_failed">Die Einrichtungsseite konnte nicht geöffnet werden.</string>
     <string name="web_home_setup_keep_android_notice">Mit der Android-Startansicht werden Kalender, Kontakte und Aufgaben mit diesem Handy synchronisiert. Andere berechtigte Apps können Kopien auf dem Handy lesen.</string>
+    <!-- Faster calendar updates (experimental, self-hosted) -->
+    <string name="settings_calendar_wake">Schnellere Kalender-Updates</string>
+    <string name="calendar_wake_consent">Dein Server erfährt, welche Kalender dieses Handy synchronisiert. Dein Push-Dienst (%1$s) sieht, wann sie sich ändern, aber nicht, was sich geändert hat. Wenn du die Funktion offline ausschaltest, können noch bis zu 14 Tage lang Signale kommen. Dieses Handy ignoriert sie.</string>
+    <string name="calendar_wake_turn_on">Einschalten</string>
+    <string name="calendar_wake_off">Nutzt deine ntfy-App</string>
+    <string name="calendar_wake_not_saved">Nicht gespeichert. Versuche es erneut.</string>
+    <string name="calendar_wake_setting_up">Wird eingerichtet</string>
+    <string name="calendar_wake_on">Ein</string>
+    <string name="calendar_wake_paused">Pausiert: Automatische Kalendersynchronisierung ist aus</string>
+    <string name="calendar_wake_install_ntfy">Installiere ntfy</string>
+    <string name="calendar_wake_wrong_server">Stelle %1$s als Standardserver in ntfy ein und versuche es erneut</string>
+    <string name="calendar_wake_no_answer">Keine Antwort von ntfy</string>
+    <string name="calendar_wake_unreachable">Dein Server erreicht den Push-Dienst nicht</string>
+    <string name="calendar_wake_not_available">Auf diesem Server nicht verfügbar</string>
+    <string name="calendar_wake_offline">Dein Server ist nicht erreichbar</string>
 </resources>

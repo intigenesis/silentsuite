@@ -122,15 +122,19 @@ describe('settings navigation', () => {
 
   it('shows only shipped Settings sections in Android, even for an admin', () => {
     state.android = true
+    state.wide = true
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     onTestFinished(() => { vi.unstubAllEnvs() })
     state.isAdmin = true
     state.pathname = '/settings/'
     renderWithIntl(<SettingsLayout><SettingsPage /></SettingsLayout>)
     expect(navLinks().map(link => link.getAttribute('href'))).toEqual([
-      '/settings/account/', '/settings/security/', '/settings/sharing/', '/settings/experimental/', '/settings/android/',
+      '/settings/android/', '/settings/account/', '/settings/security/', '/settings/sharing/', '/settings/experimental/',
     ])
-    expect(navLinks()[0]).toHaveTextContent('Profile, date & time, reminders')
+    expect(navLinks()[1]).toHaveTextContent('Profile, date & time, reminders')
+    expect(state.replace).not.toHaveBeenCalled()
+    expect(settingsNav().parentElement).not.toHaveClass('lg:hidden')
+    expect(screen.getByRole('button', { name: 'Toggle theme' })).toBeVisible()
     expect(screen.queryByTestId('onboarding-checklist')).not.toBeInTheDocument()
   })
 
@@ -275,6 +279,11 @@ describe('settings navigation', () => {
     state.isAdmin = true
     renderDetail('/settings/account')
     expect(navLinks().map((link) => link.getAttribute('href'))).not.toContain('/admin')
+  })
+
+  it('keeps Sharing marked on the external sharing tab', () => {
+    renderDetail('/settings/external-sharing')
+    expect(within(settingsNav()).getByRole('link', { name: 'Sharing' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('shows a desktop-only grouped rail with the current page marked on detail routes', () => {

@@ -10,6 +10,7 @@ import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.ui.setup.ConnectivityPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
@@ -118,10 +119,30 @@ internal object WebHome {
         App.postLoginBootstrapSucceeded && eligible(row) && WebCalendar.get().enabledProfile(row) != null
     }.getOrDefault(false)
 
-    fun open(context: Context, row: ExactAccountIdentity): Boolean {
-        WebCalendar.get().repairShared(row)
-        return canOpen(context, row) && WebCalendar.get().open(context, row, home = true)
+    fun open(context: Context, row: ExactAccountIdentity, launcher: Boolean = false): Boolean {
+        val calendar = WebCalendar.get()
+        calendar.repairShared(row)
+        if (canOpen(context, row)) return calendar.open(context, row, home = true)
+        // Try only an already consented profile. Never enable a profile or copy a native session.
+        return launcher && canUpgrade(context, row) &&
+            runCatching { ConnectivityPolicy.isConnected(context) }.getOrDefault(false) &&
+            calendar.open(context, row, upgrade = true)
     }
+
+    fun canUpgrade(context: Context, row: ExactAccountIdentity): Boolean = runCatching {
+        val manager = AccountManager.get(context)
+        App.postLoginBootstrapSucceeded && AccountSettings.hasNoHomeChoice(manager, account(row)) &&
+            AccountSettings.setupState(manager, account(row), PostLoginSetupMigration.isBootstrapped(context)) ==
+                PostLoginSetupState.COMPLETE &&
+            WebCalendar.get().enabledProfile(row)?.state == WebCalendarProfileState.ACTIVE && eligible(row)
+    }.getOrDefault(false)
+
+    fun finishUpgrade(context: Context, row: ExactAccountIdentity): Boolean =
+        synchronized(io.silentsuite.sync.ui.setup.AccountCreationRegistry.ROW_LOCK) {
+            canUpgrade(context, row) && runCatching {
+                AccountSettings.writeWebHomeChoice(AccountManager.get(context), account(row), row.creationId, true)
+            }.getOrDefault(false)
+        }
 
     private fun account(row: ExactAccountIdentity) = Account(row.name, row.type)
 }

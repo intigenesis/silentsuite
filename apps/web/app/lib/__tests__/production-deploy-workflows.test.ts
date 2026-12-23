@@ -33,6 +33,7 @@ type WorkflowJob = {
 
 type ParsedWorkflow = {
   name?: string
+  permissions?: Record<string, string>
   on?: {
     workflow_dispatch?: {
       inputs?: Record<string, unknown>
@@ -105,14 +106,14 @@ const jobContracts: Record<string, Record<string, { steps: string; permissions: 
   },
   'deploy-docs-standalone.yml': {
     admission: { steps: '73ab530335bd89541c24b3c6ffb70983a5d78802ec7f697b4d7686e760524702', permissions: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' },
-    build: { steps: '26c6b38174fcb382ca677de8a448dc78d43eb1f8446b73d2bdc96460b7385f22', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
-    deploy: { steps: 'dcd03aaa5b0eab562a5fa65239ec3193012156bcf330e611df87f1164f3e5943', permissions: '551b70084a8244c7f3114d8603c3d2ddac6b642093a4b34cd2e3a00b7e4f8ee1' },
+    build: { steps: 'a527a38c9e90e0c49af2a169ea06ff183f0ebb5679451dbfbee8fecdbee6d2e9', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
+    deploy: { steps: '8c92735f92c01962455fd109a4838196c955f13ebca713da2516313bb271ea3c', permissions: '551b70084a8244c7f3114d8603c3d2ddac6b642093a4b34cd2e3a00b7e4f8ee1' },
   },
 }
 
 const workflowContracts: Record<string, string> = {
   'deploy-server.yml': '7e999ce4a68f2fd3e7841624d8075780988efdcb678bca4ecd7a1554b0e40926',
-  'deploy-docs-standalone.yml': 'f26f9bc78ecfe56d61086bebc1aa6d945bed216645f6f443f6de3d825469e9cd',
+  'deploy-docs-standalone.yml': '3be0fec1d0d3a017de29410597ce6859e65ae2ebd6d9c6e87736d4027cf7bc81',
 }
 
 const approvedNode24ActionPins: Record<string, string> = {
@@ -1818,6 +1819,21 @@ jobs:
     ['deploy-docs-standalone.yml', 'docs-standalone-production-${{ inputs.expected_sha }}'],
   ])('%s builds docs once and deploys the admitted artifact after reauthorization', (name, artifactName) => {
     expectDocsBuildOnce(workflow(name), artifactName)
+  })
+
+  it.each(['ci.yml', 'test-bridge-linux.yml', 'test-bridge-windows.yml'])('%s grants only contents read access', (name) => {
+    const parsed = parseWorkflow(workflow(name))
+    expect(parsed.permissions).toEqual({ contents: 'read' })
+    for (const job of Object.values(parsed.jobs)) expect(job.permissions).toBeUndefined()
+  })
+
+  it.each(['build', 'deploy'])('standalone docs %s installs frozen dependencies without a shared cache', (name) => {
+    const steps = parseWorkflow(workflow('deploy-docs-standalone.yml')).jobs[name].steps ?? []
+    const setup = steps.find(step => step.uses?.startsWith('actions/setup-node@'))
+    expect(setup?.with).toMatchObject({ 'package-manager-cache': false })
+    expect(setup?.with).not.toHaveProperty('cache')
+    expect(steps.some(step => step.uses?.startsWith('actions/cache'))).toBe(false)
+    expect(steps.some(step => step.run === 'pnpm install --frozen-lockfile')).toBe(true)
   })
 
   it('the standalone docs workflow carries no annual admission material', () => {

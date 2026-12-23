@@ -9,6 +9,7 @@ Original: https://github.com/etesync/etesync-dav
 """
 
 import base64
+import codecs
 import email.utils
 import hashlib
 import io
@@ -718,6 +719,256 @@ class _VCardNicknameBehavior(vobject.icalendar.MultiTextBehavior):
 vobject.base.registerBehavior(_VCardNicknameBehavior, "NICKNAME")
 vobject.vcard.VCard3_0.knownChildren.setdefault("NICKNAME", (0, None, None))
 
+
+# vobject's own vCard text behavior loses data on other lines too: it keeps only
+# the text before the first unescaped comma, puts a backslash before ";" in URIs
+# and structured values, and decodes every ENCODING as base64. A client that saves
+# the card stores those changes for good, so the behaviors below replace it.
+_LINE_BREAK_REGEX = re.compile(r"\r\n|\r|\n")
+_VCARD_ESCAPE_REGEX = re.compile(r'\\([;,nN"\\])')
+_URI_SCHEME_REGEX = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
+
+
+class _VCardRawBehavior(vobject.behavior.Behavior):
+    """Pass a value through as written, for properties without rules of their own."""
+
+    allowGroup = True
+
+    @classmethod
+    def encode(cls, line):
+        if not line.encoded:
+            # Decoded quoted-printable text can hold line breaks; a value must
+            # never add a content line.
+            line.value = _LINE_BREAK_REGEX.sub(r"\\n", line.value)
+            line.encoded = True
+
+
+def _unescape_vcard_text(value):
+    return _VCARD_ESCAPE_REGEX.sub(
+        lambda match: "\n" if match[1] in "nN" else match[1], value
+    )
+
+
+class _VCardTextBehavior(_VCardRawBehavior):
+    """Unescape and escape a whole text value, whatever its ENCODING says."""
+
+    @classmethod
+    def decode(cls, line):
+        if line.encoded:
+            line.value = _unescape_vcard_text(line.value)
+            line.encoded = False
+
+    @classmethod
+    def encode(cls, line):
+        if not line.encoded:
+            line.value = vobject.base.backslashEscape(line.value)
+            line.encoded = True
+
+
+class _VCardOrgBehavior(vobject.vcard.OrgBehavior):
+    """Keep an unescaped comma as text: only ";" separates ORG components.
+
+    vobject reads it as a list inside the list and then fails to write it, which
+    fails the whole response.
+    """
+
+    @staticmethod
+    def transformToNative(obj):
+        if not obj.isNative:
+            obj.isNative = True
+            # Split at unescaped ";" only. NUL is a safe mark: DAV text has none.
+            marked = re.sub(
+                r"(\\.)|;", lambda match: match[1] or "\0", obj.value, flags=re.DOTALL
+            )
+            obj.value = [_unescape_vcard_text(part) for part in marked.split("\0")]
+        return obj
+
+
+def _strict_base64(text):
+    """Decode base64 without skipping foreign characters; None if there are any.
+
+    Padding alone is no base64 either: it would replace the value with nothing.
+    """
+    compact = "".join(text.split())
+    data = compact.rstrip("=")
+    padding = -len(data) % 4
+    if (
+        not re.fullmatch(r"[A-Za-z0-9+/]*", data)
+        or padding == 3
+        or (compact and not data)
+        or len(compact) - len(data) < padding
+    ):
+        return None
+    return base64.b64decode(data + "=" * padding)
+
+
+def _tolerated_base64(text):
+    """Whether a lenient decoder, which skips foreign characters, finds any data."""
+    try:
+        return bool(base64.b64decode(text.encode("utf-8")))
+    except ValueError:
+        return False
+
+
+class _VCardMediaBehavior(_VCardRawBehavior):
+    """Inline media as ENCODING=b, and never a payload changed by decoding it.
+
+    vobject reads the vCard 2.1 spelling BASE64 but fails to write it, which
+    fails the whole response. A payload that is no base64 at all keeps its value
+    and only loses the label. One that a lenient client can still decode keeps
+    both, because it may be a photo that works today.
+    """
+
+    @classmethod
+    def decode(cls, line):
+        if not line.encoded:
+            return
+        line.encoded = False
+        bare = [param for param in line.singletonparams if param.upper() == "BASE64"]
+        label = line.params.get("ENCODING") or bare
+        if not label or label[0].upper() not in ("B", "BASE64"):
+            return
+        for param in bare:
+            line.singletonparams.remove(param)
+        line.params["ENCODING"] = ["b"]
+        data = _strict_base64(line.value)
+        if data is not None:
+            line.value = data
+            return
+        is_uri = _URI_SCHEME_REGEX.match(line.value)
+        if is_uri or not _tolerated_base64(line.value):
+            del line.params["ENCODING"]
+            if is_uri:
+                line.params.setdefault("VALUE", ["uri"])
+
+    @classmethod
+    def encode(cls, line):
+        if not line.encoded and isinstance(line.value, bytes):
+            line.value = base64.b64encode(line.value).decode("ascii")
+        super().encode(line)
+
+
+class _VCardPhotoBehavior(_VCardMediaBehavior, vobject.vcard.Photo):
+    """PHOTO keeps vobject's unfolded output, which Apple's address book needs."""
+
+
+# No property a card knows may keep a calendar behavior: those cut text at a comma,
+# read any ENCODING=BASE64 as bytes they cannot write, and refuse a group prefix,
+# which fails the whole response. UID is text here, so both spellings of a comma
+# are the same identity and a client may send back either.
+# The registry is shared with calendars, so these are only found by this id.
+_VCARD_BEHAVIOR_ID = "silentsuite-vcard"
+for _behavior, _names in (
+    (_VCardTextBehavior, ("FN", "LABEL", "NOTE", "TITLE", "ROLE", "EMAIL", "UID", "PRODID")),
+    (_VCardNicknameBehavior, ("CATEGORIES",)),
+    (_VCardOrgBehavior, ("ORG",)),
+    (_VCardMediaBehavior, ("LOGO", "SOUND", "KEY")),
+    (_VCardPhotoBehavior, ("PHOTO",)),
+):
+    for _name in _names:
+        vobject.base.registerBehavior(_behavior, _name, id=_VCARD_BEHAVIOR_ID)
+        _limits = vobject.vcard.VCard3_0.knownChildren.get(_name, (0, None, None))[:2]
+        vobject.vcard.VCard3_0.knownChildren[_name] = (*_limits, _VCARD_BEHAVIOR_ID)
+vobject.vcard.VCard3_0.defaultBehavior = _VCardRawBehavior
+
+
+def _content_line(name, params, value, group):
+    """Return the text of one content line from parseLine's parts."""
+    param_text = "".join(
+        ";" + param[0]
+        + ("=" + ",".join(vobject.base.dquoteEscape(v) for v in param[1:]) if len(param) > 1 else "")
+        for param in params
+    )
+    return f"{group + '.' if group else ''}{name}{param_text}:{value}"
+
+
+_QUOTED_PRINTABLE = "QUOTED-PRINTABLE"
+# Characters XML 1.0 cannot carry; one of them makes a whole response unreadable.
+_XML_INVALID_REGEX = re.compile(
+    "[^\t\n\r\x20-\U0000d7ff\U0000e000-\U0000fffd\U00010000-\U0010ffff]"
+)
+_STRUCTURED_PROPERTIES = frozenset({"N", "ADR", "ORG", "CATEGORIES", "NICKNAME"})
+
+
+def _is_quoted_printable(param):
+    if len(param) == 1:
+        return param[0].upper() == _QUOTED_PRINTABLE
+    return param[0].upper() == "ENCODING" and _QUOTED_PRINTABLE in (
+        value.upper() for value in param[1:]
+    )
+
+
+def _ends_in_escape(text):
+    """Whether the last backslash of a text is not itself escaped."""
+    return (len(text) - len(text.rstrip("\\"))) % 2 == 1
+
+
+def _decode_quoted_printable(name, value, charset):
+    """Undo the transfer encoding only; the result is still escaped vCard text.
+
+    Returns the value as stored when it does not decode to text XML can carry.
+    """
+    structured = name.upper() in _STRUCTURED_PROPERTIES
+    try:
+        decoded = codecs.decode(value.encode("utf-8"), "quoted-printable").decode(charset)
+        if structured:
+            # An encoded separator belongs to its component: Ex=3Bample is Ex\;ample.
+            # Read on as one text instead of splitting it first: the byte can be half
+            # of a multi-byte character, and a backslash can be encoded while the
+            # separator it escapes is not.
+            decoder = codecs.getincrementaldecoder(charset)()
+            decoded = ""
+            for index, piece in enumerate(re.split(r"(?i)(?<!=)(=3B|=2C)", value)):
+                text = decoder.decode(codecs.decode(piece.encode("utf-8"), "quoted-printable"))
+                if index % 2 and text in (";", ",") and not _ends_in_escape(decoded):
+                    text = "\\" + text
+                decoded += text
+            decoded += decoder.decode(b"", True)
+            if _ends_in_escape(decoded):
+                decoded += "\\"
+    except (LookupError, ValueError):
+        return value
+    if _XML_INVALID_REGEX.search(decoded):
+        return value
+    # A lone backslash before a line break is text; it must not escape the new \n.
+    return re.sub(
+        r"(\\[^\r\n])|(\\?)(?:\r\n|\r|\n)",
+        lambda match: match[1] or match[2] * 2 + r"\n",
+        decoded,
+    )
+
+
+def _prepare_card_text(content):
+    """Return card text without quoted-printable lines, which vCard 3.0 lacks.
+
+    vobject decodes them while it parses: an unknown charset or wrong bytes make
+    the whole contact unreadable. Text that cannot be decoded is served as stored
+    without the label, like the web app shows it. Every parse of a stored card
+    must start from this text, or it fails where another one succeeded.
+    """
+    if (
+        content.lstrip()[:11].upper() != "BEGIN:VCARD"
+        or _QUOTED_PRINTABLE not in content.upper()
+    ):
+        return content
+    lines = []
+    for line, _number in vobject.base.getLogicalLines(io.StringIO(content), allowQP=False):
+        try:
+            name, params, value, group = vobject.base.parseLine(line)
+        except vobject.base.ParseError:
+            lines.append(line)
+            continue
+        kept = [param for param in params if not _is_quoted_printable(param)]
+        if len(kept) != len(params):
+            charset = next(
+                (param[1] for param in kept if param[0].upper() == "CHARSET" and len(param) > 1),
+                "utf-8",
+            )
+            line = _content_line(name, kept, _decode_quoted_printable(name, value, charset), group)
+        lines.append(line)
+    return "\r\n".join(lines) + "\r\n"
+
+
 _DATA_URI_REGEX = re.compile(r"data:([^,]*),(.*)\Z", re.IGNORECASE | re.DOTALL)
 _BASE64_REGEX = re.compile(r"[A-Za-z0-9+/]*={0,2}\Z")
 
@@ -729,8 +980,8 @@ def _vcard4_media_line_to_3(name, params, value, group):
     gets VALUE=uri. Other parameters and the group prefix are kept.
     """
     keys = {param[0].upper() for param in params}
-    if "ENCODING" in keys:
-        return None  # already the vCard 3.0 inline form
+    if "ENCODING" in keys or "BASE64" in keys:
+        return None  # already an inline form
     match = _DATA_URI_REGEX.match(value)
     if match:
         mediatype, *flags = match.group(1).split(";")
@@ -761,12 +1012,7 @@ def _vcard4_media_line_to_3(name, params, value, group):
         return None
     else:
         params = params + [["VALUE", "uri"]]
-    param_text = "".join(
-        ";" + param[0]
-        + ("=" + ",".join(vobject.base.dquoteEscape(v) for v in param[1:]) if len(param) > 1 else "")
-        for param in params
-    )
-    return f"{group + '.' if group else ''}{name}{param_text}:{value}"
+    return _content_line(name, params, value, group)
 
 
 def _vcard4_media_to_3(content, data_uris_only=False):
@@ -798,12 +1044,12 @@ def _vcard4_media_to_3(content, data_uris_only=False):
     return "\r\n".join(lines) + "\r\n" if changed else content
 
 
-def _read_rewritten(item, content, stored_content):
-    """Parse rewritten card text, or keep the already parsed stored card.
+def _read_rewritten(item, content, card_text):
+    """Parse rewritten card text, or keep the already parsed card.
 
     A photo rewrite must never make a readable contact unreadable.
     """
-    if content == stored_content:
+    if content == card_text:
         return item
     try:
         return vobject.readOne(content)
@@ -891,7 +1137,8 @@ def _unlock_for_store(incoming_vobject, stored_content):
     incoming = vobject.readOne(incoming_vobject.serialize())
     reference = {}
     if stored_content is not None:
-        stored = vobject.readOne(stored_content)
+        # The same text the served card was parsed from.
+        stored = vobject.readOne(_prepare_card_text(stored_content))
         reference = {key: line.value for key, line in _title_lines(stored)}
         if stored.name == "VCARD" and not hasattr(stored, "fn"):
             reference[("VCARD",)] = _fallback_contact_fn(stored)
@@ -1380,7 +1627,8 @@ class Collection(BaseCollection):
         if self.generated_only and not birthdays.is_generated_birthday_item(stored_content):
             return None
         try:
-            item = vobject.readOne(stored_content)
+            card_text = _prepare_card_text(stored_content)
+            item = vobject.readOne(card_text)
 
             # vCard 4.0 -> 3.0 compatibility for broader client support
             if (
@@ -1391,7 +1639,7 @@ class Collection(BaseCollection):
                     pass
                 else:
                     item = _read_rewritten(
-                        item, _vcard4_media_to_3(stored_content), stored_content
+                        item, _vcard4_media_to_3(card_text), card_text
                     )
 
                     item.contents["version"][0].value = "3.0"
@@ -1403,8 +1651,8 @@ class Collection(BaseCollection):
                 # Older web writes put data: URI photos into vCard 3.0 cards.
                 item = _read_rewritten(
                     item,
-                    _vcard4_media_to_3(stored_content, data_uris_only=True),
-                    stored_content,
+                    _vcard4_media_to_3(card_text, data_uris_only=True),
+                    card_text,
                 )
 
             if item.name == "VCARD" and item.version.value == "3.0":

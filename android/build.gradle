@@ -51,6 +51,7 @@ buildscript {
     dependencies {
         classpath "com.android.tools.build:gradle:$gradle_version"
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"
         // Keeper is on Maven Central; 0.16.1 is the final Slack release with
         // automatic L8 rule sharing for androidTest and its tested variant.
         classpath 'com.slack.keeper:keeper:0.16.1'

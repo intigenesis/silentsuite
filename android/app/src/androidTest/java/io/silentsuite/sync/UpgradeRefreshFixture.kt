@@ -11,10 +11,12 @@ package io.silentsuite.sync
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
+import android.provider.CalendarContract.Calendars
 import android.webkit.WebView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewFeature
+import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
@@ -108,6 +110,7 @@ internal object UpgradeRefreshFixture {
         try {
             assertNotNull("fixture: the runner supplies the bundle at start", calendar.bundle())
             assertTrue("fixture: the refresh row exists", calendar.current(row))
+            assertAppOnly(context, account)
             assertTrue("FEATURE: Background refresh stays on", BackgroundRefresh.enabled(context))
             if (!refreshSupported(row)) {
                 assertNull(profileName)
@@ -136,6 +139,7 @@ internal object UpgradeRefreshFixture {
                 assertEquals("FEATURE: the offline copy survives the upgrade and the run",
                     fixture.getString(COPY, null), offlineCopy(it, null))
             }
+            assertAppOnly(context, account)
         } finally {
             BackgroundRefresh.set(context, false)
             if (profileName != null) writer {
@@ -154,6 +158,26 @@ internal object UpgradeRefreshFixture {
                 assertTrue("the refresh account was removed", manager.removeAccountExplicitly(account))
             assertTrue(fixture.edit().clear().commit())
         }
+    }
+
+    private fun assertAppOnly(context: Context, account: Account) {
+        val snapshot = checkNotNull(SystemSyncPolicy(context).read(account, REFRESH_ROW))
+        assertTrue(snapshot.readable)
+        for (type in SystemSyncPolicy.Type.entries) {
+            val setting = snapshot.types.getValue(type)
+            assertEquals(type.name, SystemSyncPolicy.Mode.WEB_ONLY, setting.mode)
+            assertTrue("$type remains app-only since setup", setting.webFromSetup)
+        }
+        // Permissions are back by this step. Check the actual provider containers too.
+        checkNotNull(context.contentResolver.query(
+            Calendars.CONTENT_URI, arrayOf(Calendars._ID),
+            "${Calendars.ACCOUNT_TYPE}=? AND ${Calendars.ACCOUNT_NAME}=?",
+            arrayOf(account.type, account.name), null,
+        )).use { assertEquals("No Android calendar for the app-only row", 0, it.count) }
+        val books = AccountManager.get(context).getAccountsByType(App.addressBookAccountType)
+        assertTrue("No Android address book for the app-only row", books.none {
+            LocalAddressBook(context, it, null).mainAccountOrNull == account
+        })
     }
 
     // The registry runner force-stops the app between seed and check. Use the same profile

@@ -1,0 +1,19 @@
+// Keep the Compose compiler out of the app module, including its release bytecode.
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+android {
+    namespace 'io.silentsuite.sync.ui.agenda'
+    compileSdkVersion rootProject.ext.compileSdkVersion
+    defaultConfig { minSdkVersion 29 }
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.compose.foundation:foundation:1.7.8"
+}

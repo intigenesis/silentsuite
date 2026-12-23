@@ -340,7 +340,7 @@ describe('toScheduleXEvents', () => {
   it('renders timed multi-day month events as one connected date-range bar', () => {
     const events = toScheduleXEvents(
       [displayEvent({
-        // Instants in UTC, the zone this test displays in; a local-time Date lands on another day on any host not in UTC.
+        // Use UTC because the calendar displays UTC. Local times can shift dates depending on the host time zone.
         startDate: new Date('2026-06-25T22:00:00.000Z'),
         endDate: new Date('2026-06-27T01:00:00.000Z'),
       })],

@@ -6,12 +6,13 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 export type LinkedItemPage = 'notes' | 'contacts'
 
-type Selection = { page: LinkedItemPage; id: string; fingerprint: string; epoch: number }
+type Destination = LinkedItemPage | 'tasks' | 'calendar'
+type Selection = { page: Destination; id: string; fingerprint: string; epoch: number }
 
 // A link opens an item within this app session. Keep its private ID out of the URL.
 let nextSelection: (Selection & { unsubscribe: () => void }) | null = null
 
-export function requestLinkedItem(page: LinkedItemPage, id: string, fingerprint: string): boolean {
+export function requestLinkedItem(page: Destination, id: string, fingerprint: string): boolean {
   const epoch = getAccountEpoch()
   if (!isCurrentAccountEpoch(epoch) || useEtebaseStore.getState().accountFingerprint !== fingerprint) return false
   nextSelection?.unsubscribe()
@@ -19,17 +20,18 @@ export function requestLinkedItem(page: LinkedItemPage, id: string, fingerprint:
     if (state.accountFingerprint !== fingerprint || !isCurrentAccountEpoch(epoch)) discardLinkedItem(page)
   })
   nextSelection = { page, id, fingerprint, epoch, unsubscribe }
+  window.dispatchEvent(new Event('silentsuite-linked-item'))
   return true
 }
 
-export function discardLinkedItem(page: LinkedItemPage): void {
+export function discardLinkedItem(page: Destination): void {
   if (nextSelection?.page !== page) return
   nextSelection.unsubscribe()
   nextSelection = null
 }
 
 export function useLinkedItemSelection(
-  page: LinkedItemPage,
+  page: Destination,
   fingerprint: string | null,
   items: ReadonlyArray<{ id: string }>,
   initializing: boolean,
@@ -43,6 +45,14 @@ export function useLinkedItemSelection(
     awaitingItem.current = null
     setSelection(action)
   }, [])
+
+  // A header search can select a result on the page already mounted.
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    const changed = () => { if (nextSelection?.page === page) setRevision(value => value + 1) }
+    window.addEventListener('silentsuite-linked-item', changed)
+    return () => window.removeEventListener('silentsuite-linked-item', changed)
+  }, [page])
 
   useEffect(() => {
     if (nextSelection?.page === page) {
@@ -63,7 +73,7 @@ export function useLinkedItemSelection(
       onUnavailable()
     }
     awaitingItem.current = null
-  }, [fingerprint, initializing, items, onUnavailable, page])
+  }, [fingerprint, initializing, items, onUnavailable, page, revision])
 
   return [selectedId, setSelectedId] as const
 }

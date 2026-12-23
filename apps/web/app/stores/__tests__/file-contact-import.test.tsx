@@ -5,6 +5,7 @@ import { useEtebaseStore, FILE_IMPORT_TIMEOUT_MS } from '../use-etebase-store'
 import { useContactListStore } from '../use-contact-list-store'
 import { useAuthStore } from '../use-auth-store'
 import { bumpAccountEpoch, AccountBoundaryChangedError } from '@/app/lib/account-epoch'
+import { contactSource } from '@/app/lib/contact-source'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
 import type { ImportFacts } from '@/app/lib/import-report'
 const importReports = vi.hoisted(() => vi.fn())
@@ -276,6 +277,8 @@ describe('file contact import: same-page retries never double-create', () => {
     expect(contents).toHaveLength(1)
     expect(contents[0]).toContain('FN:Original')
     expect(useContactStore.getState().contacts.map((c) => c.displayName)).toEqual(['Original'])
+    // A later edit is proved against the text that was uploaded.
+    expect(useContactStore.getState().contacts[0]![contactSource]).toBe(contents[0])
   })
 })
 

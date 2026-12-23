@@ -1,5 +1,7 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { AndroidDrawer } from '../android-drawer'
+import { AndroidShortcuts } from '../android-tabs'
 import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
@@ -20,9 +22,11 @@ vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
 
 // Real en.json messages are used on purpose so a missing `Navigation.notes`
 // key (or any other tab label) fails here instead of rendering a raw key.
+const drawer = <AndroidDrawer close={vi.fn()} signOut={vi.fn()} />
+
 function renderNav(pathname: string) {
   nav.pathname = pathname
-  renderWithIntl(<BottomNav />)
+  renderWithIntl(nav.android ? drawer : <BottomNav />)
   return screen.getByRole('navigation', { name: 'Mobile navigation' })
 }
 
@@ -106,7 +110,7 @@ describe('BottomNav', () => {
     expect(published()).toBe('')
   })
 
-  it('shows five Android tabs with Notes pointing to its experimental control', () => {
+  it('shows four Android drawer destinations and Settings with Notes pointing to its experimental control', () => {
     nav.android = true
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     onTestFinished(() => { vi.unstubAllEnvs() })
@@ -114,7 +118,7 @@ describe('BottomNav', () => {
     expect(within(mobileNav).getAllByRole('link').map((link) => link.getAttribute('href')))
       .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
     expect(within(mobileNav).getByRole('link', { name: 'Contacts' })).toHaveAttribute('aria-current', 'page')
-    expect(mobileNav).toHaveClass('md:hidden')
+    expect(mobileNav.closest('dialog')).toBeVisible()
   })
 
   it('keeps system tabs without mounting their web data or redirecting', () => {
@@ -123,11 +127,31 @@ describe('BottomNav', () => {
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     onTestFinished(() => { vi.unstubAllEnvs() })
     publishAndroidPresentation({ calendar: false, tasks: true, contacts: false })
-    renderWithIntl(<><BottomNav /><AndroidDomainRoute><h1>Calendar data</h1></AndroidDomainRoute></>)
+    renderWithIntl(<>{drawer}<AndroidDomainRoute><h1>Calendar data</h1></AndroidDomainRoute></>)
 
     expect(screen.getAllByRole('link').map(link => link.getAttribute('href')))
       .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
     expect(screen.queryByRole('heading', { name: 'Calendar data' })).toBeNull()
     expect(nav.replace).not.toHaveBeenCalled()
   })
+})
+
+it('manages hidden pages in the drawer without duplicating navigation in Settings', () => {
+  nav.android = true
+  const view = renderWithIntl(<AndroidShortcuts />)
+  expect(screen.queryByText('Mobile navigation')).toBeNull()
+  view.unmount()
+  const menu = renderWithIntl(<AndroidDrawer email="person@example.test" close={vi.fn()} signOut={vi.fn()} />)
+  expect(screen.getByText('SilentSuite.io')).toBeVisible()
+  expect(screen.getByText('person@example.test')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Edit menu' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Tasks' }))
+  menu.unmount()
+  renderWithIntl(drawer)
+  expect(screen.queryByRole('link', { name: 'Tasks' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Edit menu' }))
+  expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute('href', '/tasks/')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Tasks' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.getByRole('link', { name: 'Tasks' })).toBeVisible()
 })

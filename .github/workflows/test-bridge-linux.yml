@@ -13,6 +13,9 @@ on:
       - 'bridge/**'
       - 'tests/fixtures/external-caldav/**'
 
+permissions:
+  contents: read
+
 # A newer push to the same pull request cancels its superseded run. Every other
 # event gets a group of its own run, so main pushes and manual dispatches are
 # never cancelled.

@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Search, ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
-  StickyNote, User, WifiOff, Plus, Trash2, X, Pencil, Camera, BookUser, List, Folder, Tag, Star, Map as MapIcon,
+  StickyNote, User, WifiOff, Plus, Trash2, X, Pencil, Camera, BookUser, List, Folder, Layers, Tag, Star, Map as MapIcon,
 } from 'lucide-react'
 import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
@@ -1617,7 +1617,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('contacts')}</h2>
+          {!isAndroidBundle && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('contacts')}</h2>}
           {contactCountKnown && (
             <span className="text-sm tabular-nums text-[rgb(var(--muted))]" data-testid="contact-total">
               {t('contactCount', { count: contacts.length })}
@@ -1631,7 +1631,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
             className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
             aria-label={t('manageAddressBooks')}
           >
-            <Folder className="h-5 w-5" />
+            {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
           </button>
           <button
             type="button"
@@ -1647,7 +1647,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       </div>
 
       {/* Search */}
-      <SearchBar />
+      {!isAndroidBundle && <SearchBar />}
 
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label={contactsText('view')}>

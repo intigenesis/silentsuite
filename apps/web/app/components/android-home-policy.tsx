@@ -76,7 +76,12 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       }
       readFingerprint()
       try {
-        const presentation = await client.request({ operation: 'readPresentation', args: {} })
+        // Only the authenticated shell may confirm a matching restored session to the launcher.
+        // The earlier offline admission probe sends no confirmation.
+        const auth = useAuthStore.getState()
+        const restored = !offline && auth.isAuthenticated && boundAccount && androidBoundAccount() === boundAccount &&
+          checkAndroidSession(auth.user?.email, boundAccount) === 'allowed'
+        const presentation = await client.request({ operation: 'readPresentation', args: restored ? { restored: true } : {} })
         if (!currentRead()) return
         if (offline && (!offline.current() || presentation.offlineBinding !== offline.binding)) {
           publishAndroidOfflineBinding(undefined, readFingerprint)

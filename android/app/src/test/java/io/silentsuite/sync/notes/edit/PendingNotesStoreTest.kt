@@ -6932,7 +6932,11 @@ class PendingNotesStoreTest {
         assertEquals(listOf("io/silentsuite/sync/ui/NotesStartupSweep.kt"), callersOf("discardOrphan"))
         // The sign-out drops its instance after a removal that failed, Settings only one that its own discard alone
         // finished; the startup sweep drops none.
-        assertEquals(listOf(signOut), callersOf("unregister"))
+        // The calendar wake's only use of the name is the push connector's own call, which no store takes part in.
+        val wake = "io/silentsuite/sync/wake/CalendarWake.kt"
+        assertEquals(listOf(signOut, wake), callersOf("unregister"))
+        assertEquals(listOf("UnifiedPush.unregister(context, instance)"), File(main, wake).readLines().map { it.trim() }
+            .filter { !it.startsWith("/*") && Regex("\\bunregister\\b").containsMatchIn(it) })
         assertEquals(listOf(settings), callersOf("unregisterIfFinishedOnce"))
         // The Settings way out, and a notebook's leave or delete before it words a failure of its server call.
         val notebook = "io/silentsuite/sync/ui/etebase/NotebookLeaveOrDelete.kt"

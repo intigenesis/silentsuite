@@ -2,8 +2,10 @@
 
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
+import { X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Folder, Layers, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
+import { showErrorToast } from '@/app/stores/use-toast-store'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
 import { useTaskStore, type TaskSaveError } from '@/app/stores/use-task-store'
 import { useDomainInitializing, useTaskListsLoading } from '@/app/hooks/use-domain-initializing'
@@ -1338,6 +1340,14 @@ export default function TasksPage() {
     () => tasks.filter((t) => visibleListIds.has(t.listId ?? 'default')),
     [tasks, visibleListIds],
   )
+  const searchFingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const [linkedTask, clearLinkedTask] = useLinkedItemSelection('tasks', searchFingerprint, visibleTasks, isLoading,
+    () => showErrorToast(navigation('searchMissing')))
+  useEffect(() => {
+    if (!linkedTask) return
+    setEditTask(visibleTasks.find(task => task.id === linkedTask) ?? null)
+    clearLinkedTask(null)
+  }, [linkedTask, visibleTasks, clearLinkedTask])
   const searchedTasks = useMemo(() => {
     const query = taskQuery.trim().toLowerCase()
     if (!query) return visibleTasks
@@ -1371,7 +1381,7 @@ export default function TasksPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('tasks')}</h2>
+          {!isAndroidBundle && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('tasks')}</h2>}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -1379,7 +1389,7 @@ export default function TasksPage() {
             className="touch-target md:hidden rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
             aria-label={t('manageTaskLists')}
           >
-            <Folder className="h-5 w-5" />
+            {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
           </button>
           <button
             onClick={() => setShowDialog(true)}
@@ -1396,7 +1406,7 @@ export default function TasksPage() {
       {/* Quick add */}
       <TaskQuickAdd />
 
-      {!isLoading && !isEmpty && (
+      {!isAndroidBundle && !isLoading && !isEmpty && (
         <input
           type="search"
           value={taskQuery}

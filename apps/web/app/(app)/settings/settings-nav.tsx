@@ -79,9 +79,9 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
     })).filter(group => group.links.length > 0)
   }
   if (isAndroidBundle) {
-    return [...settingsGroups, { id: 'android', label: android('thisDevice'), links: [
+    return [{ id: 'android', label: android('thisDevice'), links: [
       { label: android('title'), href: '/settings/android', hint: android('description') },
-    ] }].map(group => ({
+    ] }, ...settingsGroups].map(group => ({
       ...group,
       links: group.links.filter(link => isAndroidAppPage(link.href)),
     })).filter(group => group.links.length > 0)
@@ -94,6 +94,8 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
 }
 
 export function isSettingsLinkActive(pathname: string, href: string): boolean {
+  // External sharing is a tab of the Sharing page on its own route.
+  if (href === '/settings/sharing' && pathname.startsWith('/settings/external-sharing')) return true
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 

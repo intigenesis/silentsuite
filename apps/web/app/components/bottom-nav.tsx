@@ -5,8 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
-import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { androidNavItems, browserDataNavItems, isAndroidNavItemActive, settingsNavItem } from './navigation-items'
+import { browserDataNavItems, settingsNavItem } from './navigation-items'
 
 const browserItems = [...browserDataNavItems, settingsNavItem]
 
@@ -32,7 +31,7 @@ export function BottomNav() {
     }
   }, [])
 
-  const visibleItems = isAndroidBundle ? androidNavItems(notesEnabled) : browserItems.filter(({ href }) => href !== '/notes' || notesEnabled)
+  const visibleItems = browserItems.filter(({ href }) => href !== '/notes' || notesEnabled)
 
   return (
     <nav
@@ -41,7 +40,7 @@ export function BottomNav() {
       className="fixed inset-x-0 bottom-0 z-50 flex bg-[rgb(var(--background))]/95 backdrop-blur-sm bottom-nav-safe md:hidden"
     >
       {visibleItems.map(({ href, labelKey, icon: Icon }) => {
-        const isActive = isAndroidBundle ? isAndroidNavItemActive(pathname, href) : pathname.startsWith(href)
+        const isActive = pathname.startsWith(href)
         const label = t(labelKey)
         return (
           <Link

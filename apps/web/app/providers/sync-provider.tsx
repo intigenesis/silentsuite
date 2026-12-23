@@ -10,6 +10,7 @@ import * as Sentry from '@sentry/nextjs'
 import type { SyncStatus } from '@silentsuite/core'
 import { isFullRefreshPending, replayAfterEngineRecovery, replayAfterServerAnswered, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
 import { logger } from '@/app/lib/logger'
+import { contactSource } from '@/app/lib/contact-source'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
 import { androidDomainVisible, captureAndroidNotesAccess } from '@/app/lib/android-presentation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -348,7 +349,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             const contacts = items.map((item) => {
               const contact = core.deserializeContact(item.content)
               // Content and revision are paired from the same SDK item (#744).
-              return { ...contact, id: item.uid, listId: item.collectionUid, revision: item.revision }
+              return { ...contact, id: item.uid, listId: item.collectionUid, revision: item.revision, [contactSource]: item.content }
             })
             domainItemCount = contacts.length
             useContactStore.getState().syncFromRemote(contacts)

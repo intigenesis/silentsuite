@@ -505,6 +505,12 @@ describe('Android Settings', () => {
     expect(await runAndroidDomainWrite('calendar', false, write)).toBe(false)
     expect(write).not.toHaveBeenCalled()
 
+    // The existing dual choice stays visible until changed. Revealing it again is local UI only.
+    expect(calendar.querySelector('option[value="both"]')).toBeNull()
+    const commands = bridge.commands.filter(command => command.operation === 'setSystemSync').length
+    fireEvent.click(screen.getByRole('checkbox', { name: /Show advanced sync option/ }))
+    expect(calendar.querySelector('option[value="both"]')).toBeTruthy()
+    expect(bridge.commands.filter(command => command.operation === 'setSystemSync')).toHaveLength(commands)
     fireEvent.change(calendar, { target: { value: 'both' } })
     await waitFor(() => expect(calendar).toHaveValue('both'))
     expect(await runAndroidDomainWrite('calendar', false, write)).toBe(true)

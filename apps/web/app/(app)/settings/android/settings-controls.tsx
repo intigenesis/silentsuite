@@ -16,6 +16,7 @@ import {
   AndroidSettingsError,
   connectAndroidSettings,
   integrationModes,
+  setupModes,
   integrationTypes,
   notesNetworkPolicies,
   syncIntervals,
@@ -31,9 +32,9 @@ const inputClass = 'min-h-11 rounded-md border border-[rgb(var(--border))] bg-[r
 
 function SettingsGroup({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
-    <fieldset id={id} className="min-w-0 space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-      <legend className="px-1 text-sm font-medium text-[rgb(var(--foreground))]">{title}</legend>
-      {children}
+    <fieldset id={id} className="min-w-0 space-y-3 rounded-2xl bg-[rgb(var(--surface))] p-4 [&_button:hover]:bg-[rgb(var(--background))] [&_button:focus]:bg-[rgb(var(--background))] [&_button.bg-transparent]:text-[rgb(var(--foreground))] [&_button]:min-h-11">
+      <legend className="float-left w-full pb-2 text-base font-semibold text-[rgb(var(--foreground))]">{title}</legend>
+      <div className="clear-both space-y-3">{children}</div>
     </fieldset>
   )
 }
@@ -116,6 +117,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const changing = useRef(false)
   const readSequence = useRef(0)
   const pendingRefresh = useRef<(() => Promise<void>) | null>(null)
+  const [showAdvancedSync, setShowAdvancedSync] = useState(false)
   const [readFailed, setReadFailed] = useState(false)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
@@ -409,7 +411,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
           <>
             <SettingsGroup title={t('account')} id="account">
               {action(t('openSyncOverview'), { operation: 'openSyncOverview', args: {} })}
-              <div className="flex flex-wrap gap-2">
+              <div className="grid gap-2 sm:grid-cols-2">
                 {action(t('switchAccount'), { operation: 'openAccountPicker', args: {} })}
                 {action(t('addAccount'), { operation: 'addAccount', args: {} })}
                 {action(t('manageSubscription'), { operation: 'openSubscription', args: {} })}
@@ -465,6 +467,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 <>
                   {repairs?.masterPaused && repair(t('syncPaused'), action(t('enableSync'), { operation: 'enableMasterSync', args: {} }))}
                   {repairs?.batteryRestricted && repair(t('batteryRestricted'), action(t('batterySettings'), { operation: 'openBatterySettings', args: {} }))}
+                  <Toggle label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />
                   {integrationTypes.map(type => {
                     const current = account?.integrations[type]
                     const labels = type === 'tasks'
@@ -476,7 +479,10 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                       ? (repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks') : null
                     return (
                       <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined} className="space-y-1">
-                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode} options={integrationModes} labels={labels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode}
+                          // Existing dual-mode selections must always show their real saved value.
+                          options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
+                          labels={labels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
                         {!repairs ? (
                           <>
                             {current && <p className="text-xs text-[rgb(var(--muted))]">{availabilityLabels[current.availability]} · {current.automatic ? t('automaticSyncOn') : t('automaticSyncOff')}</p>}

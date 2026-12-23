@@ -18,6 +18,12 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 const manageCalendars = messages.Collections.manageCalendars
 
+const build = vi.hoisted(() => ({ android: false }))
+vi.mock('@/app/lib/android-bundle', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return build.android },
+}))
+
 const timingMock = vi.hoisted(() => ({
   logCalendarPaintTiming: vi.fn(),
 }))
@@ -446,6 +452,36 @@ describe('CalendarPage mobile reachability', () => {
     resetCalendarMocks()
     storeMock.calendarState.events = []
     storeMock.calendarListState.calendars = []
+  })
+
+  it('switches Android views from one picker and keeps named agendas separate from built-ins', () => {
+    build.android = true
+    calendarDomain('loaded')
+    storeMock.calendarState.currentDate = new Date(2026, 11, 31, 12)
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'week', days: 14, calendars: [] }],
+    }))
+    try {
+      renderWithIntl(<CalendarPage />)
+      const picker = screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })
+      expect(picker).toHaveValue('agenda')
+      expect(screen.queryByRole('button', { name: '3 days' })).toBeNull()
+      fireEvent.change(picker, { target: { value: 'threeDay' } })
+      expect(screen.getByTestId('mobile-three-day-grid')).toBeInTheDocument()
+      expect(screen.getByText('Dec 31–Jan 2')).toHaveAccessibleName('Dec 31, 2026 – Jan 2, 2027')
+      fireEvent.click(screen.getAllByRole('button', { name: 'Next' })[1]!)
+      expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date(2027, 0, 3, 12))
+      fireEvent.change(picker, { target: { value: 'custom:week' } })
+      expect(screen.getByTestId('mobile-agenda')).toHaveAttribute('data-mode', '14')
+      fireEvent.change(picker, { target: { value: 'week' } })
+      expect(screen.getByTestId('mobile-week-grid')).toBeInTheDocument()
+      fireEvent.change(picker, { target: { value: 'month' } })
+      expect(screen.getByText('Dec 2026')).toBeInTheDocument()
+    } finally {
+      build.android = false
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
   })
 
   it('exposes mobile nav buttons with a mobile-scoped 44px hit area', () => {

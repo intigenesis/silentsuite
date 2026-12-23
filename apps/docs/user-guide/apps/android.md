@@ -108,7 +108,18 @@ The SilentSuite Android app is a fork of the [EteSync Android app](https://githu
 4. Enter your **username** (email) and **password**.
 5. Tap **Log in**.
 
-The app will sync your collections. Your calendars, contacts, and tasks now appear in your Android apps.
+If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
+
+- **Android apps** (recommended) syncs calendars and contacts with Android.
+  Grant the requested permissions and choose your SilentSuite account when
+  saving events or contacts. Other apps with permission can also read these
+  copies. Tasks and notes stay in SilentSuite.
+- **SilentSuite only** keeps your data in SilentSuite on this phone. You can
+  still sync across devices without granting calendar or contacts access.
+
+Open **Advanced** to choose separately for calendars, contacts and tasks.
+Tap **Continue** to save. You can change these choices later in
+**Settings → System sync**.
 
 ## Calendar, Tasks & Contacts (experimental)
 
@@ -125,10 +136,16 @@ web app in your browser.
 
 ### Web home
 
-Turn on **Web home** under **Settings → Experimental** to open your
-account’s web home from the launcher. It is off by default. It requires a
-hosted SilentSuite account and a separate web sign-in, which the app can
-remember on this device.
+New accounts created through the bundled web sign-in open the new overview.
+After an update, if you already enabled the in-app screens and the app can
+restore your hosted account, you’ll see a short tour the first time you open
+the new overview. You can skip it. Your sync settings stay the same.
+
+If you already chose a home screen, the app keeps your choice. To return to
+the classic overview, open **Settings → Android settings** and turn off
+**Use web app as Android home**. This also turns off web home reminders.
+To switch back from the classic overview, use **Settings → Experimental →
+Web home**. You may need to sign in separately.
 
 The web home can keep an offline copy (Experimental). It is off by default. In
 the web home, open **Settings → Experimental** and turn on **Keep an offline
@@ -142,12 +159,20 @@ copy on this device**.
 - **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
 - **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
 
+Open the menu at the top left to switch pages or open **Settings**. The menu
+shows where each page syncs and its current status. Choose **Edit menu** to
+hide or restore pages. You can also tap a hidden page there to open it.
+
+Tap the sync icon at the top right or pull down at the top of a page to
+refresh the app and request a sync for all enabled Android integrations.
+
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.
 
-- **In this app and sync to Android** keeps the tab and syncs to your Android apps.
-- **Only sync to Android** shows sync status and collections in the tab.
-  From there you can sync just that type, check permissions or open the
+- **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
+  If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
+- **Only sync to Android** shows sync status and collections on the page.
+  From there you can check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web
   changes wait until you switch back to a mode that includes the web app.
 - **Only in this app** stops syncing that type to Android. Existing Android
@@ -239,7 +264,7 @@ The app saves the note's text first. A note whose text is kept under **Unsynced 
 
 Otherwise the note opens in its new notebook at once, also offline. Its text, including text that has not synced yet, its title, its last-edited time and anything else another app stored with it go across unchanged. The move is sent at the next Notes sync that is allowed to run, like a saved edit.
 
-If the note is also open in another window on this device, that window stops saving it: it says the note was moved to another notebook, and its text stays on screen so you can copy it. For a note that had synced before, the exception is a window that saves nothing until the move has synced: its next save keeps its text as a new note in the old notebook.
+If the note is also open in another window on this device, that window stops saving it: it says the note was moved to another notebook, and its text stays on screen so you can copy it. If the note had synced before the move, there is one exception. If the other window first saves after the server has saved the new copy and deleted the original, its text becomes a new note in the old notebook.
 
 The server cannot move a note between notebooks, so the app creates the note again in the new notebook and deletes the original only after it has checked that the server has the new one, in a notebook that is still there. Its revision history starts over. If a move stops halfway, the note can show in both notebooks; the move alone never leaves it in neither. When something gets in the way, the notebook list says why until you tap **Dismiss**:
 

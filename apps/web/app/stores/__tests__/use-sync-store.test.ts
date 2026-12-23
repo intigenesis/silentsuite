@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, beforeEach, onTestFinished, vi } from 
 import { _resetOwedReplayForTests, heldEditRetried, isFullRefreshPending, replayAfterServerAnswered, useSyncStore } from '../use-sync-store'
 import { getAll, getPendingCount, getStaleEntries, onEnqueue, remove, replay, type EnqueuedEntry, type QueueEntry, type ReplayResult } from '@/app/lib/offline-queue'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
+import { contactSource } from '@/app/lib/contact-source'
 import { bindNoteContactLinkSync } from '@/app/lib/note-contact-links/trigger'
 import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 
@@ -390,7 +391,7 @@ describe('useSyncStore', () => {
 
     const published = contactStoreMock.syncFromRemote.mock.calls[0]![0] as import('@silentsuite/core').Contact[]
     expect(published).toHaveLength(1)
-    expect(published[0]).toMatchObject({ id: 'reload-item', listId: 'contacts-1', revision: 'rev-1', displayName: 'John Doe', unknownProperties: extras })
+    expect(published[0]).toMatchObject({ id: 'reload-item', listId: 'contacts-1', revision: 'rev-1', displayName: 'John Doe', unknownProperties: extras, [contactSource]: content })
     const edited = serializeContact({ ...published[0]!, displayName: 'John Q. Doe' })
     expect(edited).toContain('FN:John Q. Doe')
     expect(edited.split('\r\n').filter((line) => extras.includes(line))).toEqual(extras)

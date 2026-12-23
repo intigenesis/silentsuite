@@ -77,6 +77,8 @@ services:
       ETEBASE_MFA_ENROLLMENT_ENABLED: ${ETEBASE_MFA_ENROLLMENT_ENABLED:-false}
       ETEBASE_MFA_ENCRYPTION_KEY: ${ETEBASE_MFA_ENCRYPTION_KEY:-}
       ETEBASE_WEBAUTHN_ORIGIN: ${ETEBASE_WEBAUTHN_ORIGIN:-}
+      # Experimental push server for faster Android calendar updates.
+      ETEBASE_CALENDAR_WAKE_ORIGIN: ${ETEBASE_CALENDAR_WAKE_ORIGIN:-}
     volumes:
       - server_data:/data
       - ./success.html:/app/etebase_server/templates/success.html:ro

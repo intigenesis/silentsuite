@@ -1,6 +1,6 @@
 # Billing link proofs
 
-Hosted Billing identifies an Etebase account only through opaque, single-use link proofs. The web app asks the hosted Etebase server for a proof (`POST /api/v1/billing/link-proof/`, Etebase-authenticated) and sends only that proof to Billing. Billing exchanges it once at `POST /api/v1/billing/link-proof/consume/` with a dedicated machine key. Billing never receives an Etebase session token and has no access to Etebase token tables. Do not put any secret values in source control or tickets.
+Hosted Billing identifies an Etebase account only through opaque, single-use link proofs. The web app asks the hosted Etebase server for a proof (`POST /api/v1/billing/link-proof/`, Etebase-authenticated) and sends only that proof to Billing. Billing exchanges it once at `POST /api/v1/billing/link-proof/consume/` with a dedicated machine key. The hosted web app never sends an Etebase session token to Billing. Billing has no access to Etebase token tables. Do not put any secret values in source control or tickets.
 
 ## Configuration
 
@@ -12,7 +12,7 @@ Missing machine-key configuration intentionally makes proof consumption fail clo
 
 ## Retired bearer identity path
 
-The temporary bearer-based identity route used during the August cutover (`GET /api/v1/billing/billing-identity/`) and its `ETEBASE_LEGACY_BEARER_IDENTITY_ROLLOUT_ENABLED` flag have been removed. The route answers `404` whatever the environment says. The flag is no longer read and can be removed from the hosted server's environment. The Billing request contract no longer has an `etebaseSessionToken` field; Billing ignores that field if a client still sends it, so such a request carries no identity proof and is refused.
+The temporary bearer-based identity route used during the August cutover (`GET /api/v1/billing/billing-identity/`) and its `ETEBASE_LEGACY_BEARER_IDENTITY_ROLLOUT_ENABLED` flag have been removed. The route answers `404` whatever the environment says. The flag is no longer read and can be removed from the hosted server's environment. Billing ignores the retired `etebaseSessionToken` field. A session token alone cannot prove identity. If the request also includes a valid link proof, Billing uses that proof.
 
 ## Status proofs
 

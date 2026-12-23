@@ -1,3 +1,7 @@
+import { AndroidSearch, SearchAllSetting } from '@/app/components/android-search'
+const pushSearch = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: pushSearch }) }))
+vi.mock('@/app/stores/connected-calendars', () => ({ useConnectedCalendars: () => ({ calendars: [{ id: 'book', visible: true }], events: [{ title: 'Book club', calendarId: 'book', id: 'event' }] }) }))
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -662,6 +666,56 @@ describe('TasksPage search and mobile editor', () => {
     storeMock.taskState.createTask.mockReset()
     storeMock.taskState.updateTask.mockReset()
     storeMock.taskState.toggleComplete.mockReset()
+  })
+
+  it('opens Android search on demand, scopes matches and opens the selected task without a URL query', async () => {
+    const proto = HTMLDialogElement.prototype
+    Object.defineProperties(proto, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+    })
+    onTestFinished(() => { Reflect.deleteProperty(proto, 'showModal'); Reflect.deleteProperty(proto, 'close') })
+    build.android = true
+    onTestFinished(() => { build.android = false; localStorage.removeItem('silentsuite-search-all:search-test') })
+    useEtebaseStore.setState({ accountFingerprint: 'search-test' })
+    visibleLists()
+    storeMock.taskState.tasks = [
+      taskFixture({ id: 'one', title: 'Book train tickets' }),
+      taskFixture({ id: 'two', title: 'Book hotel', listId: 'secret' }),
+    ]
+    window.history.pushState({}, '', '/tasks/')
+    const view = renderWithIntl(<><AndroidSearch page="tasks" /><TasksPage /><SearchAllSetting /></>)
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Search' }))
+    expect(dialog.queryByText('Search all')).toBeNull()
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull())
+    expect(window.location.pathname).toBe('/tasks/')
+    fireEvent.click(screen.getByRole('checkbox', { name: /Search all/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    const search = within(screen.getByRole('dialog', { name: 'Search' }))
+    fireEvent.change(search.getByRole('searchbox'), { target: { value: 'book' } })
+    expect(search.queryByText('Book hotel')).toBeNull()
+    expect(search.queryByText('Book club')).toBeNull()
+    fireEvent.click(search.getByRole('button', { name: 'Search all' }))
+    expect(search.getByText('Book club')).toBeVisible()
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    fireEvent.click(search.getByText('Book train tickets'))
+    expect(await screen.findByDisplayValue('Book train tickets')).toBeVisible()
+    expect(window.location.href).not.toContain('book')
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    const crossPage = within(screen.getByRole('dialog', { name: 'Search' }))
+    fireEvent.change(crossPage.getByRole('searchbox'), { target: { value: 'book' } })
+    fireEvent.click(crossPage.getByRole('button', { name: 'Search all' }))
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    fireEvent.click(crossPage.getByText('Book club'))
+    await waitFor(() => expect(pushSearch).toHaveBeenCalledWith('/calendar/'))
+    expect(window.history.state.silentsuiteAndroidOverlays).toBeUndefined()
+    view.unmount()
   })
 
   it('searches visible tasks by title, description, location, and label, and hides a non-match', () => {

@@ -113,6 +113,7 @@ def main() -> int:
         importlib.import_module("fastapi")
         importlib.import_module("webauthn")
         importlib.import_module("etebase_server.fastapi.webauthn_service")
+        importlib.import_module("etebase_server.fastapi.calendar_wake")
     except Exception as error:  # noqa: BLE001
         problems.append(f"the server application failed to import: {error!r}")
 

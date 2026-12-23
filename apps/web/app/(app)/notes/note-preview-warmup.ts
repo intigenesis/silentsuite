@@ -1,5 +1,5 @@
 // Loads the preview's code and starts one throwaway worker, once per page load, when the browser is idle
-// after a note has opened, so the first Preview finds both already fetched (N471). No note text is involved.
+// after a note has opened, so the first Preview finds both already fetched. No note text is involved.
 
 import type { ComponentType } from 'react'
 

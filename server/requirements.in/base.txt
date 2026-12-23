@@ -11,3 +11,4 @@ tzdata
 defusedxml>=0.7.1
 vobject>=0.9.6,<0.9.11
 webauthn==3.1.0
+http-ece==1.2.3

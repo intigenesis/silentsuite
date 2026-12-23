@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Test-only package, separate from the app. testOnly makes Android refuse an install without `adb install -t`. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.silentsuite.sync.policytest"
+    android:versionCode="1"
+    android:versionName="test-only">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+
+    <application
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:label="SilentSuite sync policy test"
+        android:testOnly="true" />
+
+    <instrumentation
+        android:name=".SyncPolicyInstrumentation"
+        android:label="SilentSuite sync policy test"
+        android:targetPackage="io.silentsuite.sync.policytest" />
+</manifest>

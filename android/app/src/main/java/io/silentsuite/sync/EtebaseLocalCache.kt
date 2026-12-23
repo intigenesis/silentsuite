@@ -212,6 +212,13 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
             }
         }.mapTo(HashSet()) { it.uid }
 
+    /** Count local records without reading their content. A newly discovered collection may have no cache yet. */
+    internal fun cachedItemCount(manager: CollectionManager, collection: Collection): Int? {
+        val uid = collection.uid
+        if (collectionLoadStoken(uid).isNullOrBlank()) return null
+        return fsCache._unstable_itemList(manager.getItemManager(collection), uid).count { !it.isDeleted }
+    }
+
     fun itemList(itemMgr: ItemManager, colUid: String, withDeleted: Boolean = false): List<CachedItem> {
         return fsCache._unstable_itemList(itemMgr, colUid).filter {
             withDeleted || !it.isDeleted

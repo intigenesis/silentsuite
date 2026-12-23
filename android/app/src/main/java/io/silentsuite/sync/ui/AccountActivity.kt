@@ -249,7 +249,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
 
         if (savedInstanceState == null && webDestination == null && !deviceSignOut &&
-            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) && WebHome.open(this, selectedRow)) {
+            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) &&
+            WebHome.open(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&
+                intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.data == null)) {
             finish()
             return
         }
@@ -1677,6 +1679,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             if (identity == initializedIdentity) loadAccount()
         }
 
+        // Listing cached items can be expensive. Only the requested Android-only page needs counts.
+        @Volatile internal var countItemsFor: CollectionInfo.Type? = null
+
         private fun getCollections(etebaseLocalCache: EtebaseLocalCache, colMgr: CollectionManager, type: CollectionInfo.Type): List<CollectionListItemInfo> {
             val strType = when (type) {
                 CollectionInfo.Type.ADDRESS_BOOK -> ETEBASE_TYPE_ADDRESS_BOOK
@@ -1708,8 +1713,14 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                         val displayName = if (type == CollectionInfo.Type.NOTES ||
                             it.collectionType == io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE)
                             meta.name.orEmpty() else requireNotNull(meta.name)
+                        val count = if (type == countItemsFor) try {
+                            etebaseLocalCache.cachedItemCount(colMgr, it.col)
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            null // A missing or unreadable cache must not hide the collection.
+                        } else null
                         CollectionListItemInfo(it.col.uid, type, displayName, meta.description
-                                ?: "", color, isReadOnly, isAdmin)
+                                ?: "", color, isReadOnly, isAdmin, itemCount = count)
                     }
             }
         }
@@ -1991,7 +2002,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
 
     /* LIST ADAPTERS */
 
-    data class CollectionListItemInfo(val uid: String, val enumType: CollectionInfo.Type, val displayName: String, val description: String, val color: Int?, val isReadOnly: Boolean, val isAdmin: Boolean, val removed: Boolean = false)
+    data class CollectionListItemInfo(val uid: String, val enumType: CollectionInfo.Type, val displayName: String, val description: String, val color: Int?, val isReadOnly: Boolean, val isAdmin: Boolean, val removed: Boolean = false, val itemCount: Int? = null)
 
     class CollectionListAdapter(context: Context, private val account: Account) : ArrayAdapter<CollectionListItemInfo>(context, R.layout.account_collection_item) {
 

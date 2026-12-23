@@ -91,7 +91,7 @@ private fun systemAuthorities(context: Context) = linkedMapOf(
     }
 }
 
-private fun dispatchSync(account: Account?, authority: String, extras: Bundle) {
+internal fun dispatchSync(account: Account?, authority: String, extras: Bundle) {
     requestSyncDispatchOverride?.invoke(account, authority, extras)
         ?: ContentResolver.requestSync(account, authority, extras)
 }

@@ -13,7 +13,7 @@ class WebCalendarChoiceContractTest {
     fun systemCommandsRequireTheMatchingTypeRoute() {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
         val transfers = setOf("readTransfers", "importCollection", "exportData")
-        val shared = setOf("readPresentation", "openSyncOverview", "readReminders", "beginReminders",
+        val shared = setOf("readPresentation", "readNavigation", "syncAll", "openSyncOverview", "readReminders", "beginReminders",
             "stageReminder", "commitReminders", "revokeReminders", "reviewDeviceSignOut", "awaitDeviceSync")
         for (op in WebSettingsProtocol.Operation.entries) {
             val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))

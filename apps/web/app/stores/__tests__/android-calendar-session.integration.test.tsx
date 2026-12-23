@@ -436,7 +436,7 @@ describe('Android calendar session and offline deletions', () => {
 
 async function openLogoutWarning(menuLabel: string) {
   fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: menuLabel }))
+  fireEvent.click(screen.getByRole(build.android ? 'button' : 'menuitem', { name: menuLabel }))
   return screen.findByRole('dialog', { name: 'Log out with changes on this device?' })
 }
 

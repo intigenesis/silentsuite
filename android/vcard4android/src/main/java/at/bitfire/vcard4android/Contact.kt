@@ -286,6 +286,9 @@ class Contact {
             }
             toRemove.forEach { vCard.removeProperty(it) }
 
+            // ez-vcard removes all case variants. Only an exact "1" on any of them wins.
+            c.favorite = vCard.removeExtendedProperty(PROPERTY_FAVORITE).any { it.value == PROPERTY_FAVORITE_VALUE }
+
             // process extended properties
             val extToRemove = LinkedList<RawProperty>()
             for (prop in vCard.extendedProperties) {
@@ -303,14 +306,6 @@ class Contact {
                     PROPERTY_PHONETIC_LAST_NAME   -> c.phoneticFamilyName = StringUtils.trimToNull(prop.value)
 
                     PROPERTY_SIP -> c.impps += LabeledProperty(Impp("sip", prop.value), findLabel(prop.group))
-
-                    PROPERTY_FAVORITE ->
-                        // Reduce duplicates with "any exact `1` wins". Never trim
-                        // or unescape the scalar; leave remove = true so every
-                        // canonical property (1 or 0) is stripped and cannot leak
-                        // into unknownProperties.
-                        if (prop.value == PROPERTY_FAVORITE_VALUE)
-                            c.favorite = true
 
                     else -> remove = false      // don't remove unknown extended properties
                 }

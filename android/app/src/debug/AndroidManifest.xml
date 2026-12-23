@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name="io.silentsuite.sync.ui.setup.StaleLoginHarnessActivity" android:exported="false" />
+        <activity android:name="io.silentsuite.sync.ui.agenda.AgendaComparisonActivity"
+            android:theme="@style/AppTheme.Material3.NoActionBar"
+            android:exported="false" />
         <!-- The target must precede its alias in the merged manifest. -->
         <activity
             android:name="io.silentsuite.sync.ui.webapp.WebAppActivity"

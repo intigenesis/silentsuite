@@ -3,6 +3,7 @@
 import { useState, useCallback } from 'react'
 import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { EventDialog } from './EventDialog'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
@@ -41,7 +42,7 @@ export function FloatingAddButton() {
         // The toast stack goes above this button (globals.css).
         data-floating-add
         onClick={handleClick}
-        className="fixed bottom-[max(5rem,calc(var(--bottom-nav-height,0px)+1rem))] right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700 text-white shadow-lg transition-colors hover:bg-emerald-800 active:bg-emerald-900 md:hidden"
+        className={`fixed ${isAndroidBundle ? 'bottom-[calc(1rem+env(safe-area-inset-bottom))]' : 'bottom-[max(5rem,calc(var(--bottom-nav-height,0px)+1rem))]'} right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700 text-white shadow-lg transition-colors hover:bg-emerald-800 active:bg-emerald-900 md:hidden`}
         aria-label={t('newEvent')}
       >
         <Plus className="h-6 w-6" />

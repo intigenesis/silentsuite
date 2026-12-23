@@ -745,6 +745,11 @@
     <string name="web_home_mode_android_only">Only sync to Android</string>
     <string name="web_home_mode_web_only">Only in this app</string>
     <string name="web_home_choice_failed">Could not save your home and sync choices. Try again.</string>
+    <string name="overview_upgrade_title">This is now the new overview.</string>
+    <string name="overview_upgrade_message">Tap the menu at the top left to open the drawer and switch between your apps.</string>
+    <string name="overview_upgrade_next">Next</string>
+    <string name="overview_upgrade_sync_title">Your Android sync settings are unchanged</string>
+    <string name="overview_upgrade_sync">Check sync in the drawer. To return to the classic overview, open Settings › Android settings and turn off “Use web app as Android home”.</string>
     <string name="web_home_preference">Use web home (experimental)</string>
     <string name="web_home_preference_summary">Open this account’s web home from the launcher. Android sync and the sync overview remain available.</string>
     <string name="web_home_reset_sync_modes">Reset unreadable sync choices</string>
@@ -1237,4 +1242,19 @@
     <string name="sync_items_pending">Items waiting to sync: %1$d. Sync will retry them.</string>
     <string name="web_home_setup_page_failed">The setup page did not open.</string>
     <string name="web_home_setup_keep_android_notice">Keep Android home syncs calendars, contacts and tasks to this phone. Other allowed apps can read phone copies.</string>
+    <!-- Faster calendar updates (experimental, self-hosted) -->
+    <string name="settings_calendar_wake">Faster calendar updates</string>
+    <string name="calendar_wake_consent">Your server will know which calendars this phone syncs. Your push service (%1$s) will see when they change, not what changed. If you turn this off while offline, wakes can continue for up to 14 days, but this phone ignores them.</string>
+    <string name="calendar_wake_turn_on">Turn on</string>
+    <string name="calendar_wake_off">Uses your ntfy app</string>
+    <string name="calendar_wake_not_saved">Not saved. Try again.</string>
+    <string name="calendar_wake_setting_up">Setting up</string>
+    <string name="calendar_wake_on">On</string>
+    <string name="calendar_wake_paused">Paused: automatic calendar sync is off</string>
+    <string name="calendar_wake_install_ntfy">Install ntfy</string>
+    <string name="calendar_wake_wrong_server">Set ntfy’s default server to %1$s, then try again</string>
+    <string name="calendar_wake_no_answer">No answer from ntfy</string>
+    <string name="calendar_wake_unreachable">Your server cannot reach the push service</string>
+    <string name="calendar_wake_not_available">Not available on this server</string>
+    <string name="calendar_wake_offline">Could not reach your server</string>
 </resources>

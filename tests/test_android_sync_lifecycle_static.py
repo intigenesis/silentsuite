@@ -516,7 +516,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 453
+    assert len(canonical) == len(runtime_methods) == ledger_size == 462
     assert canonical == runtime_methods
     # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
@@ -546,8 +546,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 451, 453)
-    assert tuple(len(api36[key]) for key in api36) == (36, 39, 7, 226, 145)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 460, 462)
+    assert tuple(len(api36[key]) for key in api36) == (36, 39, 7, 235, 145)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -598,7 +598,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 42, 39, 226, 145)
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 39, 235, 145)
     assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
@@ -1002,3 +1002,15 @@ def test_contacts_failed_admission_attachment_preserves_request_correlation_cont
     assert "provider attachment repair terminalizes its correlated request" in provider_tests
     assert "failed contacts admission repair cannot replace a newer generation" in provider_tests
     assert "failed admission pre attachment parent failure clears its matching request" in provider_tests
+
+
+def test_calendar_wake_consent_is_read_back_by_another_app_process():
+    script = (ROOT / "android/scripts/run-registry-process-boundary.sh").read_text(encoding="utf-8")
+    class_name = "io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest"
+    source = ROOT / "android/app/src/androidTest/java" / Path(*class_name.split(".")).with_suffix(".kt")
+    assert f'calendar_wake_class="{class_name}"' in script
+    # Every checked step stops the app process first and accepts only its own passing method.
+    steps = re.findall(r'^run_checked_step "\$\{calendar_wake_class\}" (\S+)$', script, re.MULTILINE)
+    assert steps == ["savesConsentAndStopsBeforeThePushAppIsAsked", "aNewProcessContinuesTheSavedEnrolment"]
+    assert re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8")) == steps
+    assert "terminate_app_process" in script.split("run_checked_step() {", 1)[1].split("\n}\n", 1)[0]

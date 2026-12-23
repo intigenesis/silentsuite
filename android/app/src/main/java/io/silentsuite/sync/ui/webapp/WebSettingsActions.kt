@@ -301,6 +301,20 @@ internal class WebSettingsActions(
                         })
                     }
                 }
+                WebSettingsProtocol.Operation.readNavigation -> {
+                    val current = sync()
+                    if (!current.readable) return unavailable()
+                    val summary = JSONObject()
+                    current.types.forEach { (type, state) ->
+                        val entry = JSONObject().put("mode", state.mode.wireName())
+                        if (state.mode.allowsAndroid) {
+                            val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
+                            entry.put("label", page.label(type, state))
+                        }
+                        summary.put(type.name.lowercase(), entry)
+                    }
+                    complete(summary, null)
+                }
                 WebSettingsProtocol.Operation.readSystemSync -> {
                     val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
                     complete(page.snapshot(request), null)
@@ -337,6 +351,13 @@ internal class WebSettingsActions(
                             if (snapshot == null) done(false) else complete(snapshot, null)
                         }
                     }
+                }
+                Operation.syncAll -> {
+                    // The account-wide manual path applies Android modes and native Notes ownership.
+                    if (!sync().readable || !allowed()) return unavailable()
+                    requestSync(activity, account, forceCollectionRefresh = true)
+                    systemPage?.refresh()
+                    done()
                 }
                 WebSettingsProtocol.Operation.refreshAfterInvitation -> {
                     requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
