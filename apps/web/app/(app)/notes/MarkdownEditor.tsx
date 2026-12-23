@@ -900,11 +900,12 @@ function refuseInputWithoutText(report: (refused: RefusedInput) => void): Extens
 
 /**
  * The change that a value from outside makes: with `insert` in place of `from` to `to`, `before`
- * reads as `after`. It never starts or ends between the two halves of an emoji, so a cursor put
- * there cannot split one. Text that was only added, or only removed, can often be read in more
- * than one place: a line "- eggs" added above "- rice" is also "eggs", a new line and "- " added
- * inside "- rice". A place outside the selected text is taken when there is one, and otherwise
- * the place nearest to where that text began.
+ * reads as `after`. It never starts or ends between the two halves of a surrogate pair, so a
+ * cursor put there cannot leave half a character. It can still fall inside an emoji made of
+ * several characters, such as a flag. Text that was only added, or only removed, can often be
+ * read in more than one place: a line "- eggs" added above "- rice" is also "eggs", a new line
+ * and "- " added inside "- rice". A place outside the selected text is taken when there is one,
+ * and otherwise the place nearest to where that text began.
  */
 function changedPart(before: string, after: string, selected: SelectionRange): { from: number; to: number; insert: string } {
   const shorter = Math.min(before.length, after.length)
@@ -1086,9 +1087,10 @@ export function MarkdownEditor({
     // Compared as the document holds it: its lines end in LF, where the value may have CR LF.
     const selected = view.state.selection.main
     const change = changedPart(current, view.state.toText(value).toString(), selected)
-    // Chrome on Android gives CodeMirror its text through an EditContext. After a change away from
-    // the word being composed there, CodeMirror loses the place of that word and repeats its
-    // letters. A change of the whole text does not do that.
+    // Chrome on Android gives CodeMirror its text through an EditContext. After a small change below
+    // the word being composed there, CodeMirror can repeat the letters of that word; after a change
+    // of the whole text it does not. That does not help when text is added above the word, or when
+    // about 10,000 characters or more stand before it: the next letters then go to a wrong place.
     const composedInContext = view.compositionStarted && !!(view.contentDOM as { editContext?: unknown }).editContext
     view.dispatch({
       changes: composedInContext ? { from: 0, to: current.length, insert: value } : change,
