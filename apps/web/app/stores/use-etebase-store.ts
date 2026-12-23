@@ -804,7 +804,7 @@ async function replaceNoteStubWithDescendant(
     const collectionUid = stub.collectionUid ?? ''
     const cacheContent = await toCacheContent('notes', itemUid, collectionUid, content, meta)
     assertGuard()
-    await cachePutItem({ itemUid, collectionType: 'notes', collectionUid, content: cacheContent, lastModified: Date.now() }, accountEpoch)
+    await cachePutItem({ itemUid, collectionType: 'notes', collectionUid, content: cacheContent, lastModified: Date.now() }, accountEpoch, offlineQueueGuard.accountFingerprint)
   } catch (displayErr) {
     // Only a boundary this tab crossed revokes it; a display record another tab cleared does not.
     if (displayErr instanceof AccountBoundaryChangedError && !isCurrentAccountEpoch(accountEpoch)) throw displayErr
@@ -968,10 +968,11 @@ export async function writeHeldNoteRecord(
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
   if (!guard) return null
   const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch)
+  // Never another account's cache: one signed in to in another tab since keeps its own, and this text stays in the page.
+  await cacheEnsureFingerprint(guard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
   assertGuard()
   // Without the envelope nothing is sealed or written: a record this page knows stays known ('blocked').
-  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return known ? 'blocked' : null
+  if (!await cacheEnsureEncryptedEnvelope(accountEpoch, guard.accountFingerprint)) return known ? 'blocked' : null
   assertGuard()
   const core = await import('@silentsuite/core')
   assertGuard()
@@ -3073,9 +3074,9 @@ async function queueSealedNoteUpdate(
   // Custody needs the base text's proof; a digest-only base is never admitted offline.
   if (base.digestOnly !== undefined) return false
   if (typeof meta?.name !== 'string' || typeof meta.mtime !== 'number' || !Number.isFinite(meta.mtime)) return false
-  await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+  await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false })
   assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
-  if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) return false
+  if (!await cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint)) return false
   assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
   const core = await import('@silentsuite/core')
   assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
@@ -3138,7 +3139,7 @@ async function queueSealedNoteUpdate(
       collectionUid,
       content: cacheContent,
       lastModified: Date.now(),
-    }, accountEpoch)
+    }, accountEpoch, offlineQueueGuard.accountFingerprint)
   } catch (displayErr) {
     // Only a boundary this tab crossed revokes it; a display record another tab cleared does not.
     if (displayErr instanceof AccountBoundaryChangedError && !isCurrentAccountEpoch(accountEpoch)) throw displayErr

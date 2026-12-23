@@ -3,6 +3,7 @@
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import Link from 'next/link'
 import { CalendarShareForm, CalendarShareList } from './calendar-shares'
+import { SharingTabs } from './settings-entry'
 import type { ListedGrant } from './grants-v2'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -103,6 +104,7 @@ function SharingControls({ session }: { session: Session | null }) {
   const canShare = useCanShare(enabled)
   return (
     <section className="mx-auto max-w-2xl space-y-4">
+      <SharingTabs current="apps" />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">External sharing</h2>
         {session && <a className={OUTLINE} href="#existing-shares">Manage shares</a>}

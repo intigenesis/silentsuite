@@ -281,6 +281,11 @@ describe('settings navigation', () => {
     expect(navLinks().map((link) => link.getAttribute('href'))).not.toContain('/admin')
   })
 
+  it('keeps Sharing marked on the external sharing tab', () => {
+    renderDetail('/settings/external-sharing')
+    expect(within(settingsNav()).getByRole('link', { name: 'Sharing' })).toHaveAttribute('aria-current', 'page')
+  })
+
   it('shows a desktop-only grouped rail with the current page marked on detail routes', () => {
     renderDetail('/settings/security')
 
