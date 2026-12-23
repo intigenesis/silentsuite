@@ -905,8 +905,11 @@ function atLineEdge(text: string, at: number): boolean {
 
 /** Whether this place in the text is within a word: a letter or digit on both sides of it. */
 function withinWord(text: string, at: number): boolean {
-  // Two UTF-16 units on each side, because a letter outside the basic plane takes both.
-  return /[\p{L}\p{M}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at)) && /^[\p{L}\p{M}\p{N}]/u.test(text.slice(at, at + 2))
+  // Taken as whole characters, because a letter can be two UTF-16 units. A pattern that ends in "$"
+  // does not find such a letter in Firefox 159.
+  const previous = Array.from(text.slice(Math.max(0, at - 2), at)).at(-1) ?? ''
+  const next = Array.from(text.slice(at, at + 2))[0] ?? ''
+  return /[\p{L}\p{M}\p{N}]/u.test(previous) && /[\p{L}\p{M}\p{N}]/u.test(next)
 }
 
 interface ChangedPart {
